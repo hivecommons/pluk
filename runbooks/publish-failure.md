@@ -1,4 +1,4 @@
-# Runbook: a tag push whose publish pipeline failed
+# Runbook: a release whose tagging or publish pipeline failed
 
 `publish.yml` runs three jobs on every `v*` tag push (and when
 `auto-release.yml` dispatches it after a version-bump merge): `verify-tag`,
@@ -15,6 +15,29 @@ npm view @hivecommons/pluk versions --json
 ```
 
 Confirm whether the version is on npm before choosing a path below.
+
+## `auto-release.yml` failed (no publish run started)
+
+Check which step failed and whether the tag exists:
+
+```sh
+gh run list --workflow auto-release.yml --limit 5
+gh run view <run-id> --log-failed
+git ls-remote --tags origin refs/tags/vX.Y.Z
+```
+
+- **No tag** (the version check or `Create tag` failed): fix the cause, then
+  use **Re-run failed jobs** on the run.
+- **Tag exists, but `Dispatch publish.yml on the tag` failed**: do not rely on
+  re-running `auto-release.yml`. It sees the existing tag, skips the dispatch
+  and finishes green without publishing. Dispatch the publish run yourself:
+  ```sh
+  gh workflow run publish.yml --ref vX.Y.Z
+  ```
+
+A green run that created no tag for a new version means `CHANGELOG.md` had no
+non-empty `## X.Y.Z` section (the run shows a notice). Add the section on
+`main`; the next push to `main` tags and dispatches.
 
 ## `verify-tag` failed (nothing published)
 
