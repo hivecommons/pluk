@@ -15,10 +15,11 @@ to an idle agent, so rate limits, errors and stalls go unnoticed.
    ls -l "<run-dir>/logs/<session>.jsonl"; tail -n 3 "<run-dir>/logs/<session>.jsonl"
    ```
    The run directory is `--run-dir`, else `PLUK_RUN_DIR`, else
-   `$XDG_RUNTIME_DIR/pluk` when set, else `/tmp/pluk-<uid>` (current user's uid):
+   `$XDG_RUNTIME_DIR/pluk` when set, else `<tmpdir>/pluk-<uid>` (`<tmpdir>` is
+   `$TMPDIR` when set, otherwise `/tmp`; `<uid>` is the current user's uid):
    ```sh
    ls -l "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}"/logs/   # with XDG_RUNTIME_DIR set
-   ls -l "${PLUK_RUN_DIR:-/tmp/pluk-$(id -u)}"/logs/                        # without it
+   ls -l "${PLUK_RUN_DIR:-${TMPDIR:-/tmp}/pluk-$(id -u)}"/logs/             # without it
    ```
    Subscribers must use the same run directory as the publisher.
 2. Did `pluk subscribe` exit with `Timeout waiting for <path>`? The log did not
