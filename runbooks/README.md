@@ -4,7 +4,7 @@ Start here when something is wrong with a pluk release or a monitored session.
 
 | Symptom | Runbook |
 | --- | --- |
-| A `v*` tag push failed in `verify-tag`, `publish`, or `release` | [publish-failure.md](publish-failure.md) |
+| `auto-release.yml` failed to tag or dispatch, or a publish run failed in `verify-tag`, `publish`, or `release` | [publish-failure.md](publish-failure.md) |
 | A published version is broken and must be withdrawn or superseded | [release-rollback.md](release-rollback.md) |
 | `pluk subscribe` / `pluk watch` goes quiet for a session that should be active | [session-monitoring-failure.md](session-monitoring-failure.md) |
 | `pluk attach` fails, or the session is not captured / the rationguard watcher is missing | [attach-failure.md](attach-failure.md) |
