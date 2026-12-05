@@ -20,7 +20,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { createAttachHarness } from './helpers/attach-stubs.js';
 import { splitShellWords } from '../dist/attach.js';
 
@@ -84,6 +84,25 @@ for (const rebuttal of ['log', 'send']) {
     assert.equal(code, 0);
     assert.doesNotMatch(stderr, /Warning:/);
     assert.match(stubs.log('rationguard'), new RegExp(`^watch valid-rebuttal .*--rebuttal=${rebuttal}(?: |$)`, 'm'));
+  });
+}
+
+// The pipe-pane shell runs in the tmux server's cwd, not the attaching shell's.
+for (const source of ['--run-dir', 'PLUK_RUN_DIR']) {
+  test(`attach pins a relative ${source} to an absolute path in the pipe-pane command`, () => {
+    const stubs = makeStubs({ which: ['tmux', 'pluk'] });
+    const runDir = makeRunDir();
+    const rel = relative(process.cwd(), runDir);
+    const flag = source === '--run-dir';
+    const { code } = runAttach(
+      ['relative-run-dir', '--no-open', ...(flag ? [`--run-dir=${rel}`] : [])],
+      stubs,
+      flag ? {} : { PLUK_RUN_DIR: rel },
+    );
+    assert.equal(code, 0);
+    const pipe = stubs.log('tmux').split('\n').find(line => line.startsWith('pipe-pane '));
+    assert.ok(pipe.includes(`PLUK_RUN_DIR='${runDir}'`), pipe);
+    assert.ok(pipe.includes(`>> '${join(runDir, 'logs', 'relative-run-dir.jsonl')}'`), pipe);
   });
 }
 

@@ -317,7 +317,9 @@ export function attach(opts: AttachOptions): void {
   validateSessionName(session);
   const cli = opts.cli ?? 'claude';
   const cliCmd = opts.cliCommand ?? resolveCliCommand(cli);
-  const runDir = resolveRunDir(opts.runDir);
+  // The pipe-pane shell runs in the tmux server's cwd, so a relative run dir
+  // must be pinned to pluk's cwd before it is written into that command.
+  const runDir = resolve(resolveRunDir(opts.runDir));
   // tmux silently falls back to $HOME when chdir fails, so check an explicit
   // --dir up front; resolve() pins a relative path to pluk's cwd, not tmux's.
   let workDir = process.cwd();
