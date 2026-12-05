@@ -1,0 +1,1 @@
+- attach: a relative `--run-dir` or `PLUK_RUN_DIR` is now resolved against the current working directory, so the `tmux pipe-pane` watcher (which runs in the tmux server's directory) writes to the same log instead of silently losing events.
