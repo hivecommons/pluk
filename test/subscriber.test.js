@@ -152,6 +152,29 @@ for (const { name, prefix, padding } of [
   });
 }
 
+test('tail mode reads a log created while waiting from the first byte', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'late.jsonl');
+
+  const events = [];
+  const sub = new Subscriber({ session: 'late', runDir: dir });
+  sub.on('event', e => events.push(e));
+  // start() runs up to its first stat of the missing log before returning.
+  const done = sub.start();
+  writeFileSync(log, eventLine('rate_limit') + eventLine('error', { line: 'early' }));
+
+  try {
+    await waitFor(() => events.length >= 2);
+    appendFileSync(log, eventLine('state_change', { to: 'idle' }));
+    await waitFor(() => events.length >= 3);
+    assert.deepEqual(events.map(e => e.type), ['rate_limit', 'error', 'state_change']);
+  } finally {
+    sub.stop();
+    await done;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('filter drops non-matching event types', async () => {
   const dir = makeRunDir();
   const log = join(dir, 'logs', 's3.jsonl');

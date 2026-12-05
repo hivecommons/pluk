@@ -109,12 +109,15 @@ export class Subscriber extends EventEmitter {
     this.log(`waiting for log file: ${path}`);
 
     const deadline = Date.now() + this.fileWaitTimeoutMs;
+    // A log that did not exist at start holds only new lines: read all of it.
+    let fromStart = this.fromBeginning;
     while (!this.aborted) {
       try {
         const info = await stat(path);
         this.log(`log file found (${info.size} bytes)`);
         break;
       } catch {
+        fromStart = true;
         if (Date.now() > deadline) {
           this.reportError(new Error(`Timeout waiting for ${path}`));
           return;
@@ -127,17 +130,17 @@ export class Subscriber extends EventEmitter {
 
     const fh = await open(path, 'r');
     try {
-      if (!this.fromBeginning) {
+      if (!fromStart) {
         const info = await fh.stat();
         await fh.read({ position: info.size, buffer: Buffer.alloc(0) });
       }
 
-      let position = this.fromBeginning ? 0 : (await fh.stat()).size;
+      let position = fromStart ? 0 : (await fh.stat()).size;
       let partial = '';
       // Holds an incomplete multi-byte sequence across read boundaries.
       let decoder = new StringDecoder('utf8');
       this.head = await readHead(fh);
-      if (!this.fromBeginning && position > 0) position = await this.seedResumeMarker(fh, position);
+      if (!fromStart && position > 0) position = await this.seedResumeMarker(fh, position);
       this.log(`tailing from position ${position}${this.filterSet ? ` (filter: ${[...this.filterSet].join(',')})` : ''}`);
 
       while (!this.aborted) {
