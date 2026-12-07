@@ -20,7 +20,7 @@ const HEAD_FINGERPRINT_BYTES = 256;
  * Bounded aggregate health counters for one subscriber: fixed categories
  * only, no session names or event payloads.
  */
-export interface SubscriberStats {
+export interface SubscriberStats extends SubscriberRotationStats {
   /** Non-blank lines read from the log file. */
   linesRead: number;
   /** Lines that were not a well-formed pluk event and were skipped. */
@@ -49,7 +49,7 @@ export class Subscriber extends EventEmitter {
   private aborted = false;
   private verbose: boolean;
   private fileWaitTimeoutMs: number;
-  private counters: SubscriberStats = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0 };
+  private counters: SubscriberStats = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
   private eventCount = 0;
   /**
    * Last non-blank line consumed — the resume marker after a rotation. When
@@ -247,6 +247,8 @@ export class Subscriber extends EventEmitter {
       return { position, partial: '', decoder: new StringDecoder('utf8') };
     }
     const marker = this.lastLine ? lines.lastIndexOf(this.lastLine) : -1;
+    this.counters.logRotations++;
+    if (this.lastLine && marker === -1) this.counters.rotationGaps++;
     for (const line of lines.slice(marker + 1)) this.consumeLine(line);
     return { position, partial, decoder };
   }
@@ -319,6 +321,22 @@ export class Subscriber extends EventEmitter {
   stop(): void {
     this.aborted = true;
   }
+}
+
+/**
+ * Rotation counters of {@link SubscriberStats}. Declared here, after the
+ * class, so the line-range cut that splits this file for mutation testing
+ * (.github/workflows/mutation.yml) still falls between class members.
+ */
+export interface SubscriberRotationStats {
+  /** In-place log rotations the tail resumed after. */
+  logRotations: number;
+  /**
+   * Rotation resumes whose last consumed line was no longer in the kept tail:
+   * the subscriber lagged by more than the kept lines, so lines between it
+   * and the kept tail were never delivered.
+   */
+  rotationGaps: number;
 }
 
 async function readHead(fh: FileHandle): Promise<Buffer> {

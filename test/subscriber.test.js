@@ -159,8 +159,10 @@ test('tail mode reads a log created while waiting from the first byte', async ()
   const events = [];
   const sub = new Subscriber({ session: 'late', runDir: dir });
   sub.on('event', e => events.push(e));
-  // start() runs up to its first stat of the missing log before returning.
   const done = sub.start();
+  // The first stat runs on the threadpool and can land after a write made
+  // right away, so let it see the log missing before creating it.
+  await new Promise(r => setTimeout(r, 200));
   writeFileSync(log, eventLine('rate_limit') + eventLine('error', { line: 'early' }));
 
   try {
@@ -316,6 +318,8 @@ test('rotation: resumes after the last delivered line and never duplicates', asy
     assert.equal(events.length, 201, 'kept lines must not be replayed');
     assert.equal(events[200].type, 'bypass_permissions');
     assert.deepEqual(new Set(events.map(e => e.seq)).size, 201, 'no duplicate events');
+    assert.equal(sub.stats().logRotations, 1, 'the rotation resume is counted');
+    assert.equal(sub.stats().rotationGaps, 0, 'the marker survived, so nothing was lost');
   } finally {
     sub.stop();
     await done;
@@ -408,6 +412,8 @@ test('rotation: when the last seen line was trimmed away, the whole kept tail is
     assert.equal(events.length, 350);
     assert.equal(events[300].seq, 350);
     assert.equal(events[349].seq, 399);
+    assert.equal(sub.stats().logRotations, 1);
+    assert.equal(sub.stats().rotationGaps, 1, 'seq 300..349 were rotated away unread');
   } finally {
     sub.stop();
     await done;
@@ -619,6 +625,7 @@ test('rotation: with no resume marker at all, every line of the rewritten log is
     await new Promise(r => setTimeout(r, 300));
     assert.equal(events.length, 5, 'every rewritten line must be delivered exactly once');
     assert.deepEqual(events.map(e => e.seq), [10, 11, 12, 13, 14]);
+    assert.equal(sub.stats().rotationGaps, 0, 'no marker means nothing was delivered, so nothing was skipped');
   } finally {
     sub.stop();
     await done;

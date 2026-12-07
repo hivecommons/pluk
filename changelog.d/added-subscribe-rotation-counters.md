@@ -1,0 +1,1 @@
+- `Subscriber#stats()` and `pluk subscribe --diagnostics` now report `logRotations` (resumes after an in-place log rotation) and `rotationGaps` (resumes where the last delivered line had already been rotated away, so lines in between were lost).

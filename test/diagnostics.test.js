@@ -125,7 +125,7 @@ test('Subscriber stats count malformed and filtered lines', async () => {
     const other = JSON.stringify({ type: 'state_change', ts: new Date().toISOString(), session: 's', source: 'watch', data: { to: 'idle' } });
     writeFileSync(join(runDir, 'logs', 's.jsonl'), `${good}\nnot json\n{"type":"x"}\n${other}\n\n`);
     const sub = new Subscriber({ session: 's', runDir, fromBeginning: true, filter: ['error'] });
-    assert.deepEqual(sub.stats(), { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0 });
+    assert.deepEqual(sub.stats(), { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 });
     const got = [];
     sub.on('event', e => got.push(e));
     const started = sub.start();
@@ -133,7 +133,7 @@ test('Subscriber stats count malformed and filtered lines', async () => {
     sub.stop();
     await started;
     assert.equal(got.length, 1);
-    assert.deepEqual(sub.stats(), { linesRead: 4, malformedLines: 2, eventsFiltered: 1, eventsEmitted: 1 });
+    assert.deepEqual(sub.stats(), { linesRead: 4, malformedLines: 2, eventsFiltered: 1, eventsEmitted: 1, logRotations: 0, rotationGaps: 0 });
   } finally {
     rmSync(runDir, { recursive: true, force: true });
   }
