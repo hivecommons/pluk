@@ -159,8 +159,10 @@ test('tail mode reads a log created while waiting from the first byte', async ()
   const events = [];
   const sub = new Subscriber({ session: 'late', runDir: dir });
   sub.on('event', e => events.push(e));
-  // start() runs up to its first stat of the missing log before returning.
   const done = sub.start();
+  // The first stat runs on the threadpool and can land after a write made
+  // right away, so let it see the log missing before creating it.
+  await new Promise(r => setTimeout(r, 200));
   writeFileSync(log, eventLine('rate_limit') + eventLine('error', { line: 'early' }));
 
   try {
