@@ -47,7 +47,7 @@ jobs:
           fi
           # subscriber.ts is the one shard that has never finished; mutate it as two
           # line ranges so each job stays well inside the window a runner survives.
-          list=$(printf '%s\n' "$list" | sed 's|^src/subscriber\.ts$|src/subscriber.ts:1-207\nsrc/subscriber.ts:208-9999|')
+          list=$(printf '%s\n' "$list" | sed 's|^src/subscriber\.ts$|src/subscriber.ts:1-208\nsrc/subscriber.ts:209-9999|')
           files=$(printf '%s\n' "$list" | sed '/^$/d' | sort -u | jq -R . | jq -sc .)
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "Mutating: $files"

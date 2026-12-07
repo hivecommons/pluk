@@ -118,6 +118,7 @@ export class Subscriber extends EventEmitter {
         break;
       } catch {
         fromStart = true;
+        this.log('log file not there yet');
         if (Date.now() > deadline) {
           this.reportError(new Error(`Timeout waiting for ${path}`));
           return;
