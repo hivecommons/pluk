@@ -37,6 +37,7 @@ to an idle agent, so rate limits, errors and stalls go unnoticed.
    | `emitErrors` (watch) | The event sink threw; events were classified but not delivered |
    | `eventsFiltered` | `--filter` is dropping the types you expect |
    | `malformedLines` (subscribe) | The log contains lines that are not pluk events |
+   | `rotationGaps` (subscribe) | The subscriber fell more than the kept lines behind a log rotation, so lines between its last delivered event and the kept tail were never delivered; consume events faster or raise the rotation size. `logRotations` alone rising is normal |
    | `linesSeen` stuck at 0 (watch, stream mode) | Nothing reaches stdin; re-attach so `pipe-pane` is re-established |
    | `linesRead` = 0 (subscribe) | Log is empty or the subscriber reads the wrong run dir |
 5. Is the watcher itself alive and classifying? `pluk watch <session>` keeps a

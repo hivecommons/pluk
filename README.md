@@ -200,6 +200,9 @@ stdout stays pure event JSONL:
 
 Only fixed counter categories are reported — never the session name, raw
 terminal output or any other user-provided value — and nothing is sent off-box.
+For `subscribe`, `logRotations` counts resumes after an in-place log rotation
+and `rotationGaps` counts the ones where the last delivered line had already
+been rotated away, so lines in between were never delivered.
 The same counters are available programmatically via `watch(...).stats()` and
 `Subscriber#stats()`. Library callers of `startDiagnostics` that pass a finite
 period above 2147483.647 seconds (about 24.9 days) have it capped at that value

@@ -115,7 +115,7 @@ test('whitespace-only lines are neither counted as read nor as malformed', async
   try {
     await waitFor(() => events.length >= 2);
     assert.deepEqual(events.map(e => e.type), ['error', 'rate_limit']);
-    assert.deepEqual(sub.stats(), { linesRead: 2, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 2 });
+    assert.deepEqual(sub.stats(), { linesRead: 2, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 2, logRotations: 0, rotationGaps: 0 });
   } finally {
     sub.stop();
     await done;
