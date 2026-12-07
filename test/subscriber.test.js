@@ -157,20 +157,24 @@ test('tail mode reads a log created while waiting from the first byte', async ()
   const log = join(dir, 'logs', 'late.jsonl');
 
   const events = [];
-  const sub = new Subscriber({ session: 'late', runDir: dir });
+  const lines = [];
+  const orig = console.error;
+  console.error = msg => lines.push(String(msg));
+  const sub = new Subscriber({ session: 'late', runDir: dir, verbose: true });
   sub.on('event', e => events.push(e));
   const done = sub.start();
-  // The first stat runs on the threadpool and can land after a write made
-  // right away, so let it see the log missing before creating it.
-  await new Promise(r => setTimeout(r, 200));
-  writeFileSync(log, eventLine('rate_limit') + eventLine('error', { line: 'early' }));
 
   try {
+    // The first stat runs on the threadpool and can land after a write made
+    // right away, so create the log only once start() has reported it missing.
+    await waitFor(() => lines.some(l => l.includes('log file not there yet')));
+    writeFileSync(log, eventLine('rate_limit') + eventLine('error', { line: 'early' }));
     await waitFor(() => events.length >= 2);
     appendFileSync(log, eventLine('state_change', { to: 'idle' }));
     await waitFor(() => events.length >= 3);
     assert.deepEqual(events.map(e => e.type), ['rate_limit', 'error', 'state_change']);
   } finally {
+    console.error = orig;
     sub.stop();
     await done;
     rmSync(dir, { recursive: true, force: true });
