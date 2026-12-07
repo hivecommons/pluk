@@ -207,6 +207,7 @@ export class Subscriber extends EventEmitter {
     }
   }
 
+  // mutation-shard-cut: mutation.yml splits this file into two Stryker shards after this line.
   /**
    * Re-read a rotated log from the start and deliver only what follows the
    * last line this subscriber already consumed. Rotation keeps the newest N

@@ -111,19 +111,38 @@ test('mutation select step: splits src/subscriber.ts into two line-range matrix 
   try {
     git(cwd, 'checkout', '-q', 'main');
     git(cwd, 'checkout', '-q', '-b', 'subscriber-edit');
-    writeFileSync(join(cwd, 'src', 'subscriber.ts'), 'export const sub = 1;\n');
+    writeFileSync(join(cwd, 'src', 'subscriber.ts'), 'export const sub = 1;\n\n// mutation-shard-cut\nexport const sub2 = 2;\n');
     commitAll(cwd, 'touch subscriber');
     const { files: prFiles } = select(cwd, { EVENT_NAME: 'pull_request', BASE_REF: 'main' });
-    assert.deepEqual(prFiles, ['src/subscriber.ts:1-208', 'src/subscriber.ts:209-9999']);
+    assert.deepEqual(prFiles, ['src/subscriber.ts:1-3', 'src/subscriber.ts:4-9999']);
 
     const { files: schedFiles } = select(cwd, { EVENT_NAME: 'schedule', BASE_REF: '' });
     assert.deepEqual(schedFiles, [
       'src/a.ts',
       'src/b.ts',
       'src/nested/deep.ts',
-      'src/subscriber.ts:1-208',
-      'src/subscriber.ts:209-9999',
+      'src/subscriber.ts:1-3',
+      'src/subscriber.ts:4-9999',
     ]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('mutation select step: fails when src/subscriber.ts has no mutation-shard-cut comment', () => {
+  const cwd = repo();
+  try {
+    git(cwd, 'checkout', '-q', 'main');
+    git(cwd, 'checkout', '-q', '-b', 'subscriber-no-cut');
+    writeFileSync(join(cwd, 'src', 'subscriber.ts'), 'export const sub = 1;\n');
+    commitAll(cwd, 'subscriber without cut');
+    const r = spawnSync('bash', ['-e', '-c', step(workflow, 'Select files to mutate (one matrix entry per file)')], {
+      cwd,
+      env: { ...isolatedEnv, GITHUB_OUTPUT: join(cwd, 'github-output'), EVENT_NAME: 'pull_request', BASE_REF: 'main' },
+      encoding: 'utf8',
+    });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stdout, /expected exactly one mutation-shard-cut comment/);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -137,11 +156,11 @@ test('mutation job only runs when the select step produced files', () => {
 // Stryker only mutates a node that lies entirely inside one --mutate line
 // range, so a statement or class member crossing a range boundary would lose
 // its mutants from every shard without any signal.
-function lineRangeBoundaries(file) {
-  const re = new RegExp(`${file.replace(/[.]/g, '\\.')}:(\\d+)-(\\d+)`, 'g');
-  const ranges = [...new Set([...workflow.matchAll(re)].map((m) => m[0]))].map((r) => r.split(':')[1].split('-').map(Number));
-  ranges.sort((a, b) => a[0] - b[0]);
-  return ranges.slice(1).map(([start]) => start - 1);
+// The select step cuts after the line holding the mutation-shard-cut comment.
+function lineRangeBoundaries(path) {
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .flatMap((line, i) => (line.includes('mutation-shard-cut') ? [i + 1] : []));
 }
 
 function straddlingNodes(path, boundaries) {
@@ -168,13 +187,14 @@ function straddlingNodes(path, boundaries) {
 test('mutation select step: the src/subscriber.ts line-range cut does not split a statement or class member', {
   skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/subscriber.ts, which Stryker instruments in its sandbox',
 }, () => {
-  const boundaries = lineRangeBoundaries('src/subscriber.ts');
-  assert.ok(boundaries.length > 0, 'expected src/subscriber.ts to be split into line ranges in mutation.yml');
   const url = new URL('../src/subscriber.ts', import.meta.url);
+  const boundaries = lineRangeBoundaries(url.pathname);
+  assert.equal(boundaries.length, 1, 'expected exactly one mutation-shard-cut comment in src/subscriber.ts');
+  assert.match(workflow, /grep -n 'mutation-shard-cut' src\/subscriber\.ts/);
   assert.deepEqual(
     straddlingNodes(url.pathname, boundaries),
     [],
-    'Stryker drops mutants for nodes crossing a --mutate line range; move the cut in mutation.yml to a gap between members',
+    'Stryker drops mutants for nodes crossing a --mutate line range; move the mutation-shard-cut comment to a gap between members',
   );
 });
 

@@ -47,7 +47,13 @@ jobs:
           fi
           # subscriber.ts is the one shard that has never finished; mutate it as two
           # line ranges so each job stays well inside the window a runner survives.
-          list=$(printf '%s\n' "$list" | sed 's|^src/subscriber\.ts$|src/subscriber.ts:1-208\nsrc/subscriber.ts:209-9999|')
+          # The cut is the line of the `mutation-shard-cut` comment in the source, so
+          # editing subscriber.ts moves the cut with it and never needs this file.
+          if printf '%s\n' "$list" | grep -qx 'src/subscriber.ts'; then
+            cut=$(grep -n 'mutation-shard-cut' src/subscriber.ts | cut -d: -f1)
+            [ "$(printf '%s\n' "$cut" | grep -c .)" = 1 ] || { echo "::error file=src/subscriber.ts::expected exactly one mutation-shard-cut comment"; exit 1; }
+            list=$(printf '%s\n' "$list" | sed "s|^src/subscriber\\.ts\$|src/subscriber.ts:1-$cut\\nsrc/subscriber.ts:$((cut + 1))-9999|")
+          fi
           files=$(printf '%s\n' "$list" | sed '/^$/d' | sort -u | jq -R . | jq -sc .)
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "Mutating: $files"
