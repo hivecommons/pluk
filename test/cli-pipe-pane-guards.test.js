@@ -16,7 +16,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -110,6 +110,33 @@ test('watch survives EPIPE on stdout and still exits 0 when stdin ends', async (
   assert.equal(code, 0, `expected clean exit, stderr: ${stderr}`);
   assert.ok(!/EPIPE/.test(stderr), `EPIPE must be swallowed, got: ${stderr}`);
   assert.ok(!/Unhandled 'error' event/.test(stderr), `no unhandled error, got: ${stderr}`);
+});
+
+test('subscribe exits 0 without a stack trace when its stdout reader goes away', async () => {
+  // `pluk subscribe s | head -n1`: once the reader closes the pipe, the next
+  // event write fails with EPIPE. Without a stdout 'error' handler in
+  // cmdSubscribe the process dies with "Unhandled 'error' event".
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'epipe-sub.jsonl');
+  writeFileSync(log, eventLine({ ts: '2026-01-01T00:00:00.000Z', type: 'state_change', data: { to: 'idle' } }) + '\n');
+  const child = spawnCli(['subscribe', 'epipe-sub', `--run-dir=${dir}`, '--from-beginning']);
+  let stderr = '';
+  child.stderr.on('data', d => { stderr += d; });
+
+  await waitFor(child.stdout, out => out.includes('"type":'), 'first event');
+  child.stdout.destroy();
+  // Append enough events that the child attempts writes past any pipe buffering.
+  const more = [];
+  for (let i = 0; i < 200; i++) {
+    more.push(eventLine({ ts: '2026-01-01T00:00:01.000Z', type: 'raw_output', data: { line: 'x'.repeat(2000) } }));
+  }
+  appendFileSync(log, more.join('\n') + '\n');
+
+  const { code, signal } = await onExit(child);
+  assert.equal(signal, null, 'must not die from a signal');
+  assert.equal(code, 0, `expected clean exit, stderr: ${stderr}`);
+  assert.ok(!/Unhandled 'error' event/.test(stderr), `no unhandled error, got: ${stderr}`);
+  assert.ok(!/EPIPE/.test(stderr), `EPIPE must not surface, got: ${stderr}`);
 });
 
 // --- 2. --diagnostics wiring: watch -------------------------------------------------

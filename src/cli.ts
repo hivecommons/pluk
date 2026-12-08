@@ -128,6 +128,18 @@ function cmdSubscribe(args: string[]): void {
     process.exit(1);
   });
 
+  // A consumer that stops reading (`pluk subscribe s | head -n1`) closes the
+  // pipe, and the next event write fails with EPIPE. Unhandled, that 'error'
+  // crashes the process with a stack trace; there is no one left to deliver
+  // to, so stop tailing and exit cleanly like any other filter in a pipeline.
+  process.stdout.on('error', err => {
+    sub.stop();
+    stopDiagnostics();
+    if ((err as NodeJS.ErrnoException).code === 'EPIPE') process.exit(0);
+    log('error', `stdout: ${err.message}`);
+    process.exit(1);
+  });
+
   process.on('SIGINT', () => {
     sub.stop();
     stopDiagnostics();

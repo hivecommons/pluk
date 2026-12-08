@@ -1,0 +1,1 @@
+- `pluk subscribe` now exits cleanly (status 0) when its stdout reader goes away, for example `pluk subscribe s | head -n1`, instead of crashing with an unhandled `write EPIPE` stack trace.
