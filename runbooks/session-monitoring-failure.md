@@ -48,7 +48,10 @@ to an idle agent, so rate limits, errors and stalls go unnoticed.
    cat "<run-dir>/stats/watch.json"; kill -0 "$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "<run-dir>/stats/watch.json")" && echo alive
    ```
    `classifierMisses` rising with `patternMatches` flat means lines arrive but no
-   pattern fits this CLI (`pluk patterns --cli=<cli>`). Concurrent watchers on one
+   pattern fits this CLI (`pluk patterns --cli=<cli>`). `logRotationFailures`
+   above 0 means the session log could not be rotated (often an unwritable
+   `logs/<session>.jsonl`) and keeps growing past `PLUK_LOG_MAX_BYTES`; fix its
+   ownership and mode (`0600`, owned by you) and re-attach. Concurrent watchers on one
    run dir overwrite the same file; use a run dir per watcher to tell them apart.
 6. Does `pluk sessions` show the session with the expected CLI and state?
 
