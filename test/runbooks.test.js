@@ -1,10 +1,13 @@
 // Keeps runbooks/ usable during an incident: every runbook is reachable from
 // the index, every relative link resolves, and the diagnostics counter table
 // in session-monitoring-failure.md names exactly the counters that
-// `--diagnostics` reports for `watch` and `subscribe`.
+// `--diagnostics` reports for `watch` and `subscribe`, and every key of the
+// `stats/watch.json` snapshot is named somewhere in that runbook.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { emptyWatchStats, Subscriber } from '../dist/index.js';
@@ -72,4 +75,24 @@ test('the session-monitoring runbook names only counters pluk reports', () => {
   const reported = reportedCounters();
   const unknown = [...documentedCounters()].filter((name) => !reported.has(name));
   assert.deepEqual(unknown, [], `runbooks/session-monitoring-failure.md names unknown counters: ${unknown.join(', ')}`);
+});
+
+// The watch snapshot carries keys that --diagnostics does not (pattern
+// matches, classifier misses, log rotation counts), so the counter table
+// alone does not cover it: ask a real `pluk watch` which keys it writes.
+test('every stats/watch.json key is named in the session-monitoring runbook', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pluk-runbook-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, [join(ROOT, 'dist', 'cli.js'), 'watch', 'runbook-check', `--run-dir=${dir}`], {
+    encoding: 'utf8', input: '', timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const snapshot = JSON.parse(readFileSync(join(dir, 'stats', 'watch.json'), 'utf8'));
+  const doc = read('session-monitoring-failure.md');
+  // `pluk_stats` and `command` only identify the file; `pid` and `updated_at`
+  // are the liveness check, so they stay in scope.
+  const missing = Object.keys(snapshot)
+    .filter((key) => key !== 'pluk_stats' && key !== 'command')
+    .filter((key) => !doc.includes(`\`${key}\``));
+  assert.deepEqual(missing, [], `runbooks/session-monitoring-failure.md does not name stats/watch.json keys: ${missing.join(', ')}`);
 });
