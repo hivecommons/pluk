@@ -1,0 +1,1 @@
+- `pluk watch <session>` now reports `logRotations` and `logRotationFailures` in `<run-dir>/stats/watch.json`, so a session log that can no longer be rotated (and grows without bound) is visible without stderr noise.

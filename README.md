@@ -212,7 +212,11 @@ described above.
 `pluk watch <session>` also publishes `<run-dir>/stats/watch.json` initially,
 every 30 seconds, and on normal exit, without requiring `--diagnostics`.
 It includes the existing health counters plus `patternMatches` and
-`classifierMisses`. The pattern keys are the fixed keys in the
+`classifierMisses`, and `logRotations` / `logRotationFailures`: in-place
+session log rotations done, and rotation attempts that threw (for example an
+unwritable log). Failures stay off stderr, so a rising `logRotationFailures`
+is the only sign that the log is no longer bounded by `PLUK_LOG_MAX_BYTES`.
+The pattern keys are the fixed keys in the
 [pattern file format](#pattern-file-format), including `WORKING_PATTERNS`.
 Matches count detector hits before event filtering and debounce, so repeated
 idle/working evidence counts even when no new event is emitted. A nonblank

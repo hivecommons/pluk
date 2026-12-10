@@ -100,6 +100,17 @@ test('watch rotates an oversized session log on its periodic check', async t => 
     await waitFor(() => (rotated = readFileSync(logFile, 'utf-8')) === expected, { label: 'log rotation' })
       .catch(err => { throw new Error(`${err.message}; last content: ${JSON.stringify(rotated)}`); });
     assert.equal(rotated, expected, 'only the newest keepLines survive');
+    const statsFile = join(dir, 'stats', 'watch.json');
+    let snapshot = {};
+    await waitFor(() => {
+      try {
+        snapshot = JSON.parse(readFileSync(statsFile, 'utf-8'));
+      } catch {
+        return false;
+      }
+      return snapshot.logRotations >= 1;
+    }, { label: 'logRotations in watch.json' });
+    assert.equal(snapshot.logRotationFailures, 0, 'a successful rotation is not a failure');
 
     const exit = onExit(child);
     child.kill('SIGINT');
@@ -193,6 +204,18 @@ test('watch keeps classifying when the rotation check throws', async t => {
       }
     };
     await waitFor(() => rotationTicks() >= 3, { label: 'three rotation ticks' });
+    // Silent on stderr, but the snapshot must show the log is not being bounded.
+    const statsFile = join(dir, 'stats', 'watch.json');
+    let snapshot = {};
+    await waitFor(() => {
+      try {
+        snapshot = JSON.parse(readFileSync(statsFile, 'utf-8'));
+      } catch {
+        return false;
+      }
+      return snapshot.logRotationFailures >= 1;
+    }, { label: 'logRotationFailures in watch.json' });
+    assert.equal(snapshot.logRotations, 0, 'a failed rotation is not counted as done');
     child.stdin.write('esc to interrupt\n');
     await waitFor(() => stdout.includes('"type":"state_change"'), { label: 'state_change event' });
 

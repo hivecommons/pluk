@@ -218,15 +218,21 @@ function cmdWatch(args: string[]): void {
     validateSessionName(session);
     const runDir = resolveRunDir(flags['run-dir']);
     const logFile = join(runDir, 'logs', `${session}.jsonl`);
+    // A failed rotation stays off stderr (pipe-pane must not get noisy), so
+    // count it here: an unwritable log would otherwise grow without bound
+    // with nothing in the snapshot to show it.
+    let logRotations = 0;
+    let logRotationFailures = 0;
     const reportStats = (): void => writeLocalStats('watch', {
-      ...watcher.stats(), ...watcher.classificationStats(),
+      ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
     }, runDir);
     reportStats();
     const rotateInterval = setInterval(() => {
       try {
-        rotateLogFileIfNeeded(logFile);
+        if (rotateLogFileIfNeeded(logFile)) logRotations++;
       } catch {
         // Never let rotation crash pipe-pane
+        logRotationFailures++;
       }
       reportStats();
     }, LOG_ROTATE_CHECK_INTERVAL_MS);
