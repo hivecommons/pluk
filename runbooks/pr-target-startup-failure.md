@@ -29,8 +29,11 @@ gh api repos/hivecommons/pluk/actions/runs/<run-id> --jq .referenced_workflows
 Two things make this failure easy to misread:
 
 - The `issues` trigger of the same workflow file keeps working, so
-  `greetings.yml`, `ai-fix.yml` and `copilot-automation.yml` still show green
-  or skipped runs. Only the `pull_request_target` event is blocked.
+  `greetings.yml` and `ai-fix.yml` still show green or skipped runs. Only the
+  `pull_request_target` event is blocked. `pr-verifier.yml` and
+  `copilot-automation.yml` have no `issues` trigger, so every automatic run of
+  theirs is a startup failure; only a manual `workflow_dispatch` run of
+  `copilot-automation.yml` still starts.
 - A startup failure creates no check run at all, so required-status and Tide
   gating see a missing status rather than a red one.
 
