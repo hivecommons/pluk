@@ -30,6 +30,13 @@ packaging nit.
 
 ## Contain
 
+The npm steps below need an interactive login (`npm login`) as a maintainer
+of `@hivecommons/pluk`, with 2FA if the account requires it. `publish.yml`
+cannot run them: its Trusted Publishing (OIDC) token only authorizes
+`npm publish`, not `npm deprecate` or `npm dist-tag`. If no one on hand has
+npm maintainer rights, escalate to an owner listed in `OWNERS` before
+spending time on the rest of this section.
+
 1. **Deprecate the bad version** so new installs warn instead of silently
    picking it up:
    ```sh
@@ -46,7 +53,18 @@ packaging nit.
 3. **Do not `npm unpublish`** unless the version is less than 72 hours old and
    npm's unpublish policy allows it — unpublishing an older version can break
    other projects that already resolved to it. Prefer deprecate + forward fix.
-4. If the bad version broke `pluk attach`/`watch` for active hive sessions,
+4. **Move the GitHub `Latest` badge back.** `publish.yml` creates a GitHub
+   release for every published version, and GitHub marks the newest one
+   `Latest`, so the release page keeps advertising the bad version after
+   npm `latest` moves:
+   ```sh
+   gh release edit v<last-good-version> --latest
+   ```
+   Add a line at the top of the bad release's notes pointing at the good
+   version (`gh release edit v<bad-version> --notes-file <file>`). Do not
+   delete the release or its tag: the tag is what `publish.yml`'s
+   `verify-tag` job and the npm provenance record point at.
+5. If the bad version broke `pluk attach`/`watch` for active hive sessions,
    tell operators to pin the last known-good version until a fix ships:
    ```sh
    npm install -g @hivecommons/pluk@<last-good-version>
@@ -69,6 +87,8 @@ packaging nit.
 
 - Confirm `npm view @hivecommons/pluk@latest version` matches the new patched
   release (or the pinned good version while the fix is pending).
+- Confirm `gh release list --repo hivecommons/pluk --limit 3` shows the
+  patched release (or the pinned good version) as `Latest`.
 - Confirm the deprecation notice on the bad version is still visible
   (`npm view @hivecommons/pluk@<bad-version>` shows the `deprecated` field).
 - Note the incident in the PR/issue that tracked the fix so future readers can
