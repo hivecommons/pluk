@@ -96,3 +96,13 @@ test('every stats/watch.json key is named in the session-monitoring runbook', (t
     .filter((key) => !doc.includes(`\`${key}\``));
   assert.deepEqual(missing, [], `runbooks/session-monitoring-failure.md does not name stats/watch.json keys: ${missing.join(', ')}`);
 });
+
+// Trusted Publishing only covers `npm publish`, and publish.yml marks every new
+// GitHub release Latest: the rollback runbook must say who can run the npm
+// containment steps and how to move the GitHub Latest badge back.
+test('the release-rollback runbook covers npm maintainer auth and the GitHub Latest badge', () => {
+  const doc = read('release-rollback.md');
+  assert.ok(doc.includes('npm login'), 'release-rollback.md does not say the npm steps need a maintainer login');
+  assert.ok(doc.includes('npm dist-tag add @hivecommons/pluk@<last-good-version> latest'), 'release-rollback.md lost the npm latest repoint');
+  assert.ok(doc.includes('gh release edit v<last-good-version> --latest'), 'release-rollback.md does not move the GitHub Latest badge back');
+});
