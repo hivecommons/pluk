@@ -226,7 +226,15 @@ test('resolveTmuxPath falls back to a bare tmux when `which tmux` fails', () => 
     stubs,
   );
   assert.equal(code, 0);
-  assert.match(stderr, /To interact with the agent: tmux attach -t agent-wt/);
+  if (process.platform === 'darwin') {
+    // darwin opens a Terminal window; the fallback shows up as the bare
+    // `tmux` in the osascript attach command instead of a resolved path.
+    assert.match(stderr, /Opened Terminal window attached to tmux session: agent-wt/);
+    const call = stubs.log('osascript');
+    assert.ok(call.includes(`'tmux' attach -t '=agent-wt:'`), call);
+  } else {
+    assert.match(stderr, /To interact with the agent: tmux attach -t agent-wt/);
+  }
 });
 
 // --- attach() option defaults --------------------------------------------------------
