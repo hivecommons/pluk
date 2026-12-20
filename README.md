@@ -68,11 +68,11 @@ pluk sessions
 ```
 
 ```
-SESSION          CLI       STATE     TMUX  LAST ACTIVITY EVENTS  MONITORING
-scanner          claude    working   ●     2s ago        1204    ok
-helper           claude    idle      ●     45s ago       892     no-pipe
-goose-exp        goose     idle      ○     3m ago        156     dead
-quiet            claude    no events ○     unknown       0       dead
+SESSION          CLI       STATE     TMUX  LAST ACTIVITY EVENTS  MONITORING  RATIONGUARD
+scanner          claude    working   ●     2s ago        1204    ok          1
+helper           claude    idle      ●     45s ago       892     no-pipe     0
+goose-exp        goose     idle      ○     3m ago        156     dead        0
+quiet            claude    no events ○     unknown       0       dead        0
 ```
 
 A row with state `no events` is a session whose log exists but has produced no
@@ -86,6 +86,8 @@ yet is the normal empty state and exits 0.
 `MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and `<run-dir>/stats/watch.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence). It is `no-pipe` when tmux is alive but no pipe is open, `stale` when the pipe is open but `watch.json` is missing or older than that, and `dead` when the tmux session is gone. `watch.json` is one file per run dir, so `stale` means no watcher in this run dir is publishing.
 
 After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 1 and for a `stats/watch.json` written after wiring started. If that does not happen it keeps its exit code, prints a warning pointing to [runbooks/attach-failure.md](runbooks/attach-failure.md) and omits the "Session ready" hint.
+
+`RATIONGUARD` (JSON key `rationguardWatchers`) is the number of rationguard watcher processes you own for that session, found with the same `pgrep -u <uid> -f` pattern `pluk attach --rationguard` uses to stop stale watchers. A session attached with `--rationguard` should show `1`: `0` means excuse detection and rebuttals have stopped (most often because the attaching terminal closed) and more than `1` means two watchers answer it. `?` (JSON `null`) means `pgrep` could not be run.
 
 ## Reference: commands, integration, and event formats
 

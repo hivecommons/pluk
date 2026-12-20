@@ -207,7 +207,7 @@ test('sessions renders a table row per discovered session (ls alias)', () => {
   );
   const { code, stdout } = runCli(['ls', `--run-dir=${dir}`]);
   assert.equal(code, 0);
-  assert.match(stdout, /SESSION\s+CLI\s+STATE\s+TMUX\s+LAST ACTIVITY\s+EVENTS\s+MONITORING/);
+  assert.match(stdout, /SESSION\s+CLI\s+STATE\s+TMUX\s+LAST ACTIVITY\s+EVENTS\s+MONITORING\s+RATIONGUARD/);
   assert.match(stdout, /agent-a\s+claude\s+.*idle/);
 
   // Verify column alignment by checking header and row positions
@@ -220,7 +220,8 @@ test('sessions renders a table row per discovered session (ls alias)', () => {
   assert.equal(header.indexOf('TMUX'), row.search(/[●○]/), 'TMUX header aligns with icon');
   assert.equal(header.indexOf('LAST ACTIVITY'), row.search(/\d+[smhd] ago/), 'LAST ACTIVITY header aligns with time');
   assert.equal(header.indexOf('EVENTS'), row.search(/\d+(?=\s+\S+$)/), 'EVENTS header aligns with event count');
-  assert.equal(header.indexOf('MONITORING'), row.search(/(ok|stale|no-pipe|dead)$/), 'MONITORING header aligns with label');
+  assert.equal(header.indexOf('MONITORING'), row.search(/(ok|stale|no-pipe|dead)\s+(\d+|\?)$/), 'MONITORING header aligns with label');
+  assert.equal(header.indexOf('RATIONGUARD'), row.search(/(\d+|\?)$/), 'RATIONGUARD header aligns with watcher count');
 });
 
 test('sessions keeps columns aligned when session and CLI names exceed the minimum widths', () => {
@@ -253,7 +254,8 @@ test('sessions keeps columns aligned when session and CLI names exceed the minim
     assert.equal(header.indexOf('TMUX'), row.search(/[●○]/), `${name}: TMUX aligns`);
     assert.equal(header.indexOf('LAST ACTIVITY'), row.search(/\d+[smhd] ago/), `${name}: LAST ACTIVITY aligns`);
     assert.equal(header.indexOf('EVENTS'), row.search(/\d+(?=\s+\S+$)/), `${name}: EVENTS aligns`);
-    assert.equal(header.indexOf('MONITORING'), row.search(/(ok|stale|no-pipe|dead)$/), `${name}: MONITORING aligns`);
+    assert.equal(header.indexOf('MONITORING'), row.search(/(ok|stale|no-pipe|dead)\s+(\d+|\?)$/), `${name}: MONITORING aligns`);
+    assert.equal(header.indexOf('RATIONGUARD'), row.search(/(\d+|\?)$/), `${name}: RATIONGUARD aligns`);
   }
 });
 
