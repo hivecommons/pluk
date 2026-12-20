@@ -1,0 +1,1 @@
+- `pluk send` now records cumulative `sendFailuresTotal` and `sendAttemptsTotal` in `stats/send.json`, so recurring send and rebuttal failures can be counted over a period.

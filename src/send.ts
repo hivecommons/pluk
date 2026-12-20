@@ -1,4 +1,4 @@
-import { writeLocalStats } from './local-stats.js';
+import { readLocalStatCounter, writeLocalStats } from './local-stats.js';
 import { exactTarget, tmuxSendKeys } from './tmux.js';
 
 export interface SendOptions {
@@ -39,17 +39,30 @@ let tmuxSendFailures = 0;
 
 /**
  * Runs one tmux call and, for `send-keys`, counts a failure and publishes the
- * `send` stats snapshot. Both pluk send and attach's launch keys use this
+ * `send` stats snapshot, including cumulative per-run-dir totals. Both pluk send and attach's launch keys use this
  * process-local counter, so the transport seam in tmux.ts stays a pure wrapper.
  */
 export function runWithSendStats(args: string[], run: (args: string[]) => void, runDir?: string): void {
+  const counted = args[0] === 'send-keys';
+  // Totals persist across invocations: every `pluk send` is a fresh process, so
+  // the previous snapshot is the only place a failure count over time can live.
+  const attemptsBefore = counted ? readLocalStatCounter('send', 'sendAttemptsTotal', runDir) : 0;
+  const failuresBefore = counted ? readLocalStatCounter('send', 'sendFailuresTotal', runDir) : 0;
+  let failed = false;
   try {
     run(args);
   } catch (err) {
-    if (args[0] === 'send-keys') tmuxSendFailures++;
+    if (counted) tmuxSendFailures++;
+    failed = true;
     throw err;
   } finally {
-    if (args[0] === 'send-keys') writeLocalStats('send', { tmuxSendFailures }, runDir);
+    if (counted) {
+      writeLocalStats('send', {
+        tmuxSendFailures,
+        sendAttemptsTotal: attemptsBefore + 1,
+        sendFailuresTotal: failuresBefore + (failed ? 1 : 0),
+      }, runDir);
+    }
   }
 }
 

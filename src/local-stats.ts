@@ -1,4 +1,4 @@
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir } from './run-dir.js';
 
@@ -40,5 +40,21 @@ export function writeLocalStats(
         // Best-effort cleanup, including when the run dir disappears mid-write.
       }
     }
+  }
+}
+
+/**
+ * Read one non-negative integer counter from a previously published snapshot.
+ * Anything missing, unsafe (symlink, non-file) or malformed reads as 0 so a
+ * damaged snapshot restarts the total instead of breaking the caller.
+ */
+export function readLocalStatCounter(command: 'watch' | 'send', key: string, runDir?: string): number {
+  try {
+    const file = join(resolveRunDir(runDir), 'stats', `${command}.json`);
+    if (!lstatSync(file).isFile()) return 0;
+    const value = (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>)[key];
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  } catch {
+    return 0;
   }
 }

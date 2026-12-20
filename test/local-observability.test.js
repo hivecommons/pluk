@@ -225,6 +225,23 @@ for (const status of [0, 1]) {
   });
 }
 
+test('send failure and attempt totals accumulate across separate pluk send processes', t => {
+  const dir = scratch(t);
+  const run = status => {
+    writeFileSync(join(dir, 'tmux'), `#!/bin/sh\nexit ${status}\n`, { mode: 0o755 });
+    spawnSync(process.execPath, [CLI, 'send', 's', '--text=x'], {
+      encoding: 'utf8', env: { ...process.env, PATH: dir, PLUK_RUN_DIR: dir, PLUK_LOG_FORMAT: 'json' },
+    });
+    return JSON.parse(readFileSync(join(dir, 'stats', 'send.json'), 'utf8'));
+  };
+  run(1);
+  run(1);
+  const snapshot = run(0);
+  assert.equal(snapshot.tmuxSendFailures, 0);
+  assert.equal(snapshot.sendFailuresTotal, 2);
+  assert.equal(snapshot.sendAttemptsTotal, 3);
+});
+
 test('active watchers publish initial, periodic and final snapshots without a diagnostics flag', async t => {
   const dir = scratch(t);
   const child = spawn(process.execPath, ['--import', FAST_TIMERS, CLI, 'watch', 's', `--run-dir=${dir}`], {
