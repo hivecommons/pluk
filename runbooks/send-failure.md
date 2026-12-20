@@ -9,6 +9,24 @@ not appear in the agent's pane, including rebuttals from
 Anyone injecting text into a monitored session. A failed send leaves the agent
 without the rebuttal or command it was meant to receive; pluk does not retry.
 
+## Objectives
+
+Targets for the send path (injected commands and rebuttal delivery, including
+`pluk attach --rationguard --rebuttal=send`), expressed in signals pluk already
+emits. A breach means open this runbook.
+
+| Objective | Signal | Target |
+| --- | --- | --- |
+| Delivery success | Exit code of each `pluk send` invocation | 0; exit 1 means the text was not delivered and pluk does not retry |
+| Transport health | `tmuxSendFailures` in `<run-dir>/stats/send.json`, read at the time of a suspected failure | 0 |
+
+The snapshot is latest-invocation only: `tmuxSendFailures` is process-local,
+rewritten after each `send-keys` call, and a later successful `pluk send`
+resets it to 0 (triage step 6), so these objectives bound what a supervisor
+can check to the invocation that failed — a rebuttal that never reached the
+agent surfaces as the caller's non-zero exit and this snapshot, not as a
+failure count over a period.
+
 ## Triage
 
 1. Read the exit code and stderr.
