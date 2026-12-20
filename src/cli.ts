@@ -2,7 +2,7 @@
 
 import { basename, join } from 'node:path';
 import { Subscriber } from './subscriber.js';
-import { watch } from './watch.js';
+import { watch, CAPTURE_FAILURE_EXIT_COUNT, CAPTURE_FAILURE_EXIT_MS } from './watch.js';
 import { startDiagnostics, log, MAX_INTERVAL_MS } from './diagnostics.js';
 import { PLUK_EVENT_TYPES, type PlukEventType } from './event.js';
 import { listAvailableCLIs, bundledPatternsDir, getPatterns, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
@@ -222,6 +222,14 @@ function cmdWatch(args: string[]): void {
     mode: capture ? 'capture' : 'stream',
     pane: flags['pane'],
     captureIntervalMs,
+    // A capture watcher that can no longer poll tmux is a dead pipeline with
+    // a live pid: report it once and exit 1 so a supervisor — or an operator
+    // reading the runbook — sees the dependency failure instead of a healthy
+    // quiet session (#570).
+    onCaptureFailureExit() {
+      log('error', `tmux capture-pane has failed continuously (${CAPTURE_FAILURE_EXIT_COUNT} polls in a row or ${Math.round(CAPTURE_FAILURE_EXIT_MS / 1000)}s, whichever comes first) — the pane or tmux server is gone, so no events can flow; exiting (see runbooks/session-monitoring-failure.md)`);
+      process.exit(1);
+    },
     onEvent(event) {
       try {
         console.log(JSON.stringify(event));
