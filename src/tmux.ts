@@ -10,9 +10,10 @@ import { execFileSync } from 'node:child_process';
  * and swappable (e.g. for testing) rather than duplicated ad hoc.
  */
 
-// The read-only queries (list-sessions, capture-pane) are bounded so a hung
-// tmux server throws ETIMEDOUT instead of blocking the caller indefinitely.
-// Interactive and one-shot commands are deliberately left unbounded.
+// The read-only queries (list-sessions, capture-pane) and send-keys are bounded
+// so a hung tmux server throws ETIMEDOUT instead of blocking the caller
+// indefinitely. Interactive commands (attach, new-session) are deliberately
+// left unbounded.
 const TMUX_QUERY_TIMEOUT_MS = 5000;
 
 /**
@@ -99,8 +100,8 @@ export function tmuxAttach(session: string): void {
 }
 
 /** Runs a `send-keys`-style argv with stdio captured (not shown to the user). */
-export function tmuxSendKeys(args: string[]): void {
-  execFileSync('tmux', args, { stdio: 'pipe' });
+export function tmuxSendKeys(args: string[], timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): void {
+  execFileSync('tmux', args, { stdio: 'pipe', timeout: timeoutMs });
 }
 
 export function tmuxListSessionNames(): string[] {

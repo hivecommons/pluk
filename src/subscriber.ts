@@ -66,6 +66,8 @@ export class Subscriber extends EventEmitter {
    * line does not replay the kept tail.
    */
   private lastLine = '';
+  /** `captureFailures` from the previous publisher snapshot read, to spot a capture watcher that keeps failing. */
+  private lastCaptureFailures: number | undefined;
   /**
    * Set when a rotation re-read found no complete line yet: the next bytes
    * that show up must go through the resume path again so the kept tail is
@@ -181,7 +183,7 @@ export class Subscriber extends EventEmitter {
             continue;
           }
           if (this.stallAfterMs !== undefined && Date.now() - lastDataAt >= this.stallAfterMs && (await this.publisherDead())) {
-            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch.json)`));
+            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch.json, dead pid, or rising captureFailures)`));
             return;
           }
           await sleep(POLL_INTERVAL_MS);
@@ -302,22 +304,27 @@ export class Subscriber extends EventEmitter {
   }
 
   /**
-   * True when `stats/watch.json` is missing, stale, or names a pid that is not
-   * running. Anything unreadable counts as dead: the caller only asks after
+   * True when `stats/watch.json` is missing, stale, names a pid that is not
+   * running, or shows a capture watcher whose `captureFailures` keeps rising
+   * (it can no longer see its pane, so no events will flow). Anything unreadable counts as dead: the caller only asks after
    * the log has already been silent for the stall window.
    */
   private async publisherDead(): Promise<boolean> {
     try {
-      const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as { pid?: unknown; updated_at?: unknown };
+      const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as { pid?: unknown; updated_at?: unknown; captureFailures?: unknown };
       const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
       if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return true;
       if (typeof snap.pid !== 'number') return true;
       try {
         process.kill(snap.pid, 0);
       } catch (err) {
-        return (err as NodeJS.ErrnoException).code !== 'EPERM';
+        if ((err as NodeJS.ErrnoException).code !== 'EPERM') return true;
       }
-      return false;
+      const failures = snap.captureFailures;
+      if (typeof failures !== 'number') return false;
+      const previous = this.lastCaptureFailures;
+      this.lastCaptureFailures = failures;
+      return previous !== undefined && failures > previous;
     } catch {
       return true;
     }
