@@ -905,3 +905,23 @@ test('without stallAfterMs a silent log never errors', async () => {
     assert.equal((await stallError(dir, undefined)).length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('stallAfterMs reports an error when a live publisher keeps failing capture polls', async () => {
+  const dir = makeRunDir();
+  const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), framesPolled: 50, captureFailures: n });
+  try {
+    writeSnapshot(dir, snap(1));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when captureFailures is not rising', async () => {
+  const dir = makeRunDir();
+  try {
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), framesPolled: 50, captureFailures: 3 });
+    assert.equal((await stallError(dir)).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

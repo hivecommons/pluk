@@ -19,3 +19,18 @@ test('tmuxCapturePane throws ETIMEDOUT when tmux hangs', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('tmuxSendKeys throws ETIMEDOUT when tmux hangs', async () => {
+  const { tmuxSendKeys } = await import('../dist/tmux.js');
+  const dir = mkdtempSync(join(tmpdir(), 'pluk-hung-tmux-send-'));
+  const savedPath = process.env.PATH;
+  try {
+    writeFileSync(join(dir, 'tmux'), '#!/bin/sh\nexec sleep 30\n');
+    chmodSync(join(dir, 'tmux'), 0o755);
+    process.env.PATH = `${dir}:${savedPath}`;
+    assert.throws(() => tmuxSendKeys(['send-keys', '-t', '=s:', 'x'], 50), { code: 'ETIMEDOUT' });
+  } finally {
+    process.env.PATH = savedPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

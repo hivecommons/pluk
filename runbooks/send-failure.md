@@ -57,6 +57,7 @@ failure count over a period.
 | --- | --- | --- |
 | `can't find session` / `no server running` | Session ended, wrong name, or wrong tmux server | Check step 2 and 3; re-run `pluk attach` if the session was recreated |
 | `spawn tmux ENOENT` | tmux is not on `PATH` for the caller | Install tmux or fix `PATH` for the calling process |
+| `pluk send` exits 1 after about 5 s with `ETIMEDOUT` | tmux server wedged (accepts the socket, never answers) | Time `tmux list-sessions` and restart the tmux server, see [session-monitoring-failure.md](session-monitoring-failure.md) |
 | Text typed but not submitted | `--enter` was not passed | Re-send with `--enter` |
 | Key name typed as a key (for example `C-c`) | Bare form sends via tmux key lookup | Pass `--literal` to type the characters |
 | Rebuttals never arrive | Attach was started without `--rebuttal=send`, or the rationguard watcher died | See [attach-failure.md](attach-failure.md) |
