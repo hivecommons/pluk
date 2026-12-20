@@ -852,7 +852,9 @@ function writeSnapshot(dir, snap) {
   writeFileSync(join(dir, 'stats', 'watch.json'), JSON.stringify(snap));
 }
 
-async function stallError(dir, stallAfterMs = 50) {
+async function stallError(dir, ...rest) {
+  // An explicit `undefined` must reach the Subscriber, so don't use a default parameter.
+  const stallAfterMs = rest.length ? rest[0] : 50;
   writeFileSync(join(dir, 'logs', 's.jsonl'), eventLine('idle'));
   const sub = new Subscriber({ session: 's', runDir: dir, stallAfterMs });
   const errors = [];
