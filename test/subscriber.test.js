@@ -925,3 +925,15 @@ test('stallAfterMs stays quiet when captureFailures is not rising', async () => 
     assert.equal((await stallError(dir)).length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('stallAfterMs reports an error when a live publisher keeps dropping events to a throwing sink', async () => {
+  const dir = makeRunDir();
+  const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), eventsEmitted: 50, emitErrors: n });
+  try {
+    writeSnapshot(dir, snap(1));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
