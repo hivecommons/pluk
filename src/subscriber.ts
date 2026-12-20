@@ -1,4 +1,4 @@
-import { type FileHandle, open, stat } from 'node:fs/promises';
+import { type FileHandle, open, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
@@ -15,6 +15,8 @@ const FILE_WAIT_POLL_MS = 1_000;
 const ROTATION_RETRY_LIMIT = 3;
 /** Leading bytes of the log remembered to recognise an in-place rewrite. */
 const HEAD_FINGERPRINT_BYTES = 256;
+/** `stats/watch.json` is rewritten every 30 s; two missed writes mean the publisher is gone. */
+const PUBLISHER_STALE_MS = 60_000;
 
 /**
  * Bounded aggregate health counters for one subscriber: fixed categories
@@ -39,6 +41,11 @@ export interface SubscriberOptions {
   verbose?: boolean;
   /** How long start() waits for the log file to appear. Defaults to 60s. */
   fileWaitTimeoutMs?: number;
+  /**
+   * Report an error when no bytes arrive for this long and the publisher's
+   * `stats/watch.json` is stale or its pid is not running. Off by default.
+   */
+  stallAfterMs?: number;
 }
 
 export class Subscriber extends EventEmitter {
@@ -49,6 +56,7 @@ export class Subscriber extends EventEmitter {
   private aborted = false;
   private verbose: boolean;
   private fileWaitTimeoutMs: number;
+  private stallAfterMs: number | undefined;
   private counters: SubscriberStats = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
   private eventCount = 0;
   /**
@@ -83,6 +91,7 @@ export class Subscriber extends EventEmitter {
     this.fromBeginning = opts.fromBeginning ?? false;
     this.verbose = opts.verbose ?? false;
     this.fileWaitTimeoutMs = opts.fileWaitTimeoutMs ?? FILE_WAIT_TIMEOUT_MS;
+    this.stallAfterMs = opts.stallAfterMs;
   }
 
   private log(msg: string): void {
@@ -142,6 +151,7 @@ export class Subscriber extends EventEmitter {
       let decoder = new StringDecoder('utf8');
       this.head = await readHead(fh);
       if (!fromStart && position > 0) position = await this.seedResumeMarker(fh, position);
+      let lastDataAt = Date.now();
       this.log(`tailing from position ${position}${this.filterSet ? ` (filter: ${[...this.filterSet].join(',')})` : ''}`);
 
       while (!this.aborted) {
@@ -170,9 +180,14 @@ export class Subscriber extends EventEmitter {
             ({ position, partial, decoder } = await this.resumeAfterRotation(fh));
             continue;
           }
+          if (this.stallAfterMs !== undefined && Date.now() - lastDataAt >= this.stallAfterMs && (await this.publisherDead())) {
+            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch.json)`));
+            return;
+          }
           await sleep(POLL_INTERVAL_MS);
           continue;
         }
+        lastDataAt = Date.now();
 
         if (this.resumePending) {
           ({ position, partial, decoder } = await this.resumeAfterRotation(fh));
@@ -284,6 +299,28 @@ export class Subscriber extends EventEmitter {
       }
     }
     return position;
+  }
+
+  /**
+   * True when `stats/watch.json` is missing, stale, or names a pid that is not
+   * running. Anything unreadable counts as dead: the caller only asks after
+   * the log has already been silent for the stall window.
+   */
+  private async publisherDead(): Promise<boolean> {
+    try {
+      const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as { pid?: unknown; updated_at?: unknown };
+      const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
+      if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return true;
+      if (typeof snap.pid !== 'number') return true;
+      try {
+        process.kill(snap.pid, 0);
+      } catch (err) {
+        return (err as NodeJS.ErrnoException).code !== 'EPERM';
+      }
+      return false;
+    } catch {
+      return true;
+    }
   }
 
   /** True when the log's leading bytes differ from those remembered. */
