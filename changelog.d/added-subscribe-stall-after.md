@@ -1,0 +1,1 @@
+- `pluk subscribe --stall-after=<secs>` exits 1 when the log goes silent and the publisher's `stats/watch.json` is stale or its pid is not running. The monitoring runbook now states freshness and delivery objectives.

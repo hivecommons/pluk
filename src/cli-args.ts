@@ -18,7 +18,7 @@ const BOOL_FLAGS = new Set([
 export const COMMAND_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   attach: new Set(['cli', 'command', 'cli-args', 'run-dir', 'rationguard', 'rebuttal', 'no-raw', 'dir', 'no-open', 'verbose', 'dangerous', 'rationguard-bin']),
   sessions: new Set(['run-dir', 'json']),
-  subscribe: new Set(['run-dir', 'filter', 'from-beginning', 'verbose', 'diagnostics']),
+  subscribe: new Set(['run-dir', 'filter', 'from-beginning', 'verbose', 'diagnostics', 'stall-after']),
   watch: new Set(['cli', 'patterns-dir', 'filter', 'include-raw', 'capture', 'pane', 'diagnostics', 'run-dir']),
   send: new Set(['session', 'text', 'enter', 'literal']),
   patterns: new Set(['cli', 'patterns-dir']),
