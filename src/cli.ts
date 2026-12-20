@@ -330,19 +330,23 @@ function cmdSessions(args: string[]): void {
   const COL_STATE = 10;
   const COL_TMUX = 6;
   const COL_AGO = 14;
+  const COL_EVENTS = 8;
 
   console.log(
     paintStdout(
       ANSI_BOLD,
-      `${'SESSION'.padEnd(COL_SESSION)}${'CLI'.padEnd(COL_CLI)}${'STATE'.padEnd(COL_STATE)}${'TMUX'.padEnd(COL_TMUX)}${'LAST ACTIVITY'.padEnd(COL_AGO)}EVENTS`,
+      `${'SESSION'.padEnd(COL_SESSION)}${'CLI'.padEnd(COL_CLI)}${'STATE'.padEnd(COL_STATE)}${'TMUX'.padEnd(COL_TMUX)}${'LAST ACTIVITY'.padEnd(COL_AGO)}${'EVENTS'.padEnd(COL_EVENTS)}MONITORING`,
     ),
   );
 
   for (const s of sessions) {
     const tmuxIcon = s.tmuxAlive ? paintStdout(ANSI_GREEN, '●') : paintStdout(ANSI_DIM, '○');
+    const monitoringLabel = s.monitoring === 'ok'
+      ? paintStdout(ANSI_GREEN, 'ok')
+      : paintStdout(ANSI_DIM, s.monitoring);
     const stateColor = s.state === 'working' ? ANSI_GREEN : s.state === 'idle' ? ANSI_CYAN : ANSI_DIM;
     console.log(
-      `${s.session.padEnd(COL_SESSION)}${s.cli.padEnd(COL_CLI)}${paintStdout(stateColor, s.state.padEnd(COL_STATE))}${tmuxIcon}${''.padEnd(COL_TMUX - 1)}${s.lastActivityAgo.padEnd(COL_AGO)}${s.eventCount}`,
+      `${s.session.padEnd(COL_SESSION)}${s.cli.padEnd(COL_CLI)}${paintStdout(stateColor, s.state.padEnd(COL_STATE))}${tmuxIcon}${''.padEnd(COL_TMUX - 1)}${s.lastActivityAgo.padEnd(COL_AGO)}${String(s.eventCount).padEnd(COL_EVENTS)}${monitoringLabel}`,
     );
   }
 }

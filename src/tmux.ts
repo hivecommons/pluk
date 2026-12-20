@@ -115,6 +115,19 @@ export function tmuxListSessionNames(): string[] {
     .filter(Boolean);
 }
 
+/**
+ * True when any pane of the session has a pipe-pane open (`#{pane_pipe}` is 1).
+ * Throws when tmux cannot answer (missing session, hung server after the query timeout).
+ */
+export function tmuxPanePipeActive(session: string): boolean {
+  const output = execFileSync('tmux', ['list-panes', '-t', exactTarget(session), '-F', '#{pane_pipe}'], {
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: TMUX_QUERY_TIMEOUT_MS,
+  });
+  return output.split('\n').some(line => line.trim() === '1');
+}
+
 export function tmuxCapturePane(target: string, timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): string {
   return execFileSync('tmux', ['capture-pane', '-p', '-t', target], {
     encoding: 'utf-8',
