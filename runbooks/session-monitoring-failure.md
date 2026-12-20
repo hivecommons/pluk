@@ -53,6 +53,18 @@ to an idle agent, so rate limits, errors and stalls go unnoticed.
    `logs/<session>.jsonl`) and keeps growing past `PLUK_LOG_MAX_BYTES`; fix its
    ownership and mode (`0600`, owned by you) and re-attach. Concurrent watchers on one
    run dir overwrite the same file; use a run dir per watcher to tell them apart.
+   For the subscriber side, `pluk subscribe <session>` keeps the same kind of
+   snapshot at `<run-dir>/stats/subscribe.json` with its `--diagnostics`
+   counters, so a subscriber started by another process can be checked
+   without restarting it (which would reset its counters and log position):
+   ```sh
+   cat "<run-dir>/stats/subscribe.json"
+   ```
+   `linesRead` flat while `logs/<session>.jsonl` grows means the subscriber is
+   stuck or reads another run dir; no `stats/subscribe.json` in the expected
+   run dir means it reads a different one. A rising `rotationGaps` means it fell
+   behind a rotation. Concurrent subscribers on one run dir overwrite the same
+   file.
 6. Does `pluk sessions` show the session with the expected CLI and state?
 
 ## Common causes
