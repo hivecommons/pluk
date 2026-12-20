@@ -1,0 +1,1 @@
+- `pluk attach` now fails with `ETIMEDOUT` after 5 s instead of hanging forever when the tmux server is wedged, so a session is never left half-wired (created without capture or a started CLI), and the `npx` fallback probe for the pipe-pane binary gives up after 60 s on a stalled network instead of blocking the attach.
