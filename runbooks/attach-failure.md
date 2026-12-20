@@ -27,8 +27,10 @@ with no excuse detection and no rebuttals.
    ```
    `pane_pipe` is `1` when the pipe-pane is active.
 4. With `--rationguard`, is exactly one watcher running for this session?
+   `pluk sessions` shows the count in its `RATIONGUARD` column
+   (`rationguardWatchers` in `--json`); it should be `1`. To list the processes:
    ```sh
-   pgrep -fa "rationguard.* watch <session>( |$)"
+   pgrep -u "$(id -u)" -fa "rationguard.* watch <session>( |$)"
    ```
 5. Does the tmux server answer for the session's owner?
    ```sh
@@ -45,7 +47,7 @@ with no excuse detection and no rebuttals.
 | `pluk binary not found, skipping pipe-pane attachment` | `pluk` is not on `PATH` for the attaching process | `npm install -g @hivecommons/pluk`, then re-run `pluk attach <session>` |
 | Session exists but the CLI was not started with the expected flags | Attached to an existing session; `--dangerous` only applies to new sessions | Restart the CLI using the command in the printed warning |
 | No events although the pipe-pane is active | Wrong `--cli` classifier for the agent | Re-attach with the right `--cli`; see [session-monitoring-failure.md](session-monitoring-failure.md) |
-| Rationguard watcher stops when the terminal closes | The watcher runs in the attaching terminal, not in the background | Re-run `pluk attach <session> --rationguard`; keep that terminal open (or run it in its own tmux window) |
+| Rationguard watcher stops when the terminal closes (`RATIONGUARD` is `0` in `pluk sessions`) | The watcher runs in the attaching terminal, not in the background | Re-run `pluk attach <session> --rationguard`; keep that terminal open (or run it in its own tmux window) |
 | Two watchers answer one session | Watcher started by hand alongside `attach` | Re-run `pluk attach`; it stops existing watchers for the exact session name before starting a new one |
 
 ## Recovery

@@ -68,11 +68,13 @@ pluk sessions
 ```
 
 ```
-SESSION          CLI       STATE     TMUX  LAST ACTIVITY EVENTS
-scanner          claude    working   ●     2s ago        1204
-helper           claude    idle      ●     45s ago       892
-goose-exp        goose     idle      ○     3m ago        156
+SESSION          CLI       STATE     TMUX  LAST ACTIVITY EVENTS  RATIONGUARD
+scanner          claude    working   ●     2s ago        1204    1
+helper           claude    idle      ●     45s ago       892     0
+goose-exp        goose     idle      ○     3m ago        156     0
 ```
+
+`RATIONGUARD` (JSON key `rationguardWatchers`) is the number of rationguard watcher processes you own for that session, found with the same `pgrep -u <uid> -f` pattern `pluk attach --rationguard` uses to stop stale watchers. A session attached with `--rationguard` should show `1`: `0` means excuse detection and rebuttals have stopped (most often because the attaching terminal closed) and more than `1` means two watchers answer it. `?` (JSON `null`) means `pgrep` could not be run.
 
 ## Reference: commands, integration, and event formats
 

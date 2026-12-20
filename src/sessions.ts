@@ -1,9 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEvent, type PlukEvent } from './event.js';
 import { resolveRunDir } from './run-dir.js';
 import { tmuxListSessionNames } from './tmux.js';
 import { sanitizeField } from './ansi.js';
+import { pgrepUserScope, rationguardWatcherPattern } from './attach.js';
 
 // Re-exported for existing consumers; the sanitizer now lives in ansi.ts so
 // every module that prints untrusted log-derived text shares one definition.
@@ -22,6 +24,56 @@ export interface SessionInfo {
   eventCount: number;
   logFile: string;
   tmuxAlive: boolean;
+  /**
+   * Running rationguard watcher processes for this session, owned by the
+   * invoking user (the pattern `pluk attach --rationguard` reaps with).
+   * A `--rationguard` session should have exactly 1; null when pgrep could
+   * not be run.
+   */
+  rationguardWatchers: number | null;
+}
+
+const PGREP_TIMEOUT_MS = 2000;
+
+/** Runs pgrep with the given arguments and returns its stdout; throws on a non-zero exit. */
+export type PgrepRunner = (args: string[]) => string;
+
+const runPgrep: PgrepRunner = args =>
+  execFileSync('pgrep', args, {
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: PGREP_TIMEOUT_MS,
+  });
+
+/**
+ * Count this user's rationguard watchers for `session`, matching both the
+ * default `rationguard` command and a `PLUK_RATIONGUARD_BIN` override, as
+ * attach does when it reaps stale watchers. pgrep exits 1 for "no match";
+ * any other failure (pgrep missing, timeout) returns null so an unknown
+ * state is never reported as 0.
+ */
+export function countRationguardWatchers(
+  session: string,
+  env: NodeJS.ProcessEnv = process.env,
+  pgrep: PgrepRunner = runPgrep,
+): number | null {
+  const override = (env['PLUK_RATIONGUARD_BIN'] ?? '').trim();
+  const patterns = new Set([rationguardWatcherPattern(session)]);
+  if (override) patterns.add(rationguardWatcherPattern(session, override));
+  const pids = new Set<string>();
+  for (const pattern of patterns) {
+    let output: string;
+    try {
+      output = pgrep([...pgrepUserScope(), '-f', pattern]);
+    } catch (err) {
+      if ((err as { status?: unknown }).status === 1) continue;
+      return null;
+    }
+    for (const pid of output.split('\n')) {
+      if (pid.trim()) pids.add(pid.trim());
+    }
+  }
+  return pids.size;
 }
 
 function readLastEvents(filePath: string, maxEvents: number): PlukEvent[] {
@@ -138,6 +190,7 @@ export function discoverSessions(runDir?: string): SessionInfo[] {
       eventCount: countEvents(filePath),
       logFile: filePath,
       tmuxAlive: tmuxSessions.has(session),
+      rationguardWatchers: countRationguardWatchers(session),
     });
   }
 

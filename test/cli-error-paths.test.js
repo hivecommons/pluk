@@ -280,6 +280,22 @@ test('sessions reports tmuxAlive=false when tmux is not installed (PLUK_RUN_DIR)
   assert.equal(sessions.length, 1);
   assert.equal(sessions[0].session, 'ghost');
   assert.equal(sessions[0].tmuxAlive, false);
+  // pgrep is not on PATH either: the watcher count is unknown, not 0.
+  assert.equal(sessions[0].rationguardWatchers, null);
+});
+
+test('sessions table shows ? in RATIONGUARD when pgrep cannot run', () => {
+  const dir = makeRunDir();
+  writeFileSync(
+    join(dir, 'logs', 'ghost.jsonl'),
+    eventLine({ ts: '2026-01-01T00:00:01.000Z', type: 'state_change', data: { cli: 'claude', to: 'idle' } }) + '\n',
+  );
+  const { code, stdout } = runCli(['sessions'], {
+    env: { PATH: '/nonexistent-dir', PLUK_RUN_DIR: dir, NO_COLOR: '1' },
+  });
+  assert.equal(code, 0);
+  const row = stdout.split('\n').find(l => l.startsWith('ghost'));
+  assert.match(row, /\?$/);
 });
 
 test('sessions skips a log file it cannot read instead of crashing', t => {

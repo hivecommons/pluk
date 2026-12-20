@@ -206,7 +206,7 @@ test('sessions renders a table row per discovered session (ls alias)', () => {
   );
   const { code, stdout } = runCli(['ls', `--run-dir=${dir}`]);
   assert.equal(code, 0);
-  assert.match(stdout, /SESSION\s+CLI\s+STATE\s+TMUX\s+LAST ACTIVITY\s+EVENTS/);
+  assert.match(stdout, /SESSION\s+CLI\s+STATE\s+TMUX\s+LAST ACTIVITY\s+EVENTS\s+RATIONGUARD/);
   assert.match(stdout, /agent-a\s+claude\s+.*idle/);
 
   // Verify column alignment by checking header and row positions
@@ -218,7 +218,8 @@ test('sessions renders a table row per discovered session (ls alias)', () => {
   assert.ok(row, 'row with agent-a found');
   assert.equal(header.indexOf('TMUX'), row.search(/[●○]/), 'TMUX header aligns with icon');
   assert.equal(header.indexOf('LAST ACTIVITY'), row.search(/\d+[smhd] ago/), 'LAST ACTIVITY header aligns with time');
-  assert.equal(header.indexOf('EVENTS'), row.search(/\d+$/), 'EVENTS header aligns with event count');
+  assert.equal(header.indexOf('EVENTS'), row.search(/\d+ +\S+$/), 'EVENTS header aligns with event count');
+  assert.equal(header.indexOf('RATIONGUARD'), row.search(/(\d+|\?)$/), 'RATIONGUARD header aligns with watcher count');
 });
 
 test('sessions keeps columns aligned when session and CLI names exceed the minimum widths', () => {
@@ -250,7 +251,8 @@ test('sessions keeps columns aligned when session and CLI names exceed the minim
     assert.equal(header.indexOf('STATE'), row.indexOf('idle'), `${name}: STATE aligns`);
     assert.equal(header.indexOf('TMUX'), row.search(/[●○]/), `${name}: TMUX aligns`);
     assert.equal(header.indexOf('LAST ACTIVITY'), row.search(/\d+[smhd] ago/), `${name}: LAST ACTIVITY aligns`);
-    assert.equal(header.indexOf('EVENTS'), row.search(/\d+$/), `${name}: EVENTS aligns`);
+    assert.equal(header.indexOf('EVENTS'), row.search(/\d+ +\S+$/), `${name}: EVENTS aligns`);
+    assert.equal(header.indexOf('RATIONGUARD'), row.search(/(\d+|\?)$/), `${name}: RATIONGUARD aligns`);
   }
 });
 

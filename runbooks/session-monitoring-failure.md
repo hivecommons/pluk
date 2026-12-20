@@ -10,7 +10,8 @@ to an idle agent, so rate limits, errors and stalls go unnoticed.
 
 ## Objectives
 
-Targets for the pipeline (attach, watch, JSONL log, subscribe), expressed in
+Targets for the pipeline (attach, watch, JSONL log, subscribe, and the rationguard
+watcher that consumes it), expressed in
 signals pluk already emits. A breach means open this runbook.
 
 | Objective | Signal | Target |
@@ -19,6 +20,7 @@ signals pluk already emits. A breach means open this runbook.
 | Publisher liveness | `pid` in `stats/watch.json` is running | Always while a session is attached |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Log writability | `logRotationFailures` (watch) | 0 |
+| Detection/rebuttal liveness | `rationguardWatchers` in `pluk sessions --json` (`RATIONGUARD` column): this user's processes matching `rationguard watch <session>` | Exactly 1 for every session attached with `--rationguard`, always while attached. 0 means the session runs with no excuse detection and no rebuttals; see [attach-failure.md](attach-failure.md) |
 
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
