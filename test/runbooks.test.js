@@ -106,3 +106,25 @@ test('the release-rollback runbook covers npm maintainer auth and the GitHub Lat
   assert.ok(doc.includes('npm dist-tag add @hivecommons/pluk@<last-good-version> latest'), 'release-rollback.md lost the npm latest repoint');
   assert.ok(doc.includes('gh release edit v<last-good-version> --latest'), 'release-rollback.md does not move the GitHub Latest badge back');
 });
+
+// `pluk send` is the delivery half of the rationguard rebuttal path: without
+// stated objectives an operator can tell a subscriber stopped delivering
+// (rotationGaps) but not that a rebuttal never reached the agent. The send
+// runbook must state its targets in the signals pluk emits and bound them to
+// the per-invocation snapshot, and the monitoring runbook's Objectives section
+// must cross-link it so both halves of the rebuttal path have expectations.
+test('the send-failure runbook states send-path objectives', () => {
+  const doc = read('send-failure.md');
+  const start = doc.indexOf('## Objectives');
+  assert.ok(start >= 0, 'send-failure.md lost its Objectives section');
+  const section = doc.slice(start, doc.indexOf('## Triage'));
+  assert.ok(section.includes('`tmuxSendFailures`'), 'send-failure.md objectives do not name the send counter');
+  assert.ok(/exit code/i.test(section), 'send-failure.md objectives do not state the exit-code target');
+  assert.ok(section.includes('resets it to 0'), 'send-failure.md objectives do not bound the snapshot to the latest invocation');
+});
+
+test('the session-monitoring Objectives section cross-links the send runbook', () => {
+  const doc = read('session-monitoring-failure.md');
+  const section = doc.slice(doc.indexOf('## Objectives'), doc.indexOf('## Triage'));
+  assert.ok(section.includes('send-failure.md'), 'session-monitoring-failure.md objectives do not cross-link send-failure.md');
+});
