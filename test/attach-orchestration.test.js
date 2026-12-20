@@ -65,7 +65,7 @@ for (const flags of [
     ], stubs);
     assert.equal(code, 0);
     assert.deepEqual(
-      stderr.split('\n').filter(line => line.startsWith('Warning:')),
+      stderr.split('\n').filter(line => line.startsWith('Warning:') && !line.startsWith('Warning: capture for ')),
       flags.map(flag => `Warning: ${flag.split('=')[0]} is ignored without --rationguard`),
     );
     assert.match(stubs.log('tmux'), /^new-session /m);

@@ -15,10 +15,12 @@ after(() => {
 });
 
 function tmuxStub(stubs, runDir, { pipe, publish }) {
+  // Published a minute ahead: the stub shell clock is second-resolution and would land before the attach start.
+  const updatedAt = new Date(Date.now() + 60_000).toISOString();
   writeStub(stubs.dir, 'tmux', `#!/bin/sh
 [ "$1" = "has-session" ] && exit 1
 if [ "$1" = "pipe-pane" ]; then
-  ${publish ? `mkdir -p '${runDir}/stats'; printf '{"updated_at":"%s"}\\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" > '${runDir}/stats/watch.json'` : ':'}
+  ${publish ? `mkdir -p '${runDir}/stats'; printf '{"updated_at":"%s"}\\n' '${updatedAt}' > '${runDir}/stats/watch.json'` : ':'}
 fi
 [ "$1" = "list-panes" ] && echo ${pipe}
 exit 0
