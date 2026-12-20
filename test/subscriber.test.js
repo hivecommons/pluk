@@ -179,6 +179,22 @@ test('stallAfterMs reports an error when the publisher\'s captureFailures is sti
   }
 });
 
+test('stallAfterMs ignores a single transient capture failure', async () => {
+  const dir = makeRunDir();
+  let count = 0;
+  const snap = () => writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), captureFailures: count });
+  // Refresh the snapshot so it stays fresh; bump the count exactly once.
+  const tick = setInterval(snap, 200);
+  setTimeout(() => { count = 1; snap(); }, 300);
+  try {
+    snap();
+    assert.equal((await stallError(dir)).length, 0);
+  } finally {
+    clearInterval(tick);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('stallAfterMs stays quiet while a healthy publisher\'s captureFailures is flat', async () => {
   const dir = makeRunDir();
   try {
