@@ -27,3 +27,20 @@ test('a timed-out send-keys is counted and the send snapshot is written', () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('send snapshot totals accumulate across invocations', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pluk-send-totals-'));
+  try {
+    const fail = () => { throw new Error('boom'); };
+    const ok = () => {};
+    const read = () => JSON.parse(readFileSync(join(dir, 'stats', 'send.json'), 'utf-8'));
+    assert.throws(() => runWithSendStats(['send-keys', '-t', '=s:', 'x'], fail, dir));
+    assert.throws(() => runWithSendStats(['send-keys', '-t', '=s:', 'x'], fail, dir));
+    runWithSendStats(['send-keys', '-t', '=s:', 'x'], ok, dir);
+    runWithSendStats(['other-command'], ok, dir);
+    assert.equal(read().sendFailuresTotal, 2);
+    assert.equal(read().sendAttemptsTotal, 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
