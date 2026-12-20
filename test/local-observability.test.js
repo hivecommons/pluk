@@ -297,3 +297,11 @@ test('the tmux seam is a pure wrapper: it never writes send stats itself', t => 
   assert.throws(() => tmuxRunInherited(['send-keys', '-t', '=s:', 'Enter']));
   assert.ok(!existsSync(join(dir, 'stats', 'send.json')));
 });
+
+test('writeLocalStats reports whether the snapshot was written', t => {
+  const dir = scratch(t);
+  assert.equal(writeLocalStats('watch', { linesSeen: 1 }, dir), true);
+  const blocked = join(dir, 'blocked');
+  writeFileSync(blocked, 'not a directory');
+  assert.equal(writeLocalStats('watch', { linesSeen: 1 }, blocked), false);
+});
