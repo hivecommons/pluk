@@ -20,6 +20,11 @@ signals pluk already emits. A breach means open this runbook.
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Log writability | `logRotationFailures` (watch) | 0 |
 
+The table above covers detection and delivery of events to consumers. The
+other half of the rationguard rebuttal path — transporting the rebuttal to the
+agent over `pluk send` — has its own objectives in
+[send-failure.md](send-failure.md).
+
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness or liveness
