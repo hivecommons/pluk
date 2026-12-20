@@ -11,7 +11,8 @@
 //     cli.js always passes a cli, so only a direct call reaches this arm
 //   - attach() with an explicit workDir (`--dir`)
 // The darwin-only detectTerminal arm (process.platform === 'darwin' with no
-// TERM_PROGRAM match) is unreachable on Linux CI and stays uncovered.
+// TERM_PROGRAM match) runs on the macOS leg of the Test workflow; the
+// missing-TERM_PROGRAM test below asserts the darwin outcome there.
 // Child-process tests reuse the stub-bin PATH pattern from
 // attach-orchestration.test.js.
 import { test, after } from 'node:test';
@@ -199,7 +200,7 @@ test('attach --rationguard-bin with a missing binary fails before any tmux call'
 
 // --- detectTerminal / resolveTmuxPath fallbacks --------------------------------------
 
-test('a missing TERM_PROGRAM yields the plain attach hint off-mac', () => {
+test('a missing TERM_PROGRAM opens Terminal on macOS and prints the plain attach hint elsewhere', () => {
   const stubs = makeStubs({ which: ['tmux', 'pluk', 'rationguard'] });
   const { code, stderr } = runAttach(
     ['agent-nt', `--run-dir=${makeRunDir()}`, '--rationguard'],
@@ -207,8 +208,15 @@ test('a missing TERM_PROGRAM yields the plain attach hint off-mac', () => {
     { TERM_PROGRAM: undefined },
   );
   assert.equal(code, 0);
-  assert.match(stderr, /To interact with the agent: tmux attach -t agent-nt/);
-  assert.equal(stubs.log('osascript'), '', 'osascript must not run off-mac');
+  if (process.platform === 'darwin') {
+    assert.match(stderr, /Opened Terminal window attached to tmux session: agent-nt/);
+    const call = stubs.log('osascript');
+    assert.match(call, /tell application "Terminal" to do script/);
+    assert.ok(call.includes(`attach -t '=agent-nt:'`), call);
+  } else {
+    assert.match(stderr, /To interact with the agent: tmux attach -t agent-nt/);
+    assert.equal(stubs.log('osascript'), '', 'osascript must not run off-mac');
+  }
 });
 
 test('resolveTmuxPath falls back to a bare tmux when `which tmux` fails', () => {
