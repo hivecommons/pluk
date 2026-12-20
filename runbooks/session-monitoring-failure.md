@@ -22,6 +22,11 @@ signals pluk already emits. A breach means open this runbook.
 | Log writability | `logRotationFailures` (watch) | 0 |
 | Detection/rebuttal liveness | `rationguardWatchers` in `pluk sessions --json` (`RATIONGUARD` column): this user's processes matching `rationguard watch <session>` | Exactly 1 for every session attached with `--rationguard`, always while attached. 0 means the session runs with no excuse detection and no rebuttals; see [attach-failure.md](attach-failure.md) |
 
+The table above covers detection and delivery of events to consumers. The
+other half of the rationguard rebuttal path — transporting the rebuttal to the
+agent over `pluk send` — has its own objectives in
+[send-failure.md](send-failure.md).
+
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness or liveness
