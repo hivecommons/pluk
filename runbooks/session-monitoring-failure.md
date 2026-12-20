@@ -8,6 +8,23 @@ that should be active, exits with an error, or reports the wrong state.
 Anyone consuming the JSONL event stream. A silent subscriber looks identical
 to an idle agent, so rate limits, errors and stalls go unnoticed.
 
+## Objectives
+
+Targets for the pipeline (attach, watch, JSONL log, subscribe), expressed in
+signals pluk already emits. A breach means open this runbook.
+
+| Objective | Signal | Target |
+| --- | --- | --- |
+| Publisher freshness | Age of `updated_at` in `<run-dir>/stats/watch.json` | Under 60 s. The file is rewritten every 30 s (`LOG_ROTATE_CHECK_INTERVAL_MS`), so 60 s is two missed writes |
+| Publisher liveness | `pid` in `stats/watch.json` is running | Always while a session is attached |
+| Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
+| Log writability | `logRotationFailures` (watch) | 0 |
+
+Consumers that cannot poll the snapshot can run
+`pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
+been silent that long and the publisher fails the freshness or liveness
+objectives above, so a supervisor can restart the pipeline.
+
 ## Triage
 
 1. Is the log file being written?
@@ -42,7 +59,7 @@ to an idle agent, so rate limits, errors and stalls go unnoticed.
    | `linesRead` = 0 (subscribe) | Log is empty or the subscriber reads the wrong run dir |
 5. Is the watcher itself alive and classifying? `pluk watch <session>` keeps a
    latest-process snapshot at `<run-dir>/stats/watch.json` (no `--diagnostics`
-   needed). Check `updated_at` is within the last ~30 s and `pid` is running;
+   needed). Check `updated_at` is within the last 60 s (see Objectives) and `pid` is running;
    a stale file means the watcher exited or hung (the file outlives the process).
    ```sh
    cat "<run-dir>/stats/watch.json"; kill -0 "$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "<run-dir>/stats/watch.json")" && echo alive

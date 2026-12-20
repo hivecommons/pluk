@@ -846,3 +846,62 @@ test('start() still emits error on log-file timeout when a listener is attached'
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function writeSnapshot(dir, snap) {
+  mkdirSync(join(dir, 'stats'), { recursive: true });
+  writeFileSync(join(dir, 'stats', 'watch.json'), JSON.stringify(snap));
+}
+
+async function stallError(dir, ...rest) {
+  // An explicit `undefined` must reach the Subscriber, so don't use a default parameter.
+  const stallAfterMs = rest.length ? rest[0] : 50;
+  writeFileSync(join(dir, 'logs', 's.jsonl'), eventLine('idle'));
+  const sub = new Subscriber({ session: 's', runDir: dir, stallAfterMs });
+  const errors = [];
+  sub.on('error', e => errors.push(e));
+  const done = sub.start();
+  await Promise.race([done, new Promise(r => setTimeout(r, 1500))]);
+  sub.stop();
+  await done;
+  return errors;
+}
+
+test('stallAfterMs reports an error when the log is silent and watch.json is missing', async () => {
+  const dir = makeRunDir();
+  try {
+    const errors = await stallError(dir);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /publisher for s is not running/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs reports an error when watch.json is stale', async () => {
+  const dir = makeRunDir();
+  try {
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date(Date.now() - 120_000).toISOString() });
+    assert.equal((await stallError(dir)).length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs reports an error when the publisher pid is not running', async () => {
+  const dir = makeRunDir();
+  try {
+    writeSnapshot(dir, { pid: 2 ** 22 + 12345, updated_at: new Date().toISOString() });
+    assert.equal((await stallError(dir)).length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet while the publisher is fresh and alive', async () => {
+  const dir = makeRunDir();
+  try {
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString() });
+    assert.equal((await stallError(dir)).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('without stallAfterMs a silent log never errors', async () => {
+  const dir = makeRunDir();
+  try {
+    assert.equal((await stallError(dir, undefined)).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

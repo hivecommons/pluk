@@ -359,3 +359,10 @@ test('unknown or misspelled --flags exit 2 with an unknown-flag error', () => {
     assert.match(r.stderr, new RegExp(`unknown flag --${flag}`));
   }
 });
+
+test('subscribe rejects a non-positive --stall-after', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, [new URL('../dist/cli.js', import.meta.url).pathname, 'subscribe', 's', '--stall-after=0'], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--stall-after expects a positive number/);
+});
