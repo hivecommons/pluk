@@ -1,0 +1,1 @@
+- `pluk send` now fails with `ETIMEDOUT` after 5 s instead of hanging when the tmux server is wedged, and `pluk subscribe --stall-after` now treats a capture-mode publisher whose `captureFailures` keeps rising as dead.

@@ -18,6 +18,7 @@ signals pluk already emits. A breach means open this runbook.
 | --- | --- | --- |
 | Publisher freshness | Age of `updated_at` in `<run-dir>/stats/watch.json` | Under 60 s. The file is rewritten every 30 s (`LOG_ROTATE_CHECK_INTERVAL_MS`), so 60 s is two missed writes |
 | Publisher liveness | `pid` in `stats/watch.json` is running | Always while a session is attached |
+| Capture health | `captureFailures` in `stats/watch.json` (watch `--capture`) | Flat while `framesPolled` advances; `--stall-after` treats a rising count as a dead publisher |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Log writability | `logRotationFailures` (watch) | 0 |
 | Detection/rebuttal liveness | `rationguardWatchers` in `pluk sessions --json` (`RATIONGUARD` column): this user's processes matching `rationguard watch <session>` | Exactly 1 for every session attached with `--rationguard`, always while attached. 0 means the session runs with no excuse detection and no rebuttals; see [attach-failure.md](attach-failure.md) |
