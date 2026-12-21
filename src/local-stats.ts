@@ -8,12 +8,14 @@ import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSe
  * Rename a private staging file so readers see complete JSON, and an existing
  * destination symlink is replaced rather than followed or truncated.
  *
- * A session-attributed watcher also publishes `stats/<command>-<session>.json`
- * with the same counters plus a dedicated `session` field. The shared
- * `<command>.json` is replaced by every watcher in the run dir, so its
- * freshness only proves that *some* watcher is alive; the per-session file is
- * what lets `subscribe --stall-after` verify the publisher for one session
- * (#575). The `session` field is an attribution key, not a counter label, and
+ * A session-attributed watcher or subscriber also publishes
+ * `stats/<command>-<session>.json` with the same counters plus a dedicated
+ * `session` field. The shared `<command>.json` is replaced by every watcher
+ * or subscriber in the run dir, so its freshness only proves that *some* one
+ * is alive; the per-session file is what lets `subscribe --stall-after`
+ * verify the publisher for one session (#575) and lets an operator check one
+ * subscriber without a live sibling masking it (#638). The `session` field is
+ * an attribution key, not a counter label, and
  * the session name is already a path segment of `logs/<session>.jsonl` in the
  * same private run dir, so it adds no new exposure.
  */
@@ -74,11 +76,11 @@ export const LOCAL_STATS_INTERVAL_MS = 30_000;
  * Epoch ms of the `updated_at` in `<run-dir>/stats/<command>.json`, or in the
  * session-attributed `<command>-<session>.json` when `session` is given, or
  * null when the file is missing, unreadable, or carries no parseable timestamp.
- * The per-session snapshot is the only one a sibling watcher sharing the run
- * dir cannot rewrite (#575, #630, #634).
+ * The per-session snapshot is the only one a sibling watcher or subscriber
+ * sharing the run dir cannot rewrite (#575, #630, #634, #638).
  */
 export function readLocalStatsUpdatedAt(
-  command: 'watch' | 'send',
+  command: 'watch' | 'send' | 'subscribe',
   runDir?: string,
   session?: string,
 ): number | null {
