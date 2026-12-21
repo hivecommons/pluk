@@ -176,3 +176,16 @@ test('the session-monitoring Objectives section cross-links the send runbook', (
   const section = doc.slice(doc.indexOf('## Objectives'), doc.indexOf('## Triage'));
   assert.ok(section.includes('send-failure.md'), 'session-monitoring-failure.md objectives do not cross-link send-failure.md');
 });
+
+// A capture-mode watcher used to pass every publisher-side objective while
+// its tmux dependency failed (#570): capture health must be stated as an
+// objective in a signal pluk already emits, and the --stall-after paragraph
+// must say it is enforced there too.
+test('the session-monitoring Objectives section states a capture-health objective', () => {
+  const doc = read('session-monitoring-failure.md');
+  const section = doc.slice(doc.indexOf('## Objectives'), doc.indexOf('## Triage'));
+  assert.ok(/capture health/i.test(section), 'the Objectives table has no capture-health row');
+  assert.ok(section.includes('`captureFailures`'), 'the capture-health objective does not name the captureFailures signal');
+  assert.ok(/stall-after[\s\S]*capture-health|capture-health[\s\S]*stall-after/.test(section),
+    'the --stall-after paragraph does not say it enforces the capture-health objective');
+});

@@ -3,8 +3,8 @@ export { ANSI_RED, ANSI_GREEN, ANSI_CYAN, ANSI_DIM, ANSI_BOLD, ANSI_RESET } from
 export { Classifier, stripANSI, type ClassifierOptions } from './classifier.js';
 export { type PatternSet, type PatternId, type PatternWarning, getPatterns, loadPatterns, parsePatternsContent, listAvailableCLIs, bundledPatternsDir, BUILTIN_PATTERNS } from './patterns.js';
 export { Subscriber, subscribe, type SubscriberOptions, type SubscriberStats } from './subscriber.js';
-export { watch, emptyWatchStats, type WatchOptions, type WatchHandle, type WatchStats, type ClassificationStats } from './watch.js';
+export { watch, emptyWatchStats, CAPTURE_FAILURE_EXIT_COUNT, CAPTURE_FAILURE_EXIT_MS, type WatchOptions, type WatchHandle, type WatchStats, type ClassificationStats } from './watch.js';
 export { startDiagnostics } from './diagnostics.js';
-export { discoverSessions, type SessionInfo } from './sessions.js';
+export { discoverSessions, discoverSessionsWithStatus, type SessionInfo, type SessionDiscovery } from './sessions.js';
 export { attach, type AttachOptions } from './attach.js';
 export { send, type SendOptions } from './send.js';

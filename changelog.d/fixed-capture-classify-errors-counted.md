@@ -1,0 +1,1 @@
+- `pluk watch --capture` counts frames whose classification throws in `classifyErrors` (visible to `--diagnostics` and `subscribe --stall-after`) without feeding the capture-failure exit bound; README and runbook now document the exit-1 behavior of capture mode (#570)

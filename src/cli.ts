@@ -2,11 +2,11 @@
 
 import { basename, join } from 'node:path';
 import { Subscriber } from './subscriber.js';
-import { watch } from './watch.js';
+import { watch, CAPTURE_FAILURE_EXIT_COUNT, CAPTURE_FAILURE_EXIT_MS } from './watch.js';
 import { startDiagnostics, log, MAX_INTERVAL_MS } from './diagnostics.js';
 import { PLUK_EVENT_TYPES, type PlukEventType } from './event.js';
 import { listAvailableCLIs, bundledPatternsDir, getPatterns, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
-import { discoverSessions } from './sessions.js';
+import { discoverSessionsWithStatus } from './sessions.js';
 import { resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
 import { attach, splitShellWords } from './attach.js';
 import { send } from './send.js';
@@ -234,6 +234,14 @@ function cmdWatch(args: string[]): void {
     mode: capture ? 'capture' : 'stream',
     pane: flags['pane'],
     captureIntervalMs,
+    // A capture watcher that can no longer poll tmux is a dead pipeline with
+    // a live pid: report it once and exit 1 so a supervisor — or an operator
+    // reading the runbook — sees the dependency failure instead of a healthy
+    // quiet session (#570).
+    onCaptureFailureExit() {
+      log('error', `tmux capture-pane has failed continuously (${CAPTURE_FAILURE_EXIT_COUNT} polls in a row or ${Math.round(CAPTURE_FAILURE_EXIT_MS / 1000)}s, whichever comes first) — the pane or tmux server is gone, so no events can flow; exiting (see runbooks/session-monitoring-failure.md)`);
+      process.exit(1);
+    },
     onEvent(event) {
       try {
         console.log(JSON.stringify(event));
@@ -247,53 +255,73 @@ function cmdWatch(args: string[]): void {
   // session; the JSONL log itself is appended by the shell's `>>`
   // redirection, so this is the only place that can bound its growth for a
   // long-running session. Guard the session name the same way `attach`
-  // does before deriving a log path from it. Without a session positional
-  // the "stdin" label is only a placeholder: this watch is not writing to
-  // any <run-dir>/logs file, so it must not rotate one.
+  // does before deriving a log path from it.
 
-  // Declared outside the try so the diagnostics closure can read it; the
-  // counting rationale is at reportStats below.
+  // Declared outside the arming block so the diagnostics closure can read
+  // it; the counting rationale is at reportStats below.
   let statsWriteFailures = 0;
-  try {
-    if (positional[0] === undefined) throw new Error('no session');
-    validateSessionName(session);
-    const runDir = resolveRunDir(flags['run-dir']);
-    const logFile = join(runDir, 'logs', `${session}.jsonl`);
-    // A failed rotation stays off stderr (pipe-pane must not get noisy), so
-    // count it here: an unwritable log would otherwise grow without bound
-    // with nothing in the snapshot to show it.
-    let logRotations = 0;
-    let logRotationFailures = 0;
-    // A failed stats write is swallowed too, so count it: otherwise a healthy
-    // watcher with an unwritable run dir looks like a dead one (stale file).
-    // The session attributes the per-session snapshot (stats/watch-<session>.json)
-    // that `subscribe --stall-after` checks, so a sibling watcher sharing the
-    // run dir cannot mask this watcher's death (#575).
-    const reportStats = (): void => {
-      if (!writeLocalStats('watch', {
-        ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
-        statsWriteFailures,
-      }, runDir, session)) statsWriteFailures++;
-    };
-    reportStats();
-    const rotateInterval = setInterval(() => {
-      try {
-        if (rotateLogFileIfNeeded(logFile)) logRotations++;
-      } catch {
-        // Never let rotation crash pipe-pane
-        logRotationFailures++;
-      }
-      reportStats();
-    }, LOG_ROTATE_CHECK_INTERVAL_MS);
-    rotateInterval.unref();
 
-    process.on('exit', () => {
-      clearInterval(rotateInterval);
+  // Two skip reasons, only one of which is silent. Without a session
+  // positional the "stdin" label is only a placeholder: this watch is not
+  // writing to any <run-dir>/logs file, so it must not rotate one and the
+  // skip stays quiet. An unsafe session label is different: this watch is
+  // meant to pair with a log file, so skipping rotation and stats/watch.json
+  // publication is a real degradation — without a warning, `pluk sessions`
+  // reports the watcher as stale forever while events keep flowing, and the
+  // log grows past PLUK_LOG_MAX_BYTES with nothing explaining either. The
+  // skip itself stays: an unsafe label must not become a path segment.
+  let logPathArmed = false;
+  if (positional[0] !== undefined) {
+    try {
+      validateSessionName(session);
+      logPathArmed = true;
+    } catch (err) {
+      log('warn', `session label is not safe for a log path: ${(err as Error).message}. Log rotation and stats/watch.json publication are skipped, so "pluk sessions" reports this watcher as stale.`);
+    }
+  }
+
+  if (logPathArmed) {
+    // Arming is best-effort: a run dir that cannot be resolved or used must
+    // not kill a pipe-pane watcher that would otherwise keep classifying, so
+    // any setup failure here skips rotation and stats exactly as before.
+    try {
+      const runDir = resolveRunDir(flags['run-dir']);
+      const logFile = join(runDir, 'logs', `${session}.jsonl`);
+      // A failed rotation stays off stderr (pipe-pane must not get noisy), so
+      // count it here: an unwritable log would otherwise grow without bound
+      // with nothing in the snapshot to show it.
+      let logRotations = 0;
+      let logRotationFailures = 0;
+      // A failed stats write is swallowed too, so count it: otherwise a healthy
+      // watcher with an unwritable run dir looks like a dead one (stale file).
+      // The session attributes the per-session snapshot (stats/watch-<session>.json)
+      // that `subscribe --stall-after` checks, so a sibling watcher sharing the
+      // run dir cannot mask this watcher's death (#575).
+      const reportStats = (): void => {
+        if (!writeLocalStats('watch', {
+          ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
+          statsWriteFailures,
+        }, runDir, session)) statsWriteFailures++;
+      };
       reportStats();
-    });
-  } catch {
-    // No explicit session (placeholder label) or an unsafe session name —
-    // skip rotation rather than derive a log path from it.
+      const rotateInterval = setInterval(() => {
+        try {
+          if (rotateLogFileIfNeeded(logFile)) logRotations++;
+        } catch {
+          // Never let rotation crash pipe-pane
+          logRotationFailures++;
+        }
+        reportStats();
+      }, LOG_ROTATE_CHECK_INTERVAL_MS);
+      rotateInterval.unref();
+
+      process.on('exit', () => {
+        clearInterval(rotateInterval);
+        reportStats();
+      });
+    } catch {
+      // Skip rotation/stats publication; the event stream keeps flowing.
+    }
   }
 
   const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats(), statsWriteFailures }), diagnosticsFlag);
@@ -366,11 +394,28 @@ function cmdAttach(args: string[]): void {
 function cmdSessions(args: string[]): void {
   const { flags } = parseArgs(args, COMMAND_FLAGS['sessions']!, 'sessions');
   const runDir = flags['run-dir'] ?? process.env['PLUK_RUN_DIR'];
-  const sessions = discoverSessions(runDir);
+  const { sessions, logsDirError, tmuxError } = discoverSessionsWithStatus(runDir);
+
+  // The runbooks send operators here during incidents, so "cannot read" must
+  // not look like "nothing monitored": an unreadable logs dir warns on stderr
+  // and exits 1 instead of printing the healthy empty-fleet message. A missing
+  // logs dir (nothing attached under this run dir yet) still exits 0.
+  if (tmuxError && sessions.length > 0) {
+    log('warn', `tmux list-sessions failed (${tmuxError}); every session shows as not tmux-alive (○)`);
+  }
 
   if (flags['json'] === 'true') {
     console.log(JSON.stringify(sessions, null, 2));
+    if (logsDirError) {
+      log('warn', `${logsDirError} (nothing can be listed until it is readable; see runbooks/run-dir-refused.md)`);
+      process.exit(1);
+    }
     return;
+  }
+
+  if (logsDirError) {
+    log('warn', `${logsDirError} (nothing can be listed until it is readable; see runbooks/run-dir-refused.md)`);
+    process.exit(1);
   }
 
   if (sessions.length === 0) {

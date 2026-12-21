@@ -227,7 +227,7 @@ test('SIGINT while the rationguard watcher runs exits promptly and reaps the wat
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`watcher never started; got: ${out}`)), 10000);
     const poll = setInterval(() => {
-      if (existsSync(rgPidFile)) {
+      if (existsSync(rgPidFile) && readFileSync(rgPidFile, 'utf-8').trim() !== '') { // the stub creates the file before it writes the pid
         clearTimeout(timer);
         clearInterval(poll);
         resolve();
@@ -290,7 +290,7 @@ test('SIGTERM while the rationguard watcher runs exits promptly and reaps the wa
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`watcher never started; got: ${out}`)), 10000);
     const poll = setInterval(() => {
-      if (existsSync(rgPidFile)) {
+      if (existsSync(rgPidFile) && readFileSync(rgPidFile, 'utf-8').trim() !== '') { // the stub creates the file before it writes the pid
         clearTimeout(timer);
         clearInterval(poll);
         resolve();

@@ -17,6 +17,21 @@ const ROTATION_RETRY_LIMIT = 3;
 const HEAD_FINGERPRINT_BYTES = 256;
 /** `stats/watch-<session>.json` (or the shared `stats/watch.json`) is rewritten every 30 s; two missed writes mean the publisher is gone. */
 const PUBLISHER_STALE_MS = 60_000;
+const SNAPSHOT_STALE_REASON = 'stale or missing publisher snapshot (stats/watch-<session>.json or stats/watch.json)';
+const SNAPSHOT_OTHER_SESSION_REASON = 'the publisher snapshot is attributed to another session';
+const PATTERN_DRIFT_REASON = 'input is flowing but no pattern matches — the monitored CLI output format may have drifted';
+const SNAPSHOT_NO_PID_REASON = 'the publisher snapshot has no pid';
+/**
+ * Failed capture polls in an unbroken run before `captureFailures` counts as a
+ * dead publisher. The run only grows across snapshot reads in which nearly
+ * every polled frame failed ({@link CAPTURE_FAILURE_RATIO}) and resets as soon
+ * as a read shows the watcher polling successfully, so scattered transient
+ * failures over a long idle window never add up; a watcher that truly cannot
+ * read its pane fails every poll and crosses this within seconds.
+ */
+const CAPTURE_FAILURE_RISE_MIN = 10;
+/** Share of the polls between two snapshot reads that must have failed for the interval to extend the failure run. */
+const CAPTURE_FAILURE_RATIO = 0.9;
 /**
  * Watcher health counters whose steady rise means no events can flow even
  * though the watcher process itself stays alive: its tmux capture keeps
@@ -26,6 +41,12 @@ const PUBLISHER_STALE_MS = 60_000;
  */
 const PUBLISHER_HEALTH_COUNTERS = ['captureFailures', 'emitErrors', 'classifyErrors', 'inputErrors'] as const;
 type PublisherHealthCounter = (typeof PUBLISHER_HEALTH_COUNTERS)[number];
+const RISING_REASONS: Record<PublisherHealthCounter, string> = {
+  captureFailures: 'its capture-mode watcher cannot read the tmux pane',
+  emitErrors: 'its event sink keeps throwing',
+  classifyErrors: 'its classifier keeps throwing',
+  inputErrors: 'its input stream keeps erroring',
+};
 
 /**
  * Bounded aggregate health counters for one subscriber: fixed categories
@@ -88,6 +109,10 @@ export class Subscriber extends EventEmitter {
    * stage of its pipeline.
    */
   private lastPublisherCounters: Partial<Record<PublisherHealthCounter, number>> = {};
+  /** Failed polls in the current unbroken run of all-failing snapshot intervals; reset by a healthy interval or by data arriving. */
+  private captureFailureRun = 0;
+  /** `framesPolled` from the previous snapshot read, to turn the `captureFailures` delta into a failure rate. */
+  private lastFramesPolled: number | undefined;
   /** `linesSeen` from the previous publisher snapshot read, to spot input that keeps flowing while nothing classifies. */
   private lastLinesSeen: number | undefined;
   /** Total detector matches from the previous publisher snapshot read, to spot a pattern set that no longer fits the CLI. */
@@ -227,14 +252,23 @@ export class Subscriber extends EventEmitter {
             ({ position, partial, decoder } = await this.resumeAfterRotation(fh));
             continue;
           }
-          if (this.stallAfterMs !== undefined && Date.now() - lastDataAt >= this.stallAfterMs && (await this.publisherDead())) {
-            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch-${this.session}.json, a snapshot attributed to another session, dead pid, or rising captureFailures, emitErrors, classifyErrors or inputErrors, or input flowing while no pattern matches)`));
-            return;
+          if (this.stallAfterMs !== undefined && Date.now() - lastDataAt >= this.stallAfterMs) {
+            const deadReason = await this.publisherDeadReason();
+            if (deadReason !== null) {
+              this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (${deadReason})`));
+              return;
+            }
           }
           await sleep(POLL_INTERVAL_MS);
           continue;
         }
         lastDataAt = Date.now();
+        // Data is flowing, so the publisher can poll its pane: forget any
+        // failure baseline so old, recovered failures never count toward a
+        // later stall.
+        this.lastPublisherCounters = {};
+        this.captureFailureRun = 0;
+        this.lastFramesPolled = undefined;
 
         if (this.resumePending) {
           ({ position, partial, decoder } = await this.resumeAfterRotation(fh));
@@ -369,42 +403,61 @@ export class Subscriber extends EventEmitter {
    * per-session snapshot (a publisher too old to write one) the shared file
    * keeps today's whole-run-dir semantics.
    */
-  private async publisherDead(): Promise<boolean> {
+  private async publisherDeadReason(): Promise<string | null> {
     let raw: string;
     try {
       raw = await readFile(join(this.runDir, 'stats', `watch-${this.session}.json`), 'utf8');
     } catch (err) {
       // An unreadable per-session snapshot counts as dead, like the shared one.
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return true;
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return SNAPSHOT_STALE_REASON;
       // No per-session snapshot: an older publisher only writes the shared file.
       try {
         raw = await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8');
       } catch {
-        return true;
+        return SNAPSHOT_STALE_REASON;
       }
     }
-    let snap: { pid?: unknown; updated_at?: unknown; session?: unknown; linesSeen?: unknown; patternMatches?: unknown } & Partial<Record<PublisherHealthCounter, unknown>>;
+    let snap: { pid?: unknown; updated_at?: unknown; session?: unknown; linesSeen?: unknown; framesPolled?: unknown; patternMatches?: unknown } & Partial<Record<PublisherHealthCounter, unknown>>;
     try {
       snap = JSON.parse(raw);
     } catch {
-      return true;
+      return SNAPSHOT_STALE_REASON;
     }
-    if (typeof snap.session === 'string' && snap.session !== this.session) return true;
+    if (typeof snap.session === 'string' && snap.session !== this.session) return SNAPSHOT_OTHER_SESSION_REASON;
     const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
-    if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return true;
-    if (typeof snap.pid !== 'number') return true;
+    if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return SNAPSHOT_STALE_REASON;
+    if (typeof snap.pid !== 'number') return SNAPSHOT_NO_PID_REASON;
     try {
       process.kill(snap.pid, 0);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EPERM') return true;
+      if ((err as NodeJS.ErrnoException).code !== 'EPERM') return `pid ${snap.pid} is not running`;
     }
-    let rising = false;
+    let rising: string | null = null;
     for (const key of PUBLISHER_HEALTH_COUNTERS) {
       const value = snap[key];
       if (typeof value !== 'number') continue;
       const previous = this.lastPublisherCounters[key];
       this.lastPublisherCounters[key] = value;
-      if (previous !== undefined && value > previous) rising = true;
+      if (key === 'captureFailures') {
+        // Judge the failure rate per interval, not a running total: only an
+        // unbroken run of (nearly) all-failing intervals is a dead pane.
+        const frames = typeof snap.framesPolled === 'number' ? snap.framesPolled : undefined;
+        const previousFrames = this.lastFramesPolled;
+        this.lastFramesPolled = frames;
+        if (previous !== undefined) {
+          const failed = value - previous;
+          const polled = frames !== undefined && previousFrames !== undefined ? frames - previousFrames : undefined;
+          if (failed > 0) {
+            if (polled === undefined || failed >= polled * CAPTURE_FAILURE_RATIO) this.captureFailureRun += failed;
+            else this.captureFailureRun = 0;
+          } else if (polled !== undefined && polled > 0) {
+            this.captureFailureRun = 0;
+          }
+        }
+        if (this.captureFailureRun < CAPTURE_FAILURE_RISE_MIN) continue;
+      }
+      if (previous === undefined || value <= previous || rising !== null) continue;
+      rising = `${key} still rising in the publisher snapshot — ${RISING_REASONS[key]}`;
     }
     // Pattern drift: input advances between two snapshots while the total
     // match count does not: the classifier runs fine but no pattern fits
@@ -440,7 +493,7 @@ export class Subscriber extends EventEmitter {
         // silence that got us here) before it counts.
         const now = Date.now();
         this.driftSince ??= now;
-        if (now - this.driftSince >= (this.stallAfterMs ?? 0)) rising = true;
+        if (now - this.driftSince >= (this.stallAfterMs ?? 0)) rising ??= PATTERN_DRIFT_REASON;
       } else if (freshSnapshot) {
         this.driftSince = undefined;
       }

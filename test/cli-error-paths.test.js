@@ -11,6 +11,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -323,6 +324,38 @@ test('watch --capture without a value uses the default poll interval', async () 
   assert.equal(ev.session, 'cap-default');
 });
 
+// A capture watcher whose tmux dependency is gone used to poll quietly
+// forever with a live pid and a fresh stats/watch.json (#570). It must exit 1
+// with an error on stderr once the failure run reaches the count bound (60
+// polls — about 3 s at --capture=50), and its final snapshot must record the
+// failures so the runbook's triage can see them.
+test('watch --capture exits 1 after sustained capture failures', async () => {
+  const failBin = mkdtempSync(join(scratch, 'failbin-'));
+  writeFileSync(join(failBin, 'tmux'), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(failBin, 'tmux'), 0o755);
+  const dir = makeRunDir();
+  const child = spawn(process.execPath, [CLI, 'watch', 'cap-dead', '--cli=claude', '--capture=50', `--run-dir=${dir}`], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, PATH: `${failBin}:${process.env.PATH}` },
+  });
+  let err = '';
+  child.stderr.on('data', d => { err += d; });
+  const exited = new Promise(resolve => child.on('exit', (code, signal) => resolve({ code, signal })));
+  const timer = setTimeout(() => child.kill('SIGKILL'), 15000);
+  try {
+    const { code, signal } = await exited;
+    assert.equal(signal, null, `must not die from a signal; stderr: ${err}`);
+    assert.equal(code, 1, `expected exit 1 after the capture failure run; stderr: ${err}`);
+    assert.match(err, /capture-pane/, `the exit must say why; stderr: ${err}`);
+    const snap = JSON.parse(readFileSync(join(dir, 'stats', 'watch.json'), 'utf8'));
+    assert.ok(snap.captureFailures >= 60, `final snapshot must record the failure run, got ${JSON.stringify(snap)}`);
+  } finally {
+    clearTimeout(timer);
+    rmSync(failBin, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // --- sessions degraded modes -------------------------------------------------------
 
 test('sessions reports tmuxAlive=false when tmux is not installed (PLUK_RUN_DIR)', () => {
@@ -344,7 +377,7 @@ test('sessions reports tmuxAlive=false when tmux is not installed (PLUK_RUN_DIR)
   assert.equal(sessions[0].tmuxAlive, false);
 });
 
-test('sessions skips a log file it cannot read instead of crashing', t => {
+test('sessions lists a log file it cannot read as "no events" instead of crashing', t => {
   if (typeof process.getuid === 'function' && process.getuid() === 0) {
     t.skip('running as root: chmod 000 still readable');
     return;
@@ -359,7 +392,11 @@ test('sessions skips a log file it cannot read instead of crashing', t => {
     const { code, stdout } = runCli(['sessions', `--run-dir=${dir}`, '--json']);
     assert.equal(code, 0);
     const sessions = JSON.parse(stdout);
-    assert.deepEqual(sessions.map(s => s.session), ['ok']);
+    // The unreadable log is still a monitored session: present-but-eventless
+    // sorts after the readable one rather than being omitted (#588).
+    assert.deepEqual(sessions.map(s => s.session), ['ok', 'locked']);
+    assert.equal(sessions[1].state, 'no events');
+    assert.equal(sessions[1].eventCount, 0);
   } finally {
     chmodSync(bad, 0o600); // let cleanup remove it
   }

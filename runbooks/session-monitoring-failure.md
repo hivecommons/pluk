@@ -18,10 +18,10 @@ signals pluk already emits. A breach means open this runbook.
 | Publisher freshness | Age of `updated_at` in `<run-dir>/stats/watch-<session>.json`, falling back to the shared `<run-dir>/stats/watch.json` when no per-session snapshot exists | Under 60 s. The file is rewritten every 30 s (`LOG_ROTATE_CHECK_INTERVAL_MS`), so 60 s is two missed writes |
 | Publisher liveness | `pid` in the session's snapshot is running | Always while a session is attached |
 | Publisher attribution | `session` field in `stats/watch-<session>.json` names the subscribed session | Always; a snapshot naming another session is no evidence for this one. On the shared-file fallback (no per-session snapshot) the check only proves *some* watcher in the run dir is alive — a live sibling can mask a dead one, so exact checks need watchers that write per-session snapshots, or a run dir per watcher |
-| Capture health | `captureFailures` in `stats/watch.json` (watch `--capture`) | Flat while `framesPolled` advances; `--stall-after` treats a rising count as a dead publisher |
+| Capture health | `captureFailures` in `stats/watch.json` (watch `--capture`) | 0 over any period — `framesPolled` advancing with `captureFailures` flat. The watcher exits after 60 consecutive failed polls or 60 s of continuous failure, so a broken capture dependency eventually breaches freshness and liveness too |
 | Classification coverage | Total `patternMatches` in `stats/watch.json` (sum across detectors) | Advances whenever `linesSeen` advances (stream mode); a flat total while input advances over the objective period is a breach — zero detector hits while input keeps flowing (`classifierMisses` rising is only weak corroboration). In capture mode `framesPolled` and `classifierMisses` rise on every poll even for a static pane, so neither proves input and `--stall-after` does not judge drift there. `--stall-after` treats it as a dead publisher once the flat total has persisted a further full stall window beyond the silence, so an unmatched burst shorter than a further full stall window does not trip it. The match total, not the miss count, carries the objective: arbitrary tool output legitimately matches no detector, so only a flat total with advancing input that *persists* is a breach |
 | Sink delivery | `emitErrors` in `stats/watch.json` | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
-| Input and classification health | `classifyErrors` and `inputErrors` in `stats/watch.json` (watch, stream mode) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
+| Input and classification health | `classifyErrors` and `inputErrors` in `stats/watch.json` (watch; `inputErrors` is stream mode only) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Log integrity | `malformedLines` (subscribe `--diagnostics`) | 0 over any period; `--stall-after` treats a count that keeps rising, with no well-formed event in between, for the whole stall window as a corrupt or interleaved log (one stray line followed by silence does not breach) |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Log writability | `logRotationFailures` (watch) | 0 |
@@ -35,8 +35,10 @@ agent over `pluk send` — has its own objectives in
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness, liveness,
-capture, sink delivery, input and classification, or classification coverage
-objectives above, or when lines keep arriving that long but none are
+capture-health, sink delivery, input and classification, or classification coverage
+objectives above (a capture-mode publisher whose `captureFailures` has risen by
+at least 10 since the stall began and is still rising between reads is treated
+as dead even while its process runs), or when lines keep arriving that long but none are
 well-formed pluk events (the log integrity objective — a corrupt log or a
 second writer interleaving it, see [attach-failure.md](attach-failure.md)), so
 a supervisor can restart the pipeline. Liveness is read
@@ -87,7 +89,12 @@ not check delivery completeness (`rotationGaps`) or log writability
    that every watcher in the run dir replaces. Check the per-session file's
    `updated_at` is within the last 60 s (see Objectives) and `pid` is running;
    a stale file means the watcher exited or hung (the file outlives the process)
-   unless `statsWriteFailures` is above 0 (see below).
+   unless `statsWriteFailures` is above 0 (see below). No file at all, while
+   events keep flowing, means the session label failed pluk's safe-name check
+   (letters, numbers, `_`, `-` only — a tmux name containing a space counts):
+   the watcher warned on its stderr at startup and skipped rotation and stats
+   publication rather than derive a log path from the unsafe label; rename the
+   session and re-wire the pipe-pane.
    ```sh
    cat "<run-dir>/stats/watch-<session>.json"; kill -0 "$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "<run-dir>/stats/watch-<session>.json")" && echo alive
    ```
@@ -118,7 +125,25 @@ not check delivery completeness (`rotationGaps`) or log writability
    run dir means it reads a different one. A rising `rotationGaps` means it fell
    behind a rotation. Concurrent subscribers on one run dir overwrite the same
    file.
+   For a `--capture` watcher, a `captureFailures` count that climbed through the
+   last snapshots (about 60 more than a healthy run, whatever `framesPolled`
+   says — both are cumulative) together with the stderr error `tmux
+   capture-pane has failed continuously` means it exited after its pane or tmux
+   server failed continuously (exit 1) — restart tmux or re-attach before
+   restarting the watcher, or it will exit again for the same reason.
 6. Does `pluk sessions` show the session with the expected CLI and state?
+   Read the answer carefully:
+   - A row with state `no events` means the log exists but no parseable event
+     has been written — a dead capture or a failed start (continue with step
+     5's watcher snapshot), or an attached session that is simply quiet.
+   - A missing row means the session was never attached under this run dir;
+     check for a different `--run-dir` / `PLUK_RUN_DIR` on either side.
+   - Exit 1 with a `cannot read logs dir` warning means the run dir itself is
+     unreadable; see [run-dir-refused.md](run-dir-refused.md). Exit 0 with
+     "No active pluk sessions found." really does mean nothing is monitored.
+   - A stderr warning that `tmux list-sessions failed` means the TMUX column
+     is unknowable this run, not that every session died; check the tmux
+     server separately (`tmux has-session -t "=<session>:"`).
 
 ## Common causes
 
@@ -132,6 +157,7 @@ not check delivery completeness (`rotationGaps`) or log writability
 | Filtered out | `--filter` lists the wrong event types | Fix the list or drop the flag |
 | Subscriber resumes after a gap | Log rotated at `PLUK_LOG_MAX_BYTES`, keeping `PLUK_LOG_KEEP_LINES` lines | Expected; if history is needed, raise the limits in your shell and re-run `pluk attach`, which forwards them to a fresh pipe-pane watcher (a hand-wired `pipe-pane` must prefix them onto its command) |
 | `Refusing to use ...` | Run-dir ownership or symlink check | See [run-dir-refused.md](run-dir-refused.md) |
+| No `stats/watch.json`, `pluk sessions` says stale, events still flow | Session label failed pluk's safe-name check, so the watcher skipped rotation and stats publication (it warned on stderr at startup) | Rename the session to letters/numbers/`_`/`-` and re-wire the pipe-pane |
 
 ## Recovery
 
