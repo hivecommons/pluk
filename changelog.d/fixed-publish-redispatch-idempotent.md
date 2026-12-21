@@ -1,0 +1,1 @@
+- `publish.yml` now queues same-tag runs in a per-ref concurrency group and skips `npm publish` with a notice when the version is already on the npm registry, so the publish-failure runbook's manual re-dispatch recovery finishes green instead of failing red against a release that actually shipped.

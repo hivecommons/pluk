@@ -396,8 +396,14 @@ test('--rationguard without --no-open on a non-mac terminal prints the plain att
     stubs,
   );
   assert.equal(code, 0);
-  assert.match(stderr, /To interact with the agent: tmux attach -t agent-u/);
-  assert.equal(stubs.log('osascript'), '', 'osascript must not run off-mac');
+  if (process.platform === 'darwin') {
+    // An unrecognised TERM_PROGRAM still opens Terminal.app on macOS.
+    assert.match(stderr, /Opened Terminal window attached to tmux session: agent-u/);
+    assert.match(stubs.log('osascript'), /tell application "Terminal" to do script/);
+  } else {
+    assert.match(stderr, /To interact with the agent: tmux attach -t agent-u/);
+    assert.equal(stubs.log('osascript'), '', 'osascript must not run off-mac');
+  }
 });
 
 test('SIGINT while the rationguard watcher runs kills it and exits 0', async () => {
