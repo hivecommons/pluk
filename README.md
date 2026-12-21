@@ -260,6 +260,12 @@ Library callers can inspect these additional counters with
 
 `pluk subscribe <session>` likewise publishes `<run-dir>/stats/subscribe.json`
 initially, every 30 seconds, and on exit, without requiring `--diagnostics`.
+A subscriber started with a session additionally publishes the same counters
+to `<run-dir>/stats/subscribe-<session>.json`, attributed to that session via
+a dedicated `session` field; the shared file is replaced by every subscriber
+in the run dir, so its freshness only proves that *some* subscriber is alive —
+the per-session twin is what lets an operator (or a supervisor script) check
+one subscriber without a live sibling masking a dead one.
 It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
 `logRotations`, `rotationGaps`), so a subscriber started by another process
 can be inspected without restarting it or finding where its stderr goes.
@@ -286,16 +292,16 @@ attach uses its selected run directory. A watcher does not send tmux keys.
 Each file is a **latest process snapshot**, not an aggregate across processes
 or sessions. Concurrent writers replace the same fixed file; use a separate
 run directory per watcher when all watchers need to be scraped independently,
-or read the per-session `watch-<session>.json` twins, which are attributed to
-exactly one watcher.
+or read the per-session `watch-<session>.json` and `subscribe-<session>.json`
+twins, which are attributed to exactly one watcher or subscriber.
 `pluk_stats: 1`, `command`, `pid` and `updated_at` identify the schema, writer
 and last update; counters reset when that process starts. No counter labels
 contain session names, paths, CLI names or raw output — the per-session
 snapshot's `session` field and filename are its attribution, like
 `logs/<session>.jsonl` beside it. Snapshots use private
 0700 directories and 0600 files, replace complete JSON atomically, and retain
-one file per command plus one per attributed watcher. Files remain after exit;
-check `updated_at` for freshness.
+one file per command plus one per attributed watcher or subscriber. Files
+remain after exit; check `updated_at` for freshness.
 Sessionless or unsafe-session watches skip filesystem snapshots. Writes are
 best effort: an unsafe or unwritable run directory never interrupts events or
 sending. Nothing is sent to an external backend.
