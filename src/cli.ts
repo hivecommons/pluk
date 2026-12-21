@@ -273,40 +273,47 @@ function cmdWatch(args: string[]): void {
   }
 
   if (logPathArmed) {
-    const runDir = resolveRunDir(flags['run-dir']);
-    const logFile = join(runDir, 'logs', `${session}.jsonl`);
-    // A failed rotation stays off stderr (pipe-pane must not get noisy), so
-    // count it here: an unwritable log would otherwise grow without bound
-    // with nothing in the snapshot to show it.
-    let logRotations = 0;
-    let logRotationFailures = 0;
-    // A failed stats write is swallowed too, so count it: otherwise a healthy
-    // watcher with an unwritable run dir looks like a dead one (stale file).
-    // The session attributes the per-session snapshot (stats/watch-<session>.json)
-    // that `subscribe --stall-after` checks, so a sibling watcher sharing the
-    // run dir cannot mask this watcher's death (#575).
-    const reportStats = (): void => {
-      if (!writeLocalStats('watch', {
-        ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
-        statsWriteFailures,
-      }, runDir, session)) statsWriteFailures++;
-    };
-    reportStats();
-    const rotateInterval = setInterval(() => {
-      try {
-        if (rotateLogFileIfNeeded(logFile)) logRotations++;
-      } catch {
-        // Never let rotation crash pipe-pane
-        logRotationFailures++;
-      }
+    // Arming is best-effort: a run dir that cannot be resolved or used must
+    // not kill a pipe-pane watcher that would otherwise keep classifying, so
+    // any setup failure here skips rotation and stats exactly as before.
+    try {
+      const runDir = resolveRunDir(flags['run-dir']);
+      const logFile = join(runDir, 'logs', `${session}.jsonl`);
+      // A failed rotation stays off stderr (pipe-pane must not get noisy), so
+      // count it here: an unwritable log would otherwise grow without bound
+      // with nothing in the snapshot to show it.
+      let logRotations = 0;
+      let logRotationFailures = 0;
+      // A failed stats write is swallowed too, so count it: otherwise a healthy
+      // watcher with an unwritable run dir looks like a dead one (stale file).
+      // The session attributes the per-session snapshot (stats/watch-<session>.json)
+      // that `subscribe --stall-after` checks, so a sibling watcher sharing the
+      // run dir cannot mask this watcher's death (#575).
+      const reportStats = (): void => {
+        if (!writeLocalStats('watch', {
+          ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
+          statsWriteFailures,
+        }, runDir, session)) statsWriteFailures++;
+      };
       reportStats();
-    }, LOG_ROTATE_CHECK_INTERVAL_MS);
-    rotateInterval.unref();
+      const rotateInterval = setInterval(() => {
+        try {
+          if (rotateLogFileIfNeeded(logFile)) logRotations++;
+        } catch {
+          // Never let rotation crash pipe-pane
+          logRotationFailures++;
+        }
+        reportStats();
+      }, LOG_ROTATE_CHECK_INTERVAL_MS);
+      rotateInterval.unref();
 
-    process.on('exit', () => {
-      clearInterval(rotateInterval);
-      reportStats();
-    });
+      process.on('exit', () => {
+        clearInterval(rotateInterval);
+        reportStats();
+      });
+    } catch {
+      // Skip rotation/stats publication; the event stream keeps flowing.
+    }
   }
 
   const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats(), statsWriteFailures }), diagnosticsFlag);
