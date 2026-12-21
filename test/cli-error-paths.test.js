@@ -207,6 +207,40 @@ test('subscribe exits 0 on SIGINT while tailing', async () => {
   assert.equal(code, 0);
 });
 
+test('subscribe exits 0 on SIGTERM while tailing', async () => {
+  // Pins cmdSubscribe's SIGTERM handler: `kill <pid>` is the standard stop
+  // signal, and Node's default disposition would kill the process with a
+  // signal death (status 143) without running the shutdown path.
+  const dir = makeRunDir();
+  writeFileSync(
+    join(dir, 'logs', 'term-sub.jsonl'),
+    eventLine({ ts: '2026-01-01T00:00:00.000Z', type: 'state_change', data: { to: 'idle' } }) + '\n',
+  );
+  const child = spawn(
+    process.execPath,
+    [CLI, 'subscribe', 'term-sub', `--run-dir=${dir}`, '--from-beginning'],
+    { env: { ...process.env, PATH: `${stubBin}:${process.env.PATH}` } },
+  );
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  // Wait until the replayed event proves the tail loop is live (and the
+  // signal handlers are installed) before delivering the signal.
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no event seen; got: ${out}`)), 10000);
+    child.stdout.on('data', () => {
+      if (out.includes('"type":"state_change"')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+  const exit = new Promise(resolve => child.on('exit', (code, signal) => resolve({ code, signal })));
+  child.kill('SIGTERM');
+  const { code, signal } = await exit;
+  assert.equal(signal, null, 'handler must catch SIGTERM, not die from it');
+  assert.equal(code, 0);
+});
+
 // --- watch signal handling and capture mode --------------------------------------
 
 test('watch (stream) exits 0 on SIGINT', async () => {
@@ -234,6 +268,34 @@ test('watch (stream) exits 0 on SIGINT', async () => {
   }).finally(() => child.kill('SIGINT'));
   const { code, signal } = await exit;
   assert.equal(signal, null, 'handler must catch SIGINT, not die from it');
+  assert.equal(code, 0);
+});
+
+test('watch (stream) exits 0 on SIGTERM', async () => {
+  // Same pin as the SIGINT test above, for the standard stop signal: without
+  // a handler Node's default disposition kills the watcher with a signal
+  // death and the final stats/diagnostics write never runs.
+  const child = spawn(process.execPath, [CLI, 'watch', 'term-stream', '--cli=claude'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, PATH: `${stubBin}:${process.env.PATH}` },
+  });
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  const exit = new Promise(resolve => child.on('exit', (code, signal) => resolve({ code, signal })));
+  // The first classified event on stdout proves the handlers are live (see
+  // the SIGINT test for why a fixed sleep is not enough).
+  child.stdin.write('esc to interrupt\n');
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no event seen; got: ${out}`)), 10000);
+    child.stdout.on('data', () => {
+      if (out.includes('"type":"state_change"')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  }).finally(() => child.kill('SIGTERM'));
+  const { code, signal } = await exit;
+  assert.equal(signal, null, 'handler must catch SIGTERM, not die from it');
   assert.equal(code, 0);
 });
 

@@ -15,8 +15,9 @@ signals pluk already emits. A breach means open this runbook.
 
 | Objective | Signal | Target |
 | --- | --- | --- |
-| Publisher freshness | Age of `updated_at` in `<run-dir>/stats/watch.json` | Under 60 s. The file is rewritten every 30 s (`LOG_ROTATE_CHECK_INTERVAL_MS`), so 60 s is two missed writes |
-| Publisher liveness | `pid` in `stats/watch.json` is running | Always while a session is attached |
+| Publisher freshness | Age of `updated_at` in `<run-dir>/stats/watch-<session>.json`, falling back to the shared `<run-dir>/stats/watch.json` when no per-session snapshot exists | Under 60 s. The file is rewritten every 30 s (`LOG_ROTATE_CHECK_INTERVAL_MS`), so 60 s is two missed writes |
+| Publisher liveness | `pid` in the session's snapshot is running | Always while a session is attached |
+| Publisher attribution | `session` field in `stats/watch-<session>.json` names the subscribed session | Always; a snapshot naming another session is no evidence for this one. On the shared-file fallback (no per-session snapshot) the check only proves *some* watcher in the run dir is alive — a live sibling can mask a dead one, so exact checks need watchers that write per-session snapshots, or a run dir per watcher |
 | Capture health | `captureFailures` in `stats/watch.json` (watch `--capture`) | Flat while `framesPolled` advances; `--stall-after` treats a rising count as a dead publisher |
 | Classification coverage | Total `patternMatches` in `stats/watch.json` (sum across detectors) | Advances whenever `linesSeen` advances (stream mode); a flat total while input advances over the objective period is a breach — zero detector hits while input keeps flowing (`classifierMisses` rising is only weak corroboration). In capture mode `framesPolled` and `classifierMisses` rise on every poll even for a static pane, so neither proves input and `--stall-after` does not judge drift there. `--stall-after` treats it as a dead publisher once the flat total has persisted a further full stall window beyond the silence, so an unmatched burst shorter than a further full stall window does not trip it. The match total, not the miss count, carries the objective: arbitrary tool output legitimately matches no detector, so only a flat total with advancing input that *persists* is a breach |
 | Sink delivery | `emitErrors` in `stats/watch.json` | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
@@ -38,9 +39,13 @@ capture, sink delivery, input and classification, or classification coverage
 objectives above, or when lines keep arriving that long but none are
 well-formed pluk events (the log integrity objective — a corrupt log or a
 second writer interleaving it, see [attach-failure.md](attach-failure.md)), so
-a supervisor can restart the pipeline. It does not check delivery completeness
-(`rotationGaps`) or log writability (`logRotationFailures`); watch those
-separately.
+a supervisor can restart the pipeline. Liveness is read
+from the session's own `stats/watch-<session>.json`; with no per-session
+snapshot (a publisher too old to write one) it falls back to the shared
+`stats/watch.json`, whose freshness only proves that some watcher in the run
+dir is alive (see the Publisher attribution row above for that bound). It does
+not check delivery completeness (`rotationGaps`) or log writability
+(`logRotationFailures`); watch those separately.
 
 ## Triage
 
@@ -77,12 +82,14 @@ separately.
    | `linesSeen` stuck at 0 (watch, stream mode) | Nothing reaches stdin; re-attach so `pipe-pane` is re-established |
    | `linesRead` = 0 (subscribe) | Log is empty or the subscriber reads the wrong run dir |
 5. Is the watcher itself alive and classifying? `pluk watch <session>` keeps a
-   latest-process snapshot at `<run-dir>/stats/watch.json` (no `--diagnostics`
-   needed). Check `updated_at` is within the last 60 s (see Objectives) and `pid` is running;
+   latest-process snapshot at `<run-dir>/stats/watch-<session>.json` (no `--diagnostics`
+   needed), attributed to the session, plus the shared `<run-dir>/stats/watch.json`
+   that every watcher in the run dir replaces. Check the per-session file's
+   `updated_at` is within the last 60 s (see Objectives) and `pid` is running;
    a stale file means the watcher exited or hung (the file outlives the process)
    unless `statsWriteFailures` is above 0 (see below).
    ```sh
-   cat "<run-dir>/stats/watch.json"; kill -0 "$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "<run-dir>/stats/watch.json")" && echo alive
+   cat "<run-dir>/stats/watch-<session>.json"; kill -0 "$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "<run-dir>/stats/watch-<session>.json")" && echo alive
    ```
    `classifierMisses` rising with `patternMatches` flat means lines arrive but no
    pattern fits this CLI (`pluk patterns --cli=<cli>`) — the classification
@@ -96,7 +103,9 @@ separately.
    (in `--diagnostics` output, and in the file once writes recover) above 0 means
    the watcher is alive but could not write this file, so a stale file does not
    prove it died; check the run dir is writable. Concurrent watchers on one
-   run dir overwrite the same file; use a run dir per watcher to tell them apart.
+   run dir overwrite the shared `watch.json`; tell them apart through the
+   per-session files, or use a run dir per watcher (also needed for watchers too
+   old to write per-session snapshots).
    For the subscriber side, `pluk subscribe <session>` keeps the same kind of
    snapshot at `<run-dir>/stats/subscribe.json` with its `--diagnostics`
    counters, so a subscriber started by another process can be checked

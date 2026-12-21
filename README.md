@@ -189,7 +189,7 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `watch` | `--patterns-dir=<dir>` | Load pattern files from this directory; a missing or unreadable `<cli>.patterns` is reported once on stderr and the bundled set is used |
 | `patterns` | `--patterns-dir=<dir>` | Show the patterns loaded from this directory (same lookup and stderr warning as `watch`) |
 | `subscribe` | `--from-beginning` | Replay the existing log from the start instead of only new lines |
-| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy (`stats/watch.json` older than 60 s, missing, its `pid` not running, its `captureFailures`, `emitErrors`, `classifyErrors` or `inputErrors` rising between reads — a watcher discarding its input, classified events or sink writes — or input that matches no pattern — a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted; stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it), or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
+| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures`, `emitErrors`, `classifyErrors` or `inputErrors` rising between reads: a watcher discarding its input, classified events or sink writes); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
 | `sessions` | `--json` | Print the session list as JSON instead of a table; exits 1 (with `[]` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
@@ -227,7 +227,11 @@ described above.
 
 `pluk watch <session>` also publishes `<run-dir>/stats/watch.json` initially,
 every 30 seconds, and on normal exit, without requiring `--diagnostics`.
-It includes the existing health counters plus `patternMatches` and
+A watcher started with a session additionally publishes the same counters to
+`<run-dir>/stats/watch-<session>.json`, attributed to that session via a
+dedicated `session` field; `subscribe --stall-after` reads that per-session
+snapshot, so a sibling watcher sharing the run dir cannot mask a dead
+publisher. It includes the existing health counters plus `patternMatches` and
 `classifierMisses`, and `logRotations` / `logRotationFailures`: in-place
 session log rotations done, and rotation attempts that threw (for example an
 unwritable log). Failures stay off stderr, so a rising `logRotationFailures`
@@ -264,12 +268,17 @@ attach uses its selected run directory. A watcher does not send tmux keys.
 
 Each file is a **latest process snapshot**, not an aggregate across processes
 or sessions. Concurrent writers replace the same fixed file; use a separate
-run directory per watcher when all watchers need to be scraped independently.
+run directory per watcher when all watchers need to be scraped independently,
+or read the per-session `watch-<session>.json` twins, which are attributed to
+exactly one watcher.
 `pluk_stats: 1`, `command`, `pid` and `updated_at` identify the schema, writer
 and last update; counters reset when that process starts. No counter labels
-contain session names, paths, CLI names or raw output. Snapshots use private
+contain session names, paths, CLI names or raw output — the per-session
+snapshot's `session` field and filename are its attribution, like
+`logs/<session>.jsonl` beside it. Snapshots use private
 0700 directories and 0600 files, replace complete JSON atomically, and retain
-one file per command. Files remain after exit; check `updated_at` for freshness.
+one file per command plus one per attributed watcher. Files remain after exit;
+check `updated_at` for freshness.
 Sessionless or unsafe-session watches skip filesystem snapshots. Writes are
 best effort: an unsafe or unwritable run directory never interrupts events or
 sending. Nothing is sent to an external backend.

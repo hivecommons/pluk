@@ -272,6 +272,69 @@ test('SIGINT while the rationguard watcher runs exits promptly and reaps the wat
   assert.ok(watcherGone(), `watcher ${watcherPid} still running after SIGINT`);
 });
 
+test('SIGTERM while the rationguard watcher runs exits promptly and reaps the watcher', async () => {
+  // A pid-targeted `kill <pid>` (the standard operator/supervisor stop) sends
+  // SIGTERM to the attach process only; without a handler the default
+  // disposition kills attach without reaping the spawned watcher, which then
+  // keeps acting on the session as an orphan.
+  const rgPidFile = join(scratch, `rg-term-${process.pid}.pid`);
+  const stubs = makeStubs({ which: ['tmux', 'pluk', 'rationguard'], rgPidFile });
+  const started = Date.now();
+  const child = spawn(
+    process.execPath,
+    [CLI, 'attach', 'agent-sig-term', `--run-dir=${makeRunDir()}`, '--no-open', '--rationguard'],
+    { env: { ...process.env, PATH: `${stubs.dir}:${process.env.PATH}`, TERM_PROGRAM: '' } },
+  );
+  let out = '';
+  child.stderr.on('data', d => { out += d; });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`watcher never started; got: ${out}`)), 10000);
+    const poll = setInterval(() => {
+      if (existsSync(rgPidFile)) {
+        clearTimeout(timer);
+        clearInterval(poll);
+        resolve();
+      }
+    }, 20);
+  });
+  const watcherPid = Number(readFileSync(rgPidFile, 'utf-8').trim());
+  assert.ok(watcherPid > 0, 'watcher pid not recorded');
+
+  const exitCode = await new Promise(resolve => {
+    if (child.exitCode !== null) return resolve(child.exitCode);
+    child.on('exit', code => resolve(code));
+    child.kill('SIGTERM');
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(exitCode, 0);
+  // The stub sleeps for 10s: a handler that waits for the watcher instead of
+  // killing it would only return once the sleep ends.
+  assert.ok(elapsed < 5000, `attach took ${elapsed}ms to exit on SIGTERM`);
+
+  // /proc exists only on Linux; elsewhere a signal-0 probe tells whether the
+  // pid is still alive (a missing /proc must not pass the check vacuously).
+  const watcherGone = () => {
+    if (process.platform !== 'linux') {
+      try {
+        process.kill(watcherPid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    }
+    try {
+      return /^State:\s+Z/m.test(readFileSync(`/proc/${watcherPid}/status`, 'utf-8'));
+    } catch {
+      return true;
+    }
+  };
+  const deadline = Date.now() + 3000;
+  while (!watcherGone() && Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 25));
+  }
+  assert.ok(watcherGone(), `watcher ${watcherPid} still running after SIGTERM`);
+});
+
 // --- direct attach() call ------------------------------------------------------------
 
 test('attach() rejects workDir: "" before any tmux call', () => {
