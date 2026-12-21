@@ -560,10 +560,17 @@ export function attach(opts: AttachOptions): void {
     // can arrive) the instant it starts, and an unhandled SIGINT would kill us
     // with the default disposition instead of reaping the watcher and exiting 0.
     // The handler only runs on a later tick, after `child` is assigned.
-    process.on('SIGINT', () => {
+    // A pid-targeted SIGTERM (a bare `kill <pid>`, pkill, systemd, container
+    // stop) does not reach the spawned watcher either, and Node's default SIGTERM
+    // disposition would orphan a watcher that keeps reading the session log and,
+    // with --rebuttal=send, keeps typing rebuttals into the agent's terminal
+    // after pluk is gone. Handle both so the watcher dies with attach.
+    const stopWithWatcher = (): void => {
       child.kill();
       process.exit(0);
-    });
+    };
+    process.on('SIGINT', stopWithWatcher);
+    process.on('SIGTERM', stopWithWatcher);
     const child = spawn(cmd, args, {
       stdio: 'inherit',
       detached: false,
