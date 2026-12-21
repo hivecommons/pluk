@@ -169,25 +169,10 @@ export function watch(opts: WatchOptions): WatchHandle {
 
     const timer = setInterval(() => {
       stats.framesPolled++;
+      let frame: string;
       try {
         // A hung tmux server makes this throw ETIMEDOUT, counted below as a capture failure.
-        const frame = tmuxCapturePane(target);
-        const event = classifier.classifyFrame(frame);
-        if (event) emit(event);
-
-        // Frames are whole screens: emit raw output once per changed frame.
-        if (includeRaw) {
-          // Capture mode deliberately emits the ANSI-stripped frame (stream
-          // mode emits the unstripped line). stripANSI is line-scoped, so strip
-          // per line to keep the screen's line structure.
-          const clean = frame.split('\n').map(stripANSI).join('\n');
-          if (clean !== lastRawFrame) {
-            lastRawFrame = clean;
-            if (clean) emit(classifier.rawOutput(clean));
-          }
-        }
-        consecutiveFailures = 0;
-        failureRunStartedAt = undefined;
+        frame = tmuxCapturePane(target);
       } catch {
         // Pane may be gone or tmux unavailable — keep polling quietly, but
         // count it so --diagnostics can tell a quiet pane from a dead one.
@@ -203,8 +188,35 @@ export function watch(opts: WatchOptions): WatchHandle {
         // can do their job.
         if (consecutiveFailures >= exitCount || Date.now() - failureRunStartedAt >= exitMs) {
           clearInterval(timer);
-          opts.onCaptureFailureExit?.();
+          try {
+            opts.onCaptureFailureExit?.();
+          } catch {
+            // A throwing exit callback must not crash the host process.
+          }
         }
+        return;
+      }
+      // tmux answered: only capture failures count toward the exit bound.
+      consecutiveFailures = 0;
+      failureRunStartedAt = undefined;
+      try {
+        const event = classifier.classifyFrame(frame);
+        if (event) emit(event);
+
+        // Frames are whole screens: emit raw output once per changed frame.
+        if (includeRaw) {
+          // Capture mode deliberately emits the ANSI-stripped frame (stream
+          // mode emits the unstripped line). stripANSI is line-scoped, so strip
+          // per line to keep the screen's line structure.
+          const clean = frame.split('\n').map(stripANSI).join('\n');
+          if (clean !== lastRawFrame) {
+            lastRawFrame = clean;
+            if (clean) emit(classifier.rawOutput(clean));
+          }
+        }
+      } catch {
+        // Classification trouble is not a tmux failure: keep polling quietly
+        // without feeding captureFailures or the exit bound.
       }
     }, intervalMs);
 

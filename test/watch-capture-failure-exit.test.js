@@ -179,3 +179,48 @@ test('capture mode stops polling with no onCaptureFailureExit callback provided'
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a throwing onCaptureFailureExit does not escape the poll timer', async () => {
+  const dir = fakeTmuxDir('#!/bin/sh\nexit 1\n');
+  const savedPath = process.env.PATH;
+  let calls = 0;
+  let uncaught;
+  const onUncaught = (err) => { uncaught = err; };
+  process.on('uncaughtException', onUncaught);
+  let handle;
+  try {
+    process.env.PATH = `${dir}:${savedPath}`;
+    handle = startWatch({
+      captureFailureExitCount: 3,
+      onCaptureFailureExit: () => { calls++; throw new Error('boom'); },
+    });
+    const started = Date.now();
+    while (calls === 0 && Date.now() - started < 3000) await settle(25);
+    await settle(100);
+    assert.equal(calls, 1);
+    assert.equal(uncaught, undefined, 'the exit callback throw must be swallowed');
+  } finally {
+    process.off('uncaughtException', onUncaught);
+    handle?.stop();
+    process.env.PATH = savedPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('successful captures never count toward the failure exit bound', async () => {
+  const dir = fakeTmuxDir('#!/bin/sh\necho "some frame"\n');
+  const savedPath = process.env.PATH;
+  let exits = 0;
+  let handle;
+  try {
+    process.env.PATH = `${dir}:${savedPath}`;
+    handle = startWatch({ captureFailureExitCount: 2, captureFailureExitMs: 60_000, onCaptureFailureExit: () => { exits++; } });
+    await settle(300);
+    assert.equal(exits, 0);
+    assert.equal(handle.stats().captureFailures, 0);
+  } finally {
+    handle?.stop();
+    process.env.PATH = savedPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

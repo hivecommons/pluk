@@ -17,6 +17,16 @@ const ROTATION_RETRY_LIMIT = 3;
 const HEAD_FINGERPRINT_BYTES = 256;
 /** `stats/watch.json` is rewritten every 30 s; two missed writes mean the publisher is gone. */
 const PUBLISHER_STALE_MS = 60_000;
+const SNAPSHOT_STALE_REASON = 'stale or missing stats/watch.json';
+const PATTERN_DRIFT_REASON = 'input is flowing but no pattern matches — the monitored CLI output format may have drifted';
+const SNAPSHOT_NO_PID_REASON = 'stats/watch.json has no pid';
+/**
+ * Failed capture polls, accumulated since the stall began, before a rising
+ * `captureFailures` counts as a dead publisher. A lone failed poll (tmux
+ * hiccup) on a healthy watcher must not end the subscription; a watcher that
+ * truly cannot read its pane fails every poll and crosses this within seconds.
+ */
+const CAPTURE_FAILURE_RISE_MIN = 10;
 /**
  * Watcher health counters whose steady rise means no events can flow even
  * though the watcher process itself stays alive: its tmux capture keeps
@@ -26,6 +36,12 @@ const PUBLISHER_STALE_MS = 60_000;
  */
 const PUBLISHER_HEALTH_COUNTERS = ['captureFailures', 'emitErrors', 'classifyErrors', 'inputErrors'] as const;
 type PublisherHealthCounter = (typeof PUBLISHER_HEALTH_COUNTERS)[number];
+const RISING_REASONS: Record<PublisherHealthCounter, string> = {
+  captureFailures: 'its capture-mode watcher cannot read the tmux pane',
+  emitErrors: 'its event sink keeps throwing',
+  classifyErrors: 'its classifier keeps throwing',
+  inputErrors: 'its input stream keeps erroring',
+};
 
 /**
  * Bounded aggregate health counters for one subscriber: fixed categories
@@ -95,6 +111,8 @@ export class Subscriber extends EventEmitter {
   private driftSince: number | undefined;
   /** `updated_at` of the last snapshot the drift check judged, so a re-read of the same snapshot is not mistaken for idle input. */
   private lastSnapshotAt: number | undefined;
+  /** `captureFailures` at the first read of the current stall window; cleared whenever data arrives. */
+  private captureFailuresBaseline: number | undefined;
   /**
    * Set when a rotation re-read found no complete line yet: the next bytes
    * that show up must go through the resume path again so the kept tail is
@@ -226,14 +244,22 @@ export class Subscriber extends EventEmitter {
             ({ position, partial, decoder } = await this.resumeAfterRotation(fh));
             continue;
           }
-          if (this.stallAfterMs !== undefined && Date.now() - lastDataAt >= this.stallAfterMs && (await this.publisherDead())) {
-            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch.json, dead pid, or rising captureFailures, emitErrors, classifyErrors or inputErrors, or input flowing while no pattern matches)`));
-            return;
+          if (this.stallAfterMs !== undefined && Date.now() - lastDataAt >= this.stallAfterMs) {
+            const deadReason = await this.publisherDeadReason();
+            if (deadReason !== null) {
+              this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (${deadReason})`));
+              return;
+            }
           }
           await sleep(POLL_INTERVAL_MS);
           continue;
         }
         lastDataAt = Date.now();
+        // Data is flowing, so the publisher can poll its pane: forget any
+        // failure baseline so old, recovered failures never count toward a
+        // later stall.
+        this.lastPublisherCounters = {};
+        this.captureFailuresBaseline = undefined;
 
         if (this.resumePending) {
           ({ position, partial, decoder } = await this.resumeAfterRotation(fh));
@@ -361,7 +387,7 @@ export class Subscriber extends EventEmitter {
    * as dead: the caller only asks after the log has already been silent for
    * the stall window.
    */
-  private async publisherDead(): Promise<boolean> {
+  private async publisherDeadReason(): Promise<string | null> {
     try {
       const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as {
         pid?: unknown;
@@ -370,20 +396,24 @@ export class Subscriber extends EventEmitter {
         patternMatches?: unknown;
       } & Partial<Record<PublisherHealthCounter, unknown>>;
       const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
-      if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return true;
-      if (typeof snap.pid !== 'number') return true;
+      if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return SNAPSHOT_STALE_REASON;
+      if (typeof snap.pid !== 'number') return SNAPSHOT_NO_PID_REASON;
       try {
         process.kill(snap.pid, 0);
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EPERM') return true;
+        if ((err as NodeJS.ErrnoException).code !== 'EPERM') return `pid ${snap.pid} is not running`;
       }
-      let rising = false;
+      let rising: string | null = null;
       for (const key of PUBLISHER_HEALTH_COUNTERS) {
         const value = snap[key];
         if (typeof value !== 'number') continue;
         const previous = this.lastPublisherCounters[key];
         this.lastPublisherCounters[key] = value;
-        if (previous !== undefined && value > previous) rising = true;
+        if (key === 'captureFailures') this.captureFailuresBaseline ??= value;
+        if (previous === undefined || value <= previous || rising !== null) continue;
+        // A lone failed capture poll is a tmux hiccup, not a dead pane.
+        if (key === 'captureFailures' && value - (this.captureFailuresBaseline ?? value) < CAPTURE_FAILURE_RISE_MIN) continue;
+        rising = `${key} still rising in stats/watch.json — ${RISING_REASONS[key]}`;
       }
       // Pattern drift: input advances between two snapshots while the total
       // match count does not — the classifier runs fine but no pattern fits
@@ -419,14 +449,14 @@ export class Subscriber extends EventEmitter {
           // silence that got us here) before it counts.
           const now = Date.now();
           this.driftSince ??= now;
-          if (now - this.driftSince >= (this.stallAfterMs ?? 0)) rising = true;
+          if (now - this.driftSince >= (this.stallAfterMs ?? 0)) rising ??= PATTERN_DRIFT_REASON;
         } else if (freshSnapshot) {
           this.driftSince = undefined;
         }
       }
       return rising;
     } catch {
-      return true;
+      return SNAPSHOT_STALE_REASON;
     }
   }
 

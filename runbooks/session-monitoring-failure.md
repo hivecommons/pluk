@@ -34,7 +34,9 @@ Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness, liveness,
 capture, sink delivery, input and classification, or classification coverage
-objectives above, or when lines keep arriving that long but none are
+objectives above (a capture-mode publisher whose `captureFailures` has risen by
+at least 10 since the stall began and is still rising between reads is treated
+as dead even while its process runs), or when lines keep arriving that long but none are
 well-formed pluk events (the log integrity objective — a corrupt log or a
 second writer interleaving it, see [attach-failure.md](attach-failure.md)), so
 a supervisor can restart the pipeline. It does not check delivery completeness
@@ -104,6 +106,12 @@ separately.
    run dir means it reads a different one. A rising `rotationGaps` means it fell
    behind a rotation. Concurrent subscribers on one run dir overwrite the same
    file.
+   For a `--capture` watcher, a `captureFailures` count that climbed through the
+   last snapshots (about 60 more than a healthy run, whatever `framesPolled`
+   says — both are cumulative) together with the stderr error `tmux
+   capture-pane has failed continuously` means it exited after its pane or tmux
+   server failed continuously (exit 1) — restart tmux or re-attach before
+   restarting the watcher, or it will exit again for the same reason.
 6. Does `pluk sessions` show the session with the expected CLI and state?
 
 ## Common causes
