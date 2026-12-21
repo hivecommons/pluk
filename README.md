@@ -245,6 +245,11 @@ can be inspected without restarting it or finding where its stderr goes.
 The shared tmux send seam publishes `<run-dir>/stats/send.json` after each
 send-keys attempt, including attach's CLI launch. `tmuxSendFailures` counts
 failed attempts in that process; a fresh successful send process writes zero.
+The cumulative `sendAttemptsTotal` and `sendFailuresTotal` carry over from the
+previous snapshot under a short-lived lock in `stats/`, so concurrent senders
+(a rebuttal racing a manual send) cannot silently drop an attempt or a
+failure; a snapshot written after an unreadable predecessor carries
+`sendTotalsReset` to mark that the totals restarted from zero.
 `pluk send` resolves the directory from `PLUK_RUN_DIR` or the default, while
 attach uses its selected run directory. A watcher does not send tmux keys.
 
