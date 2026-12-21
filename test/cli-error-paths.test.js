@@ -282,7 +282,7 @@ test('sessions reports tmuxAlive=false when tmux is not installed (PLUK_RUN_DIR)
   assert.equal(sessions[0].tmuxAlive, false);
 });
 
-test('sessions skips a log file it cannot read instead of crashing', t => {
+test('sessions lists a log file it cannot read as "no events" instead of crashing', t => {
   if (typeof process.getuid === 'function' && process.getuid() === 0) {
     t.skip('running as root: chmod 000 still readable');
     return;
@@ -297,7 +297,11 @@ test('sessions skips a log file it cannot read instead of crashing', t => {
     const { code, stdout } = runCli(['sessions', `--run-dir=${dir}`, '--json']);
     assert.equal(code, 0);
     const sessions = JSON.parse(stdout);
-    assert.deepEqual(sessions.map(s => s.session), ['ok']);
+    // The unreadable log is still a monitored session: present-but-eventless
+    // sorts after the readable one rather than being omitted (#588).
+    assert.deepEqual(sessions.map(s => s.session), ['ok', 'locked']);
+    assert.equal(sessions[1].state, 'no events');
+    assert.equal(sessions[1].eventCount, 0);
   } finally {
     chmodSync(bad, 0o600); // let cleanup remove it
   }

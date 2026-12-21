@@ -6,7 +6,7 @@ import { watch } from './watch.js';
 import { startDiagnostics, log, MAX_INTERVAL_MS } from './diagnostics.js';
 import { PLUK_EVENT_TYPES, type PlukEventType } from './event.js';
 import { listAvailableCLIs, bundledPatternsDir, getPatterns, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
-import { discoverSessions } from './sessions.js';
+import { discoverSessionsWithStatus } from './sessions.js';
 import { resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
 import { attach, splitShellWords } from './attach.js';
 import { send } from './send.js';
@@ -352,11 +352,25 @@ function cmdAttach(args: string[]): void {
 function cmdSessions(args: string[]): void {
   const { flags } = parseArgs(args, COMMAND_FLAGS['sessions']!, 'sessions');
   const runDir = flags['run-dir'] ?? process.env['PLUK_RUN_DIR'];
-  const sessions = discoverSessions(runDir);
+  const { sessions, logsDirError, tmuxError } = discoverSessionsWithStatus(runDir);
+
+  // The runbooks send operators here during incidents, so "cannot read" must
+  // not look like "nothing monitored": an unreadable logs dir warns on stderr
+  // and exits 1 instead of printing the healthy empty-fleet message. A missing
+  // logs dir (nothing attached under this run dir yet) still exits 0.
+  if (tmuxError && sessions.length > 0) {
+    log('warn', `tmux list-sessions failed (${tmuxError}); every session shows as not tmux-alive (○)`);
+  }
 
   if (flags['json'] === 'true') {
     console.log(JSON.stringify(sessions, null, 2));
+    if (logsDirError) process.exit(1);
     return;
+  }
+
+  if (logsDirError) {
+    log('warn', `${logsDirError} (nothing can be listed until it is readable; see runbooks/run-dir-refused.md)`);
+    process.exit(1);
   }
 
   if (sessions.length === 0) {
