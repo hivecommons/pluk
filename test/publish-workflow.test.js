@@ -56,7 +56,7 @@ test('publish step skips npm publish with a notice when the version is already o
   const run = (view) => spawnSync('bash', ['-e', '-c', `
     npm() {
       if [ "$1" = view ]; then ${view}; return $?; fi
-      printf 'npm %s\\n' "$@" >&2
+      printf 'npm %s\\n' "$*" >&2
       return 0
     }
     ${script}
