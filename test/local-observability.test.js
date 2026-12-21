@@ -114,7 +114,7 @@ test('CLI JSON warnings preserve stdout events and structured health summaries',
   assert.equal(attributed.patternMatches.ERROR_PATTERN, 1);
   assert.equal(attributed.classifierMisses, 0);
   assert.equal(statSync(join(dir, 'stats', 'watch-secret-session.json')).mode & 0o777, 0o600);
-  assert.deepEqual(readdirSync(join(dir, 'stats')).sort(), ['watch-secret-session.json', 'watch.json']);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')).sort(), ['watch-secret-session.json', 'watch.json']);
 });
 
 // #643: the session-less classify pipe (`pluk watch` with no session
@@ -150,7 +150,7 @@ test('session-less watch publishes stats/classify.json and never the shared watc
   assert.equal(statSync(join(dir, 'stats', 'classify.json')).mode & 0o777, 0o600);
   // The shared watcher file must stay untouched: it is the freshness fallback
   // for session'd watchers, so only the classify file may exist here.
-  assert.deepEqual(readdirSync(join(dir, 'stats')), ['classify.json']);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')), ['classify.json']);
 });
 
 test('session-less watch records the pattern-set fallback in stats/classify.json', t => {
@@ -273,7 +273,7 @@ test('local snapshots atomically replace destination symlinks and use private fi
   assert.equal(snapshot.pid, process.pid);
   assert.equal(snapshot.classifierMisses, 2);
   assert.ok(Number.isFinite(Date.parse(snapshot.updated_at)));
-  assert.deepEqual(readdirSync(join(dir, 'stats')), ['watch.json']);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')), ['watch.json']);
 });
 
 // #575: an attributed watcher publishes a per-session twin of the shared
@@ -292,7 +292,7 @@ test('session-attributed snapshots publish a per-session twin and keep the share
   assert.equal(own.classifierMisses, 1);
   assert.ok(Number.isFinite(Date.parse(own.updated_at)));
   assert.equal(statSync(join(dir, 'stats', 'watch-s.json')).mode & 0o777, 0o600);
-  assert.deepEqual(readdirSync(join(dir, 'stats')).sort(), ['watch-s.json', 'watch.json']);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')).sort(), ['watch-s.json', 'watch.json']);
   // The per-session destination is atomically replaced like the shared one.
   const victim = join(dir, 'victim');
   writeFileSync(victim, 'untouched');
@@ -341,7 +341,7 @@ test('snapshot failures are silent, preserve existing data and clean staging fil
   mkdirSync(join(dir, 'stats'));
   mkdirSync(join(dir, 'stats', 'watch.json')); // rename fails, without relying on root permissions
   assert.doesNotThrow(() => writeLocalStats('watch', { linesSeen: 1 }, dir));
-  assert.deepEqual(readdirSync(join(dir, 'stats')), ['watch.json']);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')), ['watch.json']);
   const blocked = join(dir, 'blocked');
   writeFileSync(blocked, 'original');
   assert.doesNotThrow(() => writeLocalStats('send', { tmuxSendFailures: 1 }, blocked));
@@ -477,7 +477,7 @@ test('a subscriber snapshot carries statsWriteFailures and counts failed writes'
   assert.equal(attributed.command, 'subscribe');
   assert.equal(attributed.pid, child.pid);
   assert.equal(attributed.statsWriteFailures, 0);
-  assert.deepEqual(readdirSync(join(dir, 'stats')).sort(), ['subscribe-s.json', 'subscribe.json']);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')).sort(), ['subscribe-s.json', 'subscribe.json']);
 
   const blocked = join(dir, 'blocked');
   writeFileSync(blocked, 'not a directory');

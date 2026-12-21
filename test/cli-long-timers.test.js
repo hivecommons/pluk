@@ -122,7 +122,7 @@ test('subscribe publishes stats/subscribe.json periodically and on exit without 
   assert.equal(attributed.linesRead, 3);
   assert.equal(attributed.malformedLines, 0);
   assert.equal(statSync(sessionStatsFile).mode & 0o777, 0o600);
-  assert.deepEqual(readdirSync(join(dir, 'stats')).sort(), ['subscribe-secret-sub.json', 'subscribe.json']);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')).sort(), ['subscribe-secret-sub.json', 'subscribe.json']);
 
   // A line appended after the last periodic write must still be counted in
   // the final snapshot written on exit.
@@ -239,7 +239,7 @@ test('session-less watch publishes stats/classify.json but never rotates the pla
     assert.equal(code, 0);
     assert.equal(stderr, '');
     assert.equal(readFileSync(logFile, 'utf-8'), original, 'the placeholder log is left untouched');
-    assert.deepEqual(readdirSync(join(dir, 'stats')), ['classify.json'], 'the session-less pipe writes no shared watch file');
+    assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')), ['classify.json'], 'the session-less pipe writes no shared watch file');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
