@@ -69,6 +69,33 @@ spending time on the rest of this section.
    ```sh
    npm install -g @hivecommons/pluk@<last-good-version>
    ```
+6. **Contain the running fleet.** Steps 1–5 only change what the registry and
+   GitHub serve. They do not reach sessions that are already attached: each
+   session's pipe-pane watcher is a tmux-server child started once at attach
+   time, running the binary `pluk attach` pinned at that moment (the absolute
+   `pluk` path found on `PATH`, or `npx --yes @hivecommons/pluk@<version>`
+   pinned to the attaching release). A watcher that is already running keeps
+   executing the bad code — classifying, and with `--rebuttal=send` typing
+   rebuttals into agents — until the session is explicitly re-attached, so:
+   1. Enumerate the affected sessions:
+      ```sh
+      pluk sessions [--run-dir=<path>]
+      ```
+      or list `<run-dir>/logs/*.jsonl` for each run dir in use.
+   2. Re-run `pluk attach <session>` with the original options for each one.
+      Re-attaching to an existing session is safe and idempotent (see the
+      Recovery section of [attach-failure.md](attach-failure.md)): it
+      re-installs the pipe-pane, replacing the running watcher with one
+      launched from the now-good pinned binary.
+   3. Verify per session that events flow again on the good version: the
+      `<run-dir>/logs/<session>.jsonl` log grows, or
+      `pluk subscribe <session>` prints new events.
+   4. On hosts without a global `pluk`, the watcher runs via
+      `npx --yes @hivecommons/pluk@<version>` pinned to the attaching
+      release, and `npm deprecate` does not stop `npx` from resolving and
+      running a deprecated version. Install the good version on `PATH`
+      (which `pluk attach` prefers when resolving the watcher binary) before
+      re-attaching there, or new attaches keep pulling the bad release.
 
 ## Fix forward
 
@@ -91,5 +118,9 @@ spending time on the rest of this section.
   patched release (or the pinned good version) as `Latest`.
 - Confirm the deprecation notice on the bad version is still visible
   (`npm view @hivecommons/pluk@<bad-version>` shows the `deprecated` field).
+- Confirm all monitored sessions that were attached during the bad release have
+  been re-attached and are emitting events on the good version (`pluk sessions`
+  lists them, and each `<run-dir>/logs/<session>.jsonl` grows or
+  `pluk subscribe <session>` prints new events).
 - Note the incident in the PR/issue that tracked the fix so future readers can
   find the rollback steps that were actually used.
