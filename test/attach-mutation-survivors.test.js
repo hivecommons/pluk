@@ -248,7 +248,17 @@ test('SIGINT while the rationguard watcher runs exits promptly and reaps the wat
   // killing it would only return once the sleep ends.
   assert.ok(elapsed < 5000, `attach took ${elapsed}ms to exit on SIGINT`);
 
+  // /proc exists only on Linux; elsewhere a signal-0 probe tells whether the
+  // pid is still alive (a missing /proc must not pass the check vacuously).
   const watcherGone = () => {
+    if (process.platform !== 'linux') {
+      try {
+        process.kill(watcherPid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    }
     try {
       return /^State:\s+Z/m.test(readFileSync(`/proc/${watcherPid}/status`, 'utf-8'));
     } catch {

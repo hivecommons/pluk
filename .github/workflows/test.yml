@@ -14,19 +14,30 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         node-version: [22, 24, 26]
+        # One macOS leg, on the middle Node major, runs the darwin-only
+        # attach paths (detectTerminal's darwin fallback, the osascript
+        # window opener) without tripling the matrix on macOS runners.
+        include:
+          - os: macos-latest
+            node-version: 24
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-      - name: Install tmux for test/tmux-contract.test.js
+      - name: Install tmux for test/tmux-contract.test.js (Linux)
+        if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends tmux
+      - name: Install tmux for test/tmux-contract.test.js (macOS)
+        if: runner.os == 'macOS'
+        run: brew install tmux
       - run: npm ci
       - run: npm test
