@@ -364,7 +364,10 @@ function cmdSessions(args: string[]): void {
 
   if (flags['json'] === 'true') {
     console.log(JSON.stringify(sessions, null, 2));
-    if (logsDirError) process.exit(1);
+    if (logsDirError) {
+      log('warn', `${logsDirError} (nothing can be listed until it is readable; see runbooks/run-dir-refused.md)`);
+      process.exit(1);
+    }
     return;
   }
 
