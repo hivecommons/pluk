@@ -186,3 +186,35 @@ test('stallAfterMs reports an error when a live publisher keeps dropping events 
     assert.equal(errors.length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('stallAfterMs reports an error when a live publisher keeps failing to classify its input', async () => {
+  const dir = makeRunDir();
+  const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), linesSeen: 50, classifyErrors: n });
+  try {
+    writeSnapshot(dir, snap(1));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs reports an error when a live publisher keeps hitting input errors', async () => {
+  const dir = makeRunDir();
+  const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), linesSeen: 50, inputErrors: n });
+  try {
+    writeSnapshot(dir, snap(1));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when classifyErrors and inputErrors are not rising', async () => {
+  const dir = makeRunDir();
+  try {
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), linesSeen: 50, classifyErrors: 3, inputErrors: 2 });
+    assert.equal((await stallError(dir)).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
