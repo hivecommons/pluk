@@ -1,1 +1,0 @@
-- `pluk subscribe --verbose` now logs each poll that finds the log file missing while it waits for the file to appear.

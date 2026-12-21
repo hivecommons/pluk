@@ -1,1 +1,0 @@
-- `stats/send.json` now carries cumulative `sendFailuresTotal` and `sendAttemptsTotal` so failed sends can be counted over a period.
