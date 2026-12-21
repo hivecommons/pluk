@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverSessions } from '../dist/sessions.js';
+import { discoverSessions, discoverSessionsWithStatus } from '../dist/sessions.js';
 
 function makeRunDir() {
   const dir = mkdtempSync(join(tmpdir(), 'pluk-run-'));
@@ -22,13 +22,66 @@ test('discoverSessions returns [] when the logs dir does not exist', () => {
   assert.deepEqual(discoverSessions('/nonexistent/pluk-run-dir'), []);
 });
 
-test('discoverSessions skips empty and non-jsonl files', () => {
+test('a missing logs dir is the empty state, not a read failure', () => {
+  // ENOENT must not be reported as an error: it is the normal state of a run
+  // dir nothing has attached under yet (the CLI exits 0 for it).
+  const discovery = discoverSessionsWithStatus('/nonexistent/pluk-run-dir');
+  assert.deepEqual(discovery.sessions, []);
+  assert.equal(discovery.logsDir, '/nonexistent/pluk-run-dir/logs');
+  assert.equal(discovery.logsDirError, undefined);
+});
+
+test('discoverSessions lists a zero-event log as present with state "no events"', () => {
   const dir = makeRunDir();
   try {
-    writeFileSync(join(dir, 'logs', 'empty.jsonl'), '');
-    // A well-formed event line: only the .jsonl extension filter can exclude this file.
+    writeFileSync(join(dir, 'logs', 'attached-but-quiet.jsonl'), '');
+    // Only the .jsonl extension filter can exclude these files.
     writeFileSync(join(dir, 'logs', 'noise.txt'), eventLine({ ts: '2026-01-01T00:00:00.000Z' }) + '\n');
     writeFileSync(join(dir, 'logs', 'rotated.jsonl.1'), eventLine({ ts: '2026-01-01T00:00:00.000Z' }) + '\n');
+
+    const [s] = discoverSessions(dir);
+    assert.ok(s, 'a zero-event log must still be listed');
+    assert.equal(s.session, 'attached-but-quiet');
+    assert.equal(s.cli, 'unknown');
+    assert.equal(s.state, 'no events');
+    assert.equal(s.lastActivity, '');
+    assert.equal(s.lastActivityAgo, 'unknown');
+    assert.equal(s.eventCount, 0);
+    assert.equal(s.logFile, join(dir, 'logs', 'attached-but-quiet.jsonl'));
+    assert.equal(typeof s.tmuxAlive, 'boolean');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a zero-event session sorts after every session with activity', () => {
+  const dir = makeRunDir();
+  try {
+    writeFileSync(join(dir, 'logs', 'a-eventful.jsonl'),
+      eventLine({ ts: '2026-01-01T00:00:00.000Z' }) + '\n');
+    writeFileSync(join(dir, 'logs', 'b-eventless.jsonl'), '');
+
+    const names = discoverSessions(dir).map(s => s.session);
+    assert.deepEqual(names, ['a-eventful', 'b-eventless']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an unreadable logs dir is reported as a read failure, not an empty list', () => {
+  // ENOTDIR (a regular file where logs/ is expected) fails identically to the
+  // EACCES a foreign-owned path raises, and works whether or not the test
+  // runs as root.
+  const dir = makeRunDir();
+  try {
+    rmSync(join(dir, 'logs'), { recursive: true, force: true });
+    writeFileSync(join(dir, 'logs'), 'not a directory');
+
+    const discovery = discoverSessionsWithStatus(dir);
+    assert.deepEqual(discovery.sessions, []);
+    assert.match(discovery.logsDirError, /cannot read logs dir/);
+    assert.ok(discovery.logsDirError.includes(join(dir, 'logs')), `warning names the logs dir: ${discovery.logsDirError}`);
+    // The legacy wrapper keeps its swallow-to-[] contract for library users.
     assert.deepEqual(discoverSessions(dir), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });

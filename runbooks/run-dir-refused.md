@@ -46,7 +46,10 @@ emitted, so a drifting agent goes unnoticed.
    Use the same value for `subscribe`, `watch` and `sessions`, or they will
    not see the new logs.
 2. Confirm events flow: `pluk sessions` lists the session with a recent
-   timestamp.
+   timestamp. `pluk sessions` exits 1 with a `cannot read logs dir` warning
+   when pointed at a run dir it cannot read, so an empty listing with exit 0
+   really does mean nothing is monitored there; a session that has produced
+   no event yet shows up with state `no events` instead of a timestamp.
 3. Do not loosen the guards or run pluk as root to get past the error. If the
    foreign-owned path appeared without explanation, treat it as a possible
    security incident and report it per [SECURITY.md](../SECURITY.md).
