@@ -21,15 +21,17 @@ const sh = (s) => `'${s.replaceAll("'", `'\\''`)}'`;
 // Execute the step's actual shell against a mocked `fossa` CLI. Each entry
 // of `calls` is one invocation's output and exit status. The mock records
 // its arguments to args.txt and each retry sleep to sleeps.txt so the
-// counters survive the step exiting 1. `sleep` is a no-op so retries never
+// counters survive the step exiting 1 and the pipeline's subshell. `sleep` is a no-op so retries never
 // slow the suite down.
 const run = (calls) => {
   const cwd = mkdtempSync(join(tmpdir(), 'pluk-fossa-'));
   const cases = calls.map(({ out, status }, i) => `${i + 1}) printf '%s\\n' ${sh(out)}; return ${status};;`).join('\n        ');
   const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', `
-    calls=0
     fossa() {
-      calls=$((calls + 1))
+      # The step runs fossa inside a pipeline (a subshell), so the call
+      # counter must live on disk to survive between invocations.
+      calls=$(( $(cat calls.txt 2>/dev/null || echo 0) + 1 ))
+      echo "$calls" > calls.txt
       printf '%s\\n' "$*" >> args.txt
       case "$calls" in
         ${cases}
