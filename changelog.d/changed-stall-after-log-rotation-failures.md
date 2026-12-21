@@ -1,0 +1,1 @@
+- `pluk subscribe --stall-after=<secs>` now also treats a rising `logRotationFailures` in `stats/watch.json` as a dead publisher, so a session log that can no longer be rotated (and grows without bound past `PLUK_LOG_MAX_BYTES`) breaches the stall objective instead of being visible only in the snapshot.
