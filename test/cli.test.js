@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { HEALTHY_CAPTURE_TMUX_SNIPPET } from './helpers/attach-stubs.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf-8'));
@@ -37,7 +38,7 @@ before(() => {
     `#!/bin/sh
 printf '%s\\n' "$*" >> '${tmuxLog}'
 [ "$1" = "has-session" ] && exit 1
-exit 0
+${HEALTHY_CAPTURE_TMUX_SNIPPET}exit 0
 `,
   );
   // Fake which: resolves only tmux and pluk to our stubs, fails otherwise
@@ -206,7 +207,7 @@ test('sessions renders a table row per discovered session (ls alias)', () => {
   );
   const { code, stdout } = runCli(['ls', `--run-dir=${dir}`]);
   assert.equal(code, 0);
-  assert.match(stdout, /SESSION\s+CLI\s+STATE\s+TMUX\s+LAST ACTIVITY\s+EVENTS/);
+  assert.match(stdout, /SESSION\s+CLI\s+STATE\s+TMUX\s+LAST ACTIVITY\s+EVENTS\s+MONITORING/);
   assert.match(stdout, /agent-a\s+claude\s+.*idle/);
 
   // Verify column alignment by checking header and row positions
@@ -218,7 +219,8 @@ test('sessions renders a table row per discovered session (ls alias)', () => {
   assert.ok(row, 'row with agent-a found');
   assert.equal(header.indexOf('TMUX'), row.search(/[●○]/), 'TMUX header aligns with icon');
   assert.equal(header.indexOf('LAST ACTIVITY'), row.search(/\d+[smhd] ago/), 'LAST ACTIVITY header aligns with time');
-  assert.equal(header.indexOf('EVENTS'), row.search(/\d+$/), 'EVENTS header aligns with event count');
+  assert.equal(header.indexOf('EVENTS'), row.search(/\d+(?=\s+\S+$)/), 'EVENTS header aligns with event count');
+  assert.equal(header.indexOf('MONITORING'), row.search(/(ok|stale|no-pipe|dead)$/), 'MONITORING header aligns with label');
 });
 
 test('sessions keeps columns aligned when session and CLI names exceed the minimum widths', () => {
@@ -250,7 +252,8 @@ test('sessions keeps columns aligned when session and CLI names exceed the minim
     assert.equal(header.indexOf('STATE'), row.indexOf('idle'), `${name}: STATE aligns`);
     assert.equal(header.indexOf('TMUX'), row.search(/[●○]/), `${name}: TMUX aligns`);
     assert.equal(header.indexOf('LAST ACTIVITY'), row.search(/\d+[smhd] ago/), `${name}: LAST ACTIVITY aligns`);
-    assert.equal(header.indexOf('EVENTS'), row.search(/\d+$/), `${name}: EVENTS aligns`);
+    assert.equal(header.indexOf('EVENTS'), row.search(/\d+(?=\s+\S+$)/), `${name}: EVENTS aligns`);
+    assert.equal(header.indexOf('MONITORING'), row.search(/(ok|stale|no-pipe|dead)$/), `${name}: MONITORING aligns`);
   }
 });
 
