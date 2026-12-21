@@ -2,7 +2,7 @@
 // failures, and the stallAfterMs watchdog.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Subscriber, subscribe } from '../dist/subscriber.js';
@@ -96,14 +96,21 @@ test('start() still emits error on log-file timeout when a listener is attached'
   }
 });
 
-function writeSnapshot(dir, snap) {
+// Replaced by rename, like the real writer: a subscriber polling during an
+// in-place rewrite would read an empty file and report a dead publisher.
+function writeStats(dir, name, snap) {
   mkdirSync(join(dir, 'stats'), { recursive: true });
-  writeFileSync(join(dir, 'stats', 'watch.json'), JSON.stringify(snap));
+  const path = join(dir, 'stats', name);
+  writeFileSync(`${path}.tmp`, JSON.stringify(snap));
+  renameSync(`${path}.tmp`, path);
+}
+
+function writeSnapshot(dir, snap) {
+  writeStats(dir, 'watch.json', snap);
 }
 
 function writeSessionSnapshot(dir, session, snap) {
-  mkdirSync(join(dir, 'stats'), { recursive: true });
-  writeFileSync(join(dir, 'stats', `watch-${session}.json`), JSON.stringify(snap));
+  writeStats(dir, `watch-${session}.json`, snap);
 }
 
 async function stallError(dir, ...rest) {

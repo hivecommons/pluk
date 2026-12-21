@@ -41,7 +41,8 @@ after(async () => {
   for (const pid of readFileSync(join(scratch, 'shells'), 'utf-8').trim().split('\n')) {
     try { process.kill(Number(pid), 'SIGKILL'); } catch { /* already gone */ }
   }
-  await sleep(300);
+  // Watchers write a last snapshot at EOF, which would recreate the directory.
+  await sleep(1000);
   rmSync(scratch, { recursive: true, force: true });
 });
 
