@@ -57,6 +57,8 @@ delivery completeness (`rotationGaps`) or log writability
 3. Re-run with `--verbose` to see rotation and resume messages on stderr.
 4. Turn on local health counters (stderr, one JSON line per period, no session
    names or output): `--diagnostics` or `--diagnostics=<secs>`.
+   Every line carries a `ts` field (ISO 8601 wall-clock time), so a redirected
+   stderr stream can be aligned with the incident timeline.
    | Counter | Meaning if high |
    | --- | --- |
    | `captureFailures` rising with `framesPolled` (watch `--capture`) | Pane gone, wrong `--pane`, tmux unreachable, or tmux server wedged (accepts the socket but `capture-pane` exceeds the 5 s query timeout, surfacing as `ETIMEDOUT`); time `tmux list-sessions` and restart the tmux server if it takes more than a few seconds |
