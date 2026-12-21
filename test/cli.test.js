@@ -59,7 +59,7 @@ esac
 });
 
 after(() => {
-  rmSync(scratch, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 function runCli(args, { argv1 = CLI, env = {}, input } = {}) {
