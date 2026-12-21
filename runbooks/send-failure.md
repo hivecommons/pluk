@@ -19,13 +19,15 @@ emits. A breach means open this runbook.
 | --- | --- | --- |
 | Delivery success | Exit code of each `pluk send` invocation | 0; exit 1 means the text was not delivered and pluk does not retry |
 | Transport health | `tmuxSendFailures` in `<run-dir>/stats/send.json`, read at the time of a suspected failure | 0 |
+| Transport health over time | `sendFailuresTotal` in `<run-dir>/stats/send.json` | Flat over any period |
 
-The snapshot is latest-invocation only: `tmuxSendFailures` is process-local,
-rewritten after each `send-keys` call, and a later successful `pluk send`
-resets it to 0 (triage step 6), so these objectives bound what a supervisor
-can check to the invocation that failed — a rebuttal that never reached the
-agent surfaces as the caller's non-zero exit and this snapshot, not as a
-failure count over a period.
+`tmuxSendFailures` is latest-invocation only: it is process-local, rewritten
+after each `send-keys` call, and a later successful `pluk send` resets it to 0
+(triage step 6). `sendFailuresTotal` (with `sendAttemptsTotal`) is cumulative
+per run dir: each `send-keys` call adds to the totals read from the previous
+snapshot, so a supervisor can alert on recurring failures over a period.
+Deleting `stats/send.json` restarts the totals, and concurrent sends can race
+on the read-modify-write, so treat the totals as a lower bound.
 
 ## Triage
 
@@ -49,7 +51,8 @@ failure count over a period.
 6. Check the send snapshot `<run-dir>/stats/send.json` (same run dir as the
    failing command): `tmuxSendFailures` > 0 with a fresh `updated_at` confirms
    tmux rejected the send-keys attempt rather than the agent ignoring the text.
-   It is the latest process only, so a later successful `pluk send` resets it to 0.
+   It is the latest process only, so a later successful `pluk send` resets it to 0;
+   `sendFailuresTotal` does not reset.
 
 ## Common causes
 
