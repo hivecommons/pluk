@@ -21,6 +21,7 @@ emits. A breach means open this runbook.
 | Transport health | `tmuxSendFailures` in `<run-dir>/stats/send.json`, read at the time of a suspected failure | 0 |
 | Transport health over time | `sendFailuresTotal` in `<run-dir>/stats/send.json` | Flat over any period |
 | Totals continuity | `sendTotalsReset` in `<run-dir>/stats/send.json` | Absent; when present, the totals restarted from 0 because the previous snapshot existed but could not be read |
+| Snapshot writability | `statsWriteFailures` in `<run-dir>/stats/send.json`, plus a `could not write stats/send.json` warning on the sending process's stderr | 0; above 0 (or a warning printed), the snapshot is stale — a stale `updated_at` means the write path failed, not that no sends occurred |
 
 `tmuxSendFailures` is latest-invocation only: it is process-local, rewritten
 after each `send-keys` call, and a later successful `pluk send` resets it to 0
@@ -65,6 +66,10 @@ across a reset is not mistaken for transport health.
    It is the latest process only, so a later successful `pluk send` resets it to 0;
    `sendFailuresTotal` does not reset (a `sendTotalsReset` marker in the snapshot
    means the totals restarted because the previous snapshot was unreadable).
+   A stale `updated_at` does not always mean no sends occurred:
+   `statsWriteFailures` above 0 in the snapshot, or a
+   `could not write stats/send.json` warning on the sending process's stderr,
+   means the snapshot write path failed — check the run dir is writable.
 
 ## Common causes
 

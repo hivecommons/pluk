@@ -350,3 +350,75 @@ test('writeLocalStats reports whether the snapshot was written', t => {
   writeFileSync(blocked, 'not a directory');
   assert.equal(writeLocalStats('watch', { linesSeen: 1 }, blocked), false);
 });
+
+// #628: the subscribe snapshot must not freeze silently. Mirror the watch
+// tests: a healthy subscriber publishes statsWriteFailures = 0, and a subscriber
+// whose stats writes fail surfaces the count through --diagnostics on stderr
+// (the file itself can never appear, so stderr is the only witness).
+test('a subscriber snapshot carries statsWriteFailures and counts failed writes', async t => {
+  const dir = scratch(t);
+  const child = spawn(process.execPath, [CLI, 'subscribe', 's', `--run-dir=${dir}`], { stdio: 'ignore' });
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  const file = join(dir, 'stats', 'subscribe.json');
+  let snapshot;
+  for (let i = 0; i < 400 && !snapshot; i++) {
+    try {
+      snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  }
+  assert.ok(snapshot, 'pluk subscribe did not write stats/subscribe.json');
+  assert.equal(snapshot.statsWriteFailures, 0);
+
+  const blocked = join(dir, 'blocked');
+  writeFileSync(blocked, 'not a directory');
+  const failing = spawn(process.execPath, [CLI, 'subscribe', 's', `--run-dir=${blocked}`, '--diagnostics=1'], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  t.after(() => { if (failing.exitCode === null && failing.signalCode === null) failing.kill('SIGKILL'); });
+  let stderr = '';
+  failing.stderr.on('data', data => { stderr += data; });
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    try {
+      if (parseLines(stderr).some(line => line.pluk_diagnostics === 1 && line.statsWriteFailures >= 1)) return;
+    } catch {
+      // A partial line is still arriving; retry on the next chunk.
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.fail(`no subscribe --diagnostics line reported the failed stats writes: ${stderr}`);
+});
+
+// #628: a send whose snapshot write fails must leave a trace anyway — the
+// warning on stderr for a supervisor capturing it, and the count carried by
+// the next successful write in the same process.
+test('a failed send snapshot write warns on stderr and the next write carries the count', t => {
+  const dir = scratch(t);
+  const blocked = join(dir, 'blocked');
+  writeFileSync(blocked, 'not a directory');
+  const output = t.mock.method(console, 'error', () => {});
+  // statsWriteFailures is process-wide, so earlier tests that blocked a write
+  // already moved it; assert the delta, not an absolute count.
+  runWithSendStats(['send-keys', '-t', '=s:', 'Enter'], () => {}, dir);
+  const before = JSON.parse(readFileSync(join(dir, 'stats', 'send.json'), 'utf8')).statsWriteFailures;
+  runWithSendStats(['send-keys', '-t', '=s:', 'Enter'], () => {}, blocked);
+  assert.ok(output.mock.calls.some(call => String(call.arguments[0]).includes('stats/send.json')),
+    'no stderr warning for the failed snapshot write');
+  runWithSendStats(['send-keys', '-t', '=s:', 'Enter'], () => {}, dir);
+  const snapshot = JSON.parse(readFileSync(join(dir, 'stats', 'send.json'), 'utf8'));
+  assert.equal(snapshot.statsWriteFailures, before + 1);
+});
+
+test('pluk send still succeeds and warns on stderr when the snapshot cannot be written', t => {
+  const dir = scratch(t);
+  writeFileSync(join(dir, 'tmux'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const blocked = join(dir, 'blocked');
+  writeFileSync(blocked, 'not a directory');
+  const result = spawnSync(process.execPath, [CLI, 'send', 's', '--text=hi'], {
+    encoding: 'utf8', env: { ...process.env, PATH: dir, PLUK_RUN_DIR: blocked, PLUK_LOG_FORMAT: 'json' },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(parseLines(result.stderr).some(line => line.level === 'warn' && line.message.includes('stats/send.json')));
+});
