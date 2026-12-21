@@ -16,7 +16,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -87,8 +87,9 @@ function eventLine({ ts, type = 'raw_output', data = {} }) {
 
 // --- 1. pipe-pane survival: stdout reader goes away mid-stream -------------------
 
-test('watch survives EPIPE on stdout and still exits 0 when stdin ends', async () => {
-  const child = spawnCli(['watch', 'epipe-watch', '--cli=claude', '--include-raw']);
+test('watch survives EPIPE on stdout, counts it, and still exits 0 when stdin ends', async () => {
+  const dir = makeRunDir();
+  const child = spawnCli(['watch', 'epipe-watch', '--cli=claude', '--include-raw', `--run-dir=${dir}`]);
   let stderr = '';
   child.stderr.on('data', d => { stderr += d; });
 
@@ -110,6 +111,11 @@ test('watch survives EPIPE on stdout and still exits 0 when stdin ends', async (
   assert.equal(code, 0, `expected clean exit, stderr: ${stderr}`);
   assert.ok(!/EPIPE/.test(stderr), `EPIPE must be swallowed, got: ${stderr}`);
   assert.ok(!/Unhandled 'error' event/.test(stderr), `no unhandled error, got: ${stderr}`);
+  // Survival alone is not delivery: the swallowed write failures must be
+  // counted (#587), or every event after the reader goes away is lost with
+  // every objective green. The exit-time snapshot carries the counter.
+  const snap = JSON.parse(readFileSync(join(dir, 'stats', 'watch.json'), 'utf8'));
+  assert.ok(snap.outputErrors >= 1, `expected outputErrors >= 1 after EPIPE, got ${JSON.stringify(snap)}`);
 });
 
 test('subscribe exits 0 without a stack trace when its stdout reader goes away', async () => {
@@ -168,7 +174,7 @@ test('watch --diagnostics writes a final watch summary to stderr only', async ()
   assert.equal(final.final, true);
   assert.equal(final.linesSeen, 2, 'watcher.stats() must be the live snapshot');
   assert.equal(final.eventsEmitted, outLines.length);
-  for (const key of ['framesPolled', 'captureFailures', 'classifyErrors', 'emitErrors', 'inputErrors', 'eventsFiltered']) {
+  for (const key of ['framesPolled', 'captureFailures', 'classifyErrors', 'emitErrors', 'outputErrors', 'inputErrors', 'eventsFiltered']) {
     assert.equal(typeof final[key], 'number', `missing watch counter ${key}`);
   }
   assert.ok(!('session' in final), 'summary must not name the session');
