@@ -27,8 +27,10 @@ with no excuse detection and no rebuttals.
    ```
    `pane_pipe` is `1` when the pipe-pane is active.
 4. With `--rationguard`, is exactly one watcher running for this session?
+   `pluk sessions` shows the count in its `RATIONGUARD` column
+   (`rationguardWatchers` in `--json`); it should be `1`. To list the processes:
    ```sh
-   pgrep -fa "rationguard.* watch <session>( |$)"
+   pgrep -u "$(id -u)" -fa "rationguard.* watch <session>( |$)"
    ```
 5. Does the tmux server answer for the session's owner?
    ```sh
@@ -47,7 +49,7 @@ with no excuse detection and no rebuttals.
 | `capture for <session> was not confirmed` warning | After wiring, `pane_pipe` was not 1 or no fresh session-attributed `stats/watch-<session>.json` appeared within 3 seconds; the `pluk watch` pipe did not start. The shared `stats/watch.json` does not count: every watcher in the run dir rewrites it, so a live sibling watcher cannot mask this session's dead one | Run the `pane_pipe` and `ls` checks in Triage step 3, check `pluk sessions` (`MONITORING` column), fix the cause and re-run `pluk attach <session>` |
 | Session exists but the CLI was not started with the expected flags | Attached to an existing session; `--dangerous` only applies to new sessions | Restart the CLI using the command in the printed warning |
 | No events although the pipe-pane is active | Wrong `--cli` classifier for the agent | Re-attach with the right `--cli`; see [session-monitoring-failure.md](session-monitoring-failure.md) |
-| Rationguard watcher stops when the terminal closes | The watcher runs in the attaching terminal, not in the background | Re-run `pluk attach <session> --rationguard`; keep that terminal open (or run it in its own tmux window) |
+| Rationguard watcher stops when the terminal closes (`RATIONGUARD` is `0` in `pluk sessions`) | The watcher runs in the attaching terminal, not in the background | Re-run `pluk attach <session> --rationguard`; keep that terminal open (or run it in its own tmux window) |
 | Rationguard watcher keeps running after the attach process was killed | The watcher runs as a separate process; attach stops it on SIGINT and SIGTERM, but an attach from an older pluk (no SIGTERM handling) orphaned it | Re-run `pluk attach <session> --rationguard` — it reaps stale watchers for the session before starting a new one |
 | Two watchers answer one session | Watcher started by hand alongside `attach` | Re-run `pluk attach`; it stops existing watchers for the exact session name before starting a new one. Two appenders also interleave `<run-dir>/logs/<session>.jsonl`, so `pluk subscribe` reports rising `malformedLines` (see [session-monitoring-failure.md](session-monitoring-failure.md)) |
 
