@@ -44,6 +44,7 @@ with no excuse detection and no rebuttals.
 | `--rationguard-bin / PLUK_RATIONGUARD_BIN command not found or not executable` | Override points at a missing command | Fix the path; the first word of the override must resolve |
 | `Failed to start rationguard (<cmd>)` | Binary exists but cannot be spawned | Run `<cmd> --version` directly; fix permissions or `PATH` |
 | `pluk binary not found, skipping pipe-pane attachment` | `pluk` is not on `PATH` for the attaching process | `npm install -g @hivecommons/pluk`, then re-run `pluk attach <session>` |
+| `capture for <session> was not confirmed` warning | After wiring, `pane_pipe` was not 1 or no fresh `stats/watch.json` appeared within 3 seconds; the `pluk watch` pipe did not start | Run the `pane_pipe` and `ls` checks in Triage step 3, check `pluk sessions` (`MONITORING` column), fix the cause and re-run `pluk attach <session>` |
 | Session exists but the CLI was not started with the expected flags | Attached to an existing session; `--dangerous` only applies to new sessions | Restart the CLI using the command in the printed warning |
 | No events although the pipe-pane is active | Wrong `--cli` classifier for the agent | Re-attach with the right `--cli`; see [session-monitoring-failure.md](session-monitoring-failure.md) |
 | Rationguard watcher stops when the terminal closes | The watcher runs in the attaching terminal, not in the background | Re-run `pluk attach <session> --rationguard`; keep that terminal open (or run it in its own tmux window) |

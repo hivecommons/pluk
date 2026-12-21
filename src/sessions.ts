@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEvent, type PlukEvent } from './event.js';
 import { resolveRunDir } from './run-dir.js';
-import { tmuxListSessionNames } from './tmux.js';
+import { tmuxListSessionNames, tmuxPanePipeActive } from './tmux.js';
+import { LOCAL_STATS_INTERVAL_MS, readLocalStatsUpdatedAt } from './local-stats.js';
 import { sanitizeField } from './ansi.js';
 
 // Re-exported for existing consumers; the sanitizer now lives in ansi.ts so
@@ -22,6 +23,22 @@ export interface SessionInfo {
   eventCount: number;
   logFile: string;
   tmuxAlive: boolean;
+  /** Whether a pipe-pane is open on the session (false when tmux is not alive or cannot answer). */
+  panePiped: boolean;
+  /**
+   * ok: pipe open and stats/watch.json fresh; no-pipe: tmux alive without a pipe;
+   * stale: pipe open but stats/watch.json missing or older than 2x the 30s cadence;
+   * dead: no tmux session.
+   */
+  monitoring: 'ok' | 'no-pipe' | 'stale' | 'dead';
+}
+
+function isPanePiped(session: string): boolean {
+  try {
+    return tmuxPanePipeActive(session);
+  } catch {
+    return false;
+  }
 }
 
 function readLastEvents(filePath: string, maxEvents: number): PlukEvent[] {
@@ -103,6 +120,8 @@ export function discoverSessions(runDir?: string): SessionInfo[] {
 
   const tmuxSessions = getTmuxSessions();
   const results: SessionInfo[] = [];
+  const watchUpdatedAt = readLocalStatsUpdatedAt('watch', runDir);
+  const watchFresh = watchUpdatedAt !== null && Date.now() - watchUpdatedAt <= 2 * LOCAL_STATS_INTERVAL_MS;
   const MAX_TAIL_EVENTS = 50;
 
   for (const file of files) {
@@ -129,6 +148,9 @@ export function discoverSessions(runDir?: string): SessionInfo[] {
       }
     }
 
+    const tmuxAlive = tmuxSessions.has(session);
+    const panePiped = tmuxAlive && isPanePiped(session);
+
     results.push({
       session,
       cli,
@@ -137,7 +159,9 @@ export function discoverSessions(runDir?: string): SessionInfo[] {
       lastActivityAgo: lastTs ? formatAgo(lastTs) : 'unknown',
       eventCount: countEvents(filePath),
       logFile: filePath,
-      tmuxAlive: tmuxSessions.has(session),
+      tmuxAlive,
+      panePiped,
+      monitoring: !tmuxAlive ? 'dead' : !panePiped ? 'no-pipe' : watchFresh ? 'ok' : 'stale',
     });
   }
 

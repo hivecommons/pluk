@@ -1,0 +1,1 @@
+- sessions: `pluk sessions` and `--json` now report watcher liveness (`panePiped`, `monitoring`: ok, no-pipe, stale, dead) from tmux `pane_pipe` and the age of `stats/watch.json`. attach: verifies capture after wiring the pipe and prints a warning pointing to `runbooks/attach-failure.md` instead of the success hint when it did not come up.

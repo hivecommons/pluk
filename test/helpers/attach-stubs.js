@@ -10,6 +10,22 @@ export function writeStub(dir, name, script) {
   chmodSync(file, 0o755);
 }
 
+// Shell fragment for a fake tmux that behaves like a healthy capture pipeline:
+// `pipe-pane` makes the fake watcher publish <run-dir>/stats/watch.json (run dir
+// taken from the PLUK_RUN_DIR=... prefix of the pipe command; far-future
+// timestamp so it always postdates attach's post-wire check) and `list-panes`
+// reports #{pane_pipe} == 1.
+export const HEALTHY_CAPTURE_TMUX_SNIPPET = `
+if [ "$1" = "pipe-pane" ]; then
+  rd=$(printf '%s' "$*" | sed -n "s/.*PLUK_RUN_DIR='\\([^']*\\)'.*/\\1/p")
+  if [ -n "$rd" ]; then
+    mkdir -p "$rd/stats"
+    printf '{"updated_at":"2999-01-01T00:00:00.000Z"}\\n' > "$rd/stats/watch.json"
+  fi
+fi
+[ "$1" = "list-panes" ] && echo 1
+`;
+
 // Builds the stub-bin harness shared by the attach tests. Stub dirs and run
 // dirs are created under `scratch`; `defaults` seeds makeStubs() options for
 // files whose stubs differ from the common layout.
@@ -47,7 +63,7 @@ printf '%s\\n' "$*" >> '${logFor('tmux')}'
 ${tmuxHangs ? `exec sleep 30
 ` : ''}[ "$1" = "has-session" ] && exit ${hasSession ? 0 : 1}
 [ "$1" = "attach" ] && exit ${tmuxAttachOk ? 0 : 1}
-exit 0
+${HEALTHY_CAPTURE_TMUX_SNIPPET}exit 0
 `);
     writeStub(dir, 'which', `#!/bin/sh
 case "$1" in
