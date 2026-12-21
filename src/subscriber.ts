@@ -374,8 +374,9 @@ export class Subscriber extends EventEmitter {
   }
 
   /**
-   * True when `stats/watch.json` is missing, stale, names a pid that is not
-   * running, or shows a watcher whose {@link PUBLISHER_HEALTH_COUNTERS} keep
+   * Why the publisher looks dead, or `null` when it looks healthy. Returns a
+   * human-readable reason when `stats/watch.json` is missing, stale, names a
+   * pid that is not running, or shows a watcher whose {@link PUBLISHER_HEALTH_COUNTERS} keep
    * rising: a capture watcher that can no longer see its pane
    * (`captureFailures`), an event sink that throws (`emitErrors`), a
    * classifier that throws (`classifyErrors`), or a broken input stream
@@ -412,7 +413,7 @@ export class Subscriber extends EventEmitter {
         if (key === 'captureFailures') this.captureFailuresBaseline ??= value;
         if (previous === undefined || value <= previous || rising !== null) continue;
         // A lone failed capture poll is a tmux hiccup, not a dead pane.
-        if (key === 'captureFailures' && value - (this.captureFailuresBaseline ?? value) < CAPTURE_FAILURE_RISE_MIN) continue;
+        if (key === 'captureFailures' && value - this.captureFailuresBaseline! < CAPTURE_FAILURE_RISE_MIN) continue;
         rising = `${key} still rising in stats/watch.json — ${RISING_REASONS[key]}`;
       }
       // Pattern drift: input advances between two snapshots while the total

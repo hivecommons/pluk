@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Classifier } from '../dist/classifier.js';
 import { watch, CAPTURE_FAILURE_EXIT_COUNT, CAPTURE_FAILURE_EXIT_MS } from '../dist/watch.js';
 
 function settle(ms) {
@@ -219,6 +220,29 @@ test('successful captures never count toward the failure exit bound', async () =
     assert.equal(exits, 0);
     assert.equal(handle.stats().captureFailures, 0);
   } finally {
+    handle?.stop();
+    process.env.PATH = savedPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('capture-mode classification throws are counted as classifyErrors, not captureFailures', async () => {
+  const dir = fakeTmuxDir('#!/bin/sh\necho "some frame"\n');
+  const savedPath = process.env.PATH;
+  const original = Classifier.prototype.classifyFrame;
+  Classifier.prototype.classifyFrame = () => { throw new Error('classifier bug'); };
+  let exits = 0;
+  let handle;
+  try {
+    process.env.PATH = `${dir}:${savedPath}`;
+    handle = startWatch({ captureFailureExitCount: 2, captureFailureExitMs: 60_000, onCaptureFailureExit: () => { exits++; } });
+    await settle(300);
+    const stats = handle.stats();
+    assert.ok(stats.classifyErrors > 0, 'a throwing classifier must raise classifyErrors');
+    assert.equal(stats.captureFailures, 0, 'classification trouble is not a tmux failure');
+    assert.equal(exits, 0, 'classification trouble must not feed the exit bound');
+  } finally {
+    Classifier.prototype.classifyFrame = original;
     handle?.stop();
     process.env.PATH = savedPath;
     rmSync(dir, { recursive: true, force: true });

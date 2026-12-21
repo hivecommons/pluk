@@ -171,7 +171,7 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `watch` | `--cli=claude` | CLI whose patterns classify the output; if no pattern set exists for the name (and none in `--patterns-dir`), pluk warns once on stderr and emits only `raw_output` (exit 0). `pluk patterns --cli=<name>` reports `no pattern set for <name>` and lists the available names |
 | `watch` | `--filter=type1,type2` | Emit only the listed event types (also accepted by `subscribe`); unknown or empty entries exit 2 |
 | `watch` | `--include-raw` | Also emit `raw_output` events |
-| `watch` | `--capture[=ms]` | Instead of reading stdin, poll `tmux capture-pane` and classify each whole rendered frame; useful for TUIs whose pipe-pane stream has no line feeds. Interval in milliseconds (positive integer), default `1000`. With `--include-raw`, `raw_output` `data.line` is a whole ANSI-stripped screen |
+| `watch` | `--capture[=ms]` | Instead of reading stdin, poll `tmux capture-pane` and classify each whole rendered frame; useful for TUIs whose pipe-pane stream has no line feeds. Interval in milliseconds (positive integer), default `1000`. With `--include-raw`, `raw_output` `data.line` is a whole ANSI-stripped screen. Exits 1 with a stderr error after 60 consecutive failed polls or 60 s of continuous `tmux capture-pane` failure |
 | `watch` | `--pane=<target>` | tmux pane to poll in `--capture` mode (defaults to the session name); emitted events carry it in their `pane` field |
 | `watch` | `--patterns-dir=<dir>` | Load pattern files from this directory; a missing or unreadable `<cli>.patterns` is reported once on stderr and the bundled set is used |
 | `patterns` | `--patterns-dir=<dir>` | Show the patterns loaded from this directory (same lookup and stderr warning as `watch`) |
@@ -186,8 +186,12 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 <details>
 <summary>Operator reference: counters and diagnostics intervals</summary>
 
-`pluk watch` and `pluk subscribe` deliberately swallow capture-pane failures,
-input errors and malformed log lines so the pipe-pane process never dies. To
+`pluk watch` and `pluk subscribe` deliberately swallow input errors and
+malformed log lines so the pipe-pane process never dies, and `pluk subscribe`
+likewise rides out capture-pane failures. `pluk watch --capture` tolerates
+failed polls only up to a bound: after 60 consecutive failures or 60 s of
+continuous failure it exits 1, so supervisors should treat that exit as a tmux
+dependency failure and restart it. To
 tell a healthy quiet session from one that is repeatedly failing, add
 `--diagnostics[=secs]` (default every 60 s); the value must be a positive number
 of seconds (at most 2147483, the `setInterval` limit), or omitted to use the

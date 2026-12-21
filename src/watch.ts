@@ -39,7 +39,7 @@ export interface WatchStats {
   framesPolled: number;
   /** Capture mode: polls that threw (pane gone, tmux unavailable). */
   captureFailures: number;
-  /** Stream mode: lines whose classification threw and were dropped. */
+  /** Lines (stream mode) or frames (capture mode) whose classification threw and were dropped. */
   classifyErrors: number;
   /** Stream mode: readline/input stream 'error' events swallowed. */
   inputErrors: number;
@@ -155,9 +155,8 @@ export function watch(opts: WatchOptions): WatchHandle {
     });
     const target = opts.pane ?? exactTarget(opts.session);
     const intervalMs =
-      opts.captureIntervalMs !== undefined && Number.isFinite(opts.captureIntervalMs) && opts.captureIntervalMs > 0
-        ? Math.min(opts.captureIntervalMs, MAX_INTERVAL_MS) // larger delays become a 1 ms timer
-        : DEFAULT_CAPTURE_INTERVAL_MS;
+      // Larger delays would become a 1 ms timer, so clamp.
+      Math.min(positiveNumberOr(opts.captureIntervalMs, DEFAULT_CAPTURE_INTERVAL_MS), MAX_INTERVAL_MS);
 
     const includeRaw = opts.includeRaw ?? false;
     let lastRawFrame: string | undefined;
@@ -216,7 +215,9 @@ export function watch(opts: WatchOptions): WatchHandle {
         }
       } catch {
         // Classification trouble is not a tmux failure: keep polling quietly
-        // without feeding captureFailures or the exit bound.
+        // and count it as classifyErrors (which --stall-after and
+        // --diagnostics see) without feeding captureFailures or the exit bound.
+        stats.classifyErrors++;
       }
     }, intervalMs);
 
