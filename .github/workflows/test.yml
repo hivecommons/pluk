@@ -14,6 +14,14 @@ concurrency:
 
 jobs:
   test:
+    # GitHub names each leg's check run "test (<os>, <node-version>)" — e.g.
+    # "test (ubuntu-latest, 22)" — and branch protection on `main` requires
+    # those checks by name. Any change to this matrix renames the checks while
+    # protection keeps requiring the old names, leaving every PR merge-blocked
+    # with green CI (that is what adding the `os` axis in #555 did; see #619).
+    # Keep "CI checks and branch protection" in CONTRIBUTING.md — gated by
+    # test/required-checks.test.js — in step with this matrix, and have an
+    # admin update the required status checks in the same PR.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:

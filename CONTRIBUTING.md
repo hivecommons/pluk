@@ -41,6 +41,23 @@ On Node 22 or newer, `npm test` also enforces the project coverage thresholds (l
 - Update README examples when CLI behavior or flags change.
 - For user-visible changes, add a fragment to `changelog.d/` named `<category>-<slug>.md`, where `<category>` is one of `added`, `changed`, `deprecated`, `removed`, `fixed` or `security` and `<slug>` is lowercase `[a-z0-9-]` (for example `fixed-<slug>.md`). The body is a markdown bullet list (`- ...`) — `test/changelog-fragments.test.js` fails `npm test` on a misnamed, empty or non-bullet fragment.
 
+## CI checks and branch protection
+
+The [Test workflow](.github/workflows/test.yml) runs on every pull request as a matrix over `os` × `node-version`, and each leg reports one check run named `test (<os>, <node-version>)`:
+
+- `test (ubuntu-latest, 22)`
+- `test (ubuntu-latest, 24)`
+- `test (ubuntu-latest, 26)`
+- `test (macos-latest, 24)`
+
+Branch protection on `main` requires these checks **by name**, and the names are derived from the matrix. Any change to the matrix — a new `os` or `node-version` value, a renamed runner label, a new axis — renames the checks while branch protection keeps requiring the old names, so every PR reports *merge blocked* even with all legs green and only merges that bypass the gate can land. That is exactly what adding the `os` axis in #555 did on 2026-12-21; see #619.
+
+If your PR changes the Test workflow matrix:
+
+1. Update the check-name list above to the new legs. `test/required-checks.test.js` fails `npm test` if this list drifts from the matrix, so the rename cannot land silently.
+2. List the new check names in the PR body and have a repository admin update the required status checks of the `main` branch protection rule (repository Settings → Branches → the `main` rule) to match, in the same change. Branch protection is repository settings, so it cannot travel with the PR — call the admin step out in the PR body so it is not forgotten.
+3. Do not work around a mismatch by unrequiring the checks or merging with a bypass. The required matrix is the only pre-merge gate that runs every leg: `auto-release.yml` tags and dispatches `publish.yml` on every push to `main`, and `publish.yml` re-tests a single leg only (Node 22, ubuntu-latest), so a regression visible only on Node 24/26 or macOS would otherwise ship to npm as `latest`.
+
 ## Adding or fixing a pattern set
 
 Pattern sets are the easiest way to start contributing to pluk. To report a misclassification or ask for a new CLI without writing the patterns yourself, use the [pattern request form](https://github.com/hivecommons/pluk/issues/new?template=pattern_request.yml).
