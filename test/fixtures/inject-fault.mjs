@@ -11,6 +11,8 @@
 //   throw        — an uncaught exception thrown from a timer callback
 //   reject       — an unhandled promise rejection
 //   stdin-error  — an 'error' event on process.stdin (EIO when the pane dies)
+//   stdout-error — an 'error' event on process.stdout (EPIPE when the pipe's
+//                  reader goes away, surfacing asynchronously)
 //   stdout-throw — console.log throws synchronously on its next call (a
 //                  closed/exhausted stdout surfacing inside onEvent)
 //
@@ -38,6 +40,9 @@ function fire() {
       break;
     case 'stdin-error':
       process.stdin.emit('error', new Error('synthetic EIO on stdin'));
+      break;
+    case 'stdout-error':
+      process.stdout.emit('error', new Error('synthetic EPIPE on stdout'));
       break;
     case 'stdout-throw': {
       // One-shot: the next console.log throws, then the original is restored
