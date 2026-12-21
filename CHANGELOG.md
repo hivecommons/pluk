@@ -9,6 +9,7 @@ All notable changes to this project are documented in this file.
 - `Subscriber#stats()` and `pluk subscribe --diagnostics` now report `logRotations` (resumes after an in-place log rotation) and `rotationGaps` (resumes where the last delivered line had already been rotated away, so lines in between were lost).
 - `pluk subscribe --stall-after=<secs>` exits 1 when the log goes silent and the publisher's `stats/watch.json` is stale or its pid is not running. The monitoring runbook now states freshness and delivery objectives.
 - `pluk watch <session>` now reports `logRotations` and `logRotationFailures` in `<run-dir>/stats/watch.json`, so a session log that can no longer be rotated (and grows without bound) is visible without stderr noise.
+- `--diagnostics` health lines and `PLUK_LOG_FORMAT=json` stderr diagnostics now carry a `ts` field (ISO 8601 wall-clock time, the same format as events), so a redirected stderr stream can be aligned with an incident timeline.
 
 ### Changed
 
