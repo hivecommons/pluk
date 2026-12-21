@@ -167,6 +167,9 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
     const session = sanitizeField(file.replace('.jsonl', ''));
     const filePath = join(logsDir, file);
     const events = readLastEvents(filePath, MAX_TAIL_EVENTS);
+    const tmuxAlive = tmuxSessions.has(session);
+    const panePiped = tmuxAlive && isPanePiped(session);
+    const monitoring = !tmuxAlive ? 'dead' : !panePiped ? 'no-pipe' : watchFresh ? 'ok' : 'stale';
 
     if (events.length === 0) {
       // Zero parseable events in the tail window means zero in the whole
@@ -180,7 +183,9 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
         lastActivityAgo: 'unknown',
         eventCount: 0,
         logFile: filePath,
-        tmuxAlive: tmuxSessions.has(session),
+        tmuxAlive,
+        panePiped,
+        monitoring,
       });
       continue;
     }
@@ -202,9 +207,6 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
       }
     }
 
-    const tmuxAlive = tmuxSessions.has(session);
-    const panePiped = tmuxAlive && isPanePiped(session);
-
     results.push({
       session,
       cli,
@@ -215,7 +217,7 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
       logFile: filePath,
       tmuxAlive,
       panePiped,
-      monitoring: !tmuxAlive ? 'dead' : !panePiped ? 'no-pipe' : watchFresh ? 'ok' : 'stale',
+      monitoring,
     });
   }
 
