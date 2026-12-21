@@ -1,1 +1,0 @@
-- The FOSSA policy-test step now retries for up to 10 attempts (45 s apart) while FOSSA finishes analyzing a freshly pushed base revision, instead of failing PRs red with "Revision for locator ... was not found" when their CI starts within minutes of a merge to `main`; real policy violations still fail immediately (#615).

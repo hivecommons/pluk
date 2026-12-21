@@ -1,1 +1,0 @@
-- `pluk subscribe` now reads a log that did not exist when it started from the first line, so events written before it noticed the file are no longer dropped.
