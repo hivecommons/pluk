@@ -187,6 +187,45 @@ test('stallAfterMs reports an error when a live publisher keeps dropping events 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// Real snapshots write one patternMatches counter per detector; only the
+// total across detectors carries the classification coverage objective.
+const MATCHES = { IDLE_PATTERN: 3, WORKING_PATTERNS: 0, RATE_LIMIT_PATTERN: 0, LOGIN_PATTERN: 0, TRUST_DIALOG_PATTERN: 0, BYPASS_PATTERN: 0, TOOL_START_PATTERN: 0, TOOL_END_PATTERN: 0, ERROR_PATTERN: 0, MODEL_PATTERN: 0, SESSION_END_PATTERN: 0 };
+
+test('stallAfterMs reports an error when a live publisher sees input that matches no pattern', async () => {
+  const dir = makeRunDir();
+  // The pattern-drift signature: linesSeen advances between two snapshots
+  // while the total patternMatches stays flat (classifierMisses corroborates).
+  const snap = (lines, misses) => ({
+    pid: process.pid, updated_at: new Date().toISOString(),
+    linesSeen: lines, patternMatches: MATCHES, classifierMisses: misses,
+  });
+  try {
+    writeSnapshot(dir, snap(100, 200));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(140, 280)), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /no pattern matches/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs reports an error when a live capture publisher polls frames that match no pattern', async () => {
+  const dir = makeRunDir();
+  // Capture mode: framesPolled is the input signal (a stream watcher leaves
+  // it out entirely), and a pane no detector recognises is the same drift.
+  const snap = (frames) => ({
+    pid: process.pid, updated_at: new Date().toISOString(),
+    framesPolled: frames, patternMatches: MATCHES,
+  });
+  try {
+    writeSnapshot(dir, snap(50));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(90)), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('stallAfterMs reports an error when a live publisher keeps failing to classify its input', async () => {
   const dir = makeRunDir();
   const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), linesSeen: 50, classifyErrors: n });
@@ -216,5 +255,57 @@ test('stallAfterMs stays quiet when classifyErrors and inputErrors are not risin
   try {
     writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), linesSeen: 50, classifyErrors: 3, inputErrors: 2 });
     assert.equal((await stallError(dir)).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when pattern matches advance with the input', async () => {
+  const dir = makeRunDir();
+  const snap = (lines, matches) => ({
+    pid: process.pid, updated_at: new Date().toISOString(),
+    linesSeen: lines, framesPolled: 0, patternMatches: { ...MATCHES, IDLE_PATTERN: matches },
+  });
+  try {
+    writeSnapshot(dir, snap(100, 3));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(140, 9)), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when input and matches are both flat (idle agent)', async () => {
+  const dir = makeRunDir();
+  try {
+    writeSnapshot(dir, {
+      pid: process.pid, updated_at: new Date().toISOString(),
+      linesSeen: 100, framesPolled: 50, patternMatches: MATCHES,
+    });
+    assert.equal((await stallError(dir)).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when advancing input carries no patternMatches at all (older publisher)', async () => {
+  const dir = makeRunDir();
+  const snap = (lines) => ({ pid: process.pid, updated_at: new Date().toISOString(), linesSeen: lines });
+  try {
+    writeSnapshot(dir, snap(100));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(140)), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when patternMatches is unreadable while input advances', async () => {
+  const dir = makeRunDir();
+  // A snapshot whose patternMatches is not a record of numbers cannot carry
+  // the objective; the stall check must not fire on input advance alone.
+  const snap = (lines, matches) => ({ pid: process.pid, updated_at: new Date().toISOString(), linesSeen: lines, patternMatches: matches });
+  try {
+    writeSnapshot(dir, snap(100, null));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(140, { idle: 'many' })), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

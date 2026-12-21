@@ -1,0 +1,1 @@
+- `pluk subscribe --stall-after` now treats a publisher whose input keeps flowing while its total `patternMatches` stays flat across snapshots — a monitored CLI changed its output format, so the classifier runs but no bundled pattern matches — as a dead publisher, and the session-monitoring runbook lists classification coverage as an objective.

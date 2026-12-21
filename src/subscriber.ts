@@ -52,7 +52,9 @@ export interface SubscriberOptions {
   fileWaitTimeoutMs?: number;
   /**
    * Report an error when no bytes arrive for this long and the publisher's
-   * `stats/watch.json` is stale or its pid is not running. Off by default.
+   * `stats/watch.json` is stale or its pid is not running, or the publisher
+   * is discarding its input (rising capture/emit errors, or input flowing
+   * while no pattern matches). Off by default.
    */
   stallAfterMs?: number;
 }
@@ -81,6 +83,12 @@ export class Subscriber extends EventEmitter {
    * stage of its pipeline.
    */
   private lastPublisherCounters: Partial<Record<PublisherHealthCounter, number>> = {};
+  /** `linesSeen` from the previous publisher snapshot read, to spot input that keeps flowing while nothing classifies. */
+  private lastLinesSeen: number | undefined;
+  /** `framesPolled` from the previous publisher snapshot read, same purpose as {@link lastLinesSeen} in capture mode. */
+  private lastFramesPolled: number | undefined;
+  /** Total detector matches from the previous publisher snapshot read, to spot a pattern set that no longer fits the CLI. */
+  private lastPatternMatches: number | undefined;
   /**
    * Set when a rotation re-read found no complete line yet: the next bytes
    * that show up must go through the resume path again so the kept tail is
@@ -196,7 +204,7 @@ export class Subscriber extends EventEmitter {
             continue;
           }
           if (this.stallAfterMs !== undefined && Date.now() - lastDataAt >= this.stallAfterMs && (await this.publisherDead())) {
-            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch.json, dead pid, or rising captureFailures, emitErrors, classifyErrors or inputErrors)`));
+            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch.json, dead pid, or rising captureFailures, emitErrors, classifyErrors or inputErrors, or input flowing while no pattern matches)`));
             return;
           }
           await sleep(POLL_INTERVAL_MS);
@@ -322,13 +330,23 @@ export class Subscriber extends EventEmitter {
    * rising: a capture watcher that can no longer see its pane
    * (`captureFailures`), an event sink that throws (`emitErrors`), a
    * classifier that throws (`classifyErrors`), or a broken input stream
-   * (`inputErrors`) — in every case no events will flow. Anything unreadable
-   * counts as dead: the caller only asks after the log has already been
-   * silent for the stall window.
+   * (`inputErrors`) — in every case no events will flow. It also fails when
+   * input keeps flowing while the total detector match count stays flat
+   * across two snapshots (a monitored CLI changed its output format, so the
+   * bundled patterns match nothing and the log goes silent while the
+   * publisher stays fresh, live and error-free). Anything unreadable counts
+   * as dead: the caller only asks after the log has already been silent for
+   * the stall window.
    */
   private async publisherDead(): Promise<boolean> {
     try {
-      const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as { pid?: unknown; updated_at?: unknown } & Partial<Record<PublisherHealthCounter, unknown>>;
+      const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as {
+        pid?: unknown;
+        updated_at?: unknown;
+        linesSeen?: unknown;
+        framesPolled?: unknown;
+        patternMatches?: unknown;
+      } & Partial<Record<PublisherHealthCounter, unknown>>;
       const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
       if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return true;
       if (typeof snap.pid !== 'number') return true;
@@ -344,6 +362,28 @@ export class Subscriber extends EventEmitter {
         const previous = this.lastPublisherCounters[key];
         this.lastPublisherCounters[key] = value;
         if (previous !== undefined && value > previous) rising = true;
+      }
+      // Pattern drift: input advances between two snapshots while the total
+      // match count does not — the classifier runs fine but no pattern fits
+      // this CLI any more, so no event will ever flow. The match total, not
+      // the miss count, carries the check: arbitrary tool output legitimately
+      // matches no detector, so only a flat total *with* advancing input is
+      // a breach. Missing counters (an older publisher) leave the previous
+      // values in place and never fire.
+      const matches = sumPatternMatches(snap.patternMatches);
+      if (matches !== undefined) {
+        const previousMatches = this.lastPatternMatches;
+        this.lastPatternMatches = matches;
+        const previousLines = this.lastLinesSeen;
+        const previousFrames = this.lastFramesPolled;
+        const lines = typeof snap.linesSeen === 'number' ? snap.linesSeen : undefined;
+        const frames = typeof snap.framesPolled === 'number' ? snap.framesPolled : undefined;
+        this.lastLinesSeen = lines;
+        this.lastFramesPolled = frames;
+        const inputAdvanced =
+          (lines !== undefined && previousLines !== undefined && lines > previousLines) ||
+          (frames !== undefined && previousFrames !== undefined && frames > previousFrames);
+        if (previousMatches !== undefined && matches === previousMatches && inputAdvanced) rising = true;
       }
       return rising;
     } catch {
@@ -435,6 +475,23 @@ async function readFromStart(fh: FileHandle): Promise<{ position: number; text: 
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/**
+ * Total detector matches in a `stats/watch.json` `patternMatches` record
+ * (the watch snapshot stores one counter per detector). Undefined when the
+ * field is missing or not a record of numbers — an older publisher that
+ * does not write classification stats. Counts come from `JSON.parse`, so
+ * any number is finite.
+ */
+function sumPatternMatches(value: unknown): number | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  let total = 0;
+  for (const count of Object.values(value as Record<string, unknown>)) {
+    if (typeof count !== 'number') return undefined;
+    total += count;
+  }
+  return total;
 }
 
 export function subscribe(
