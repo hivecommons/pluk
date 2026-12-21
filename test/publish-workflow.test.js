@@ -84,8 +84,8 @@ test('same-tag publish runs queue instead of racing', () => {
   );
 });
 
-test('a failed pipeline opens or updates an issue so maintainers are notified', () => {
-  assert.match(workflow, /notify:[\s\S]*needs: \[verify-tag, publish, release\]\n\s+if: failure\(\)\n\s+permissions:\n\s+issues: write/);
+test('a failed, cancelled or timed-out pipeline opens or updates an issue so maintainers are notified', () => {
+  assert.match(workflow, /notify:[\s\S]*needs: \[verify-tag, publish, release\]\n\s+if: cancelled\(\) \|\| failure\(\)\n\s+permissions:\n\s+issues: write/);
   const env = { ...process.env, GITHUB_REF_NAME: 'v0.10.0', GITHUB_REPOSITORY: 'hivecommons/pluk', GITHUB_RUN_ID: '7', GITHUB_WORKFLOW: 'Publish', GITHUB_SERVER_URL: 'https://github.com' };
   for (const [existing, verb] of [['', 'create'], ['42', 'comment']]) {
     const r = spawnSync('bash', ['-e', '-c', `gh() { if [ "$2" = list ]; then echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }\n${step(workflow, 'Open or update the failure issue')}`], { env, encoding: 'utf8' });
