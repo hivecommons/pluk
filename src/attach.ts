@@ -501,6 +501,14 @@ export function attach(opts: AttachOptions): void {
     diagnosticLog('info', `Detections will appear here. Ctrl+C to stop.\n`, '');
 
     const [cmd, ...args] = rgArgs;
+    // Register before spawning: the watcher can signal readiness (and a SIGINT
+    // can arrive) the instant it starts, and an unhandled SIGINT would kill us
+    // with the default disposition instead of reaping the watcher and exiting 0.
+    // The handler only runs on a later tick, after `child` is assigned.
+    process.on('SIGINT', () => {
+      child.kill();
+      process.exit(0);
+    });
     const child = spawn(cmd, args, {
       stdio: 'inherit',
       detached: false,
@@ -512,11 +520,6 @@ export function attach(opts: AttachOptions): void {
     });
     child.on('exit', (code, signal) => {
       process.exit(code ?? (signal ? 1 : 0));
-    });
-
-    process.on('SIGINT', () => {
-      child.kill();
-      process.exit(0);
     });
   } else {
     if (!opts.noOpen) {
