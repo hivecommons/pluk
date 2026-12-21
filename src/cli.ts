@@ -138,7 +138,9 @@ function cmdSubscribe(args: string[]): void {
   // wrapper, a service manager) whose stderr the operator cannot see, so its
   // counters must be inspectable without restarting it with --diagnostics.
   // Mirror watch: an initial snapshot, one every 30 s, and a final one on exit.
-  const reportStats = (): void => writeLocalStats('subscribe', { ...sub.stats() }, runDir);
+  const reportStats = (): void => {
+    writeLocalStats('subscribe', { ...sub.stats() }, runDir);
+  };
   reportStats();
   const statsInterval = setInterval(reportStats, LOG_ROTATE_CHECK_INTERVAL_MS);
   statsInterval.unref();
