@@ -1,0 +1,256 @@
+// Tests for src/retention.ts — pruning the event logs of ended sessions (#599).
+// The alive-set and before-unlink seams keep these hermetic: no real tmux
+// server is needed except for the default-seam test, which stubs `tmux` on
+// PATH the same way test/cli-branches.test.js does for spawned CLIs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { logRetentionDays, pruneEndedSessionLogs } from '../dist/retention.js';
+
+const DAY_MS = 86_400_000;
+
+function makeRunDir() {
+  const dir = mkdtempSync(join(tmpdir(), 'pluk-ret-'));
+  mkdirSync(join(dir, 'logs'), { recursive: true });
+  return dir;
+}
+
+function writeLog(dir, name, ageDays = 0) {
+  const file = join(dir, 'logs', name);
+  writeFileSync(file, '{"v":1}\n');
+  if (ageDays > 0) {
+    const old = new Date(Date.now() - ageDays * DAY_MS);
+    utimesSync(file, old, old);
+  }
+  return file;
+}
+
+// --- PLUK_LOG_RETENTION_DAYS -----------------------------------------------------
+
+test('logRetentionDays accepts a positive integer and treats anything else as off', () => {
+  const original = process.env.PLUK_LOG_RETENTION_DAYS;
+  try {
+    const cases = [
+      [undefined, undefined],
+      ['', undefined],
+      ['7', 7],
+      ['1', 1],
+      ['0', undefined],
+      ['-3', undefined],
+      ['2.5', undefined],
+      ['soon', undefined],
+    ];
+    for (const [raw, expected] of cases) {
+      if (raw === undefined) delete process.env.PLUK_LOG_RETENTION_DAYS;
+      else process.env.PLUK_LOG_RETENTION_DAYS = raw;
+      assert.equal(logRetentionDays(), expected, `PLUK_LOG_RETENTION_DAYS=${raw}`);
+    }
+  } finally {
+    if (original === undefined) delete process.env.PLUK_LOG_RETENTION_DAYS;
+    else process.env.PLUK_LOG_RETENTION_DAYS = original;
+  }
+});
+
+// --- pruneEndedSessionLogs -------------------------------------------------------
+
+test('pruneEndedSessionLogs returns an empty result when the logs dir does not exist', () => {
+  assert.deepEqual(pruneEndedSessionLogs({ runDir: '/nonexistent/pluk-retention', olderThanDays: 7 }), {
+    runDir: '/nonexistent/pluk-retention',
+    olderThanDays: 7,
+    dryRun: false,
+    pruned: [],
+    kept: 0,
+    failures: [],
+  });
+});
+
+test('pruneEndedSessionLogs removes the log of an ended session past the retention age', () => {
+  const dir = makeRunDir();
+  try {
+    const log = writeLog(dir, 'dead.jsonl', 10);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+    assert.deepEqual(result, {
+      runDir: dir,
+      olderThanDays: 7,
+      dryRun: false,
+      pruned: [log],
+      kept: 0,
+      failures: [],
+    });
+    assert.equal(existsSync(log), false, 'the stale log must be removed');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a session still alive in tmux is never pruned, however old its log is', () => {
+  const dir = makeRunDir();
+  try {
+    const log = writeLog(dir, 'alive.jsonl', 365);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set(['alive']) });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 1);
+    assert.deepEqual(result.failures, []);
+    assert.equal(existsSync(log), true, 'a live session log must never be touched');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a log newer than the retention age is kept even for an ended session', () => {
+  const dir = makeRunDir();
+  try {
+    const log = writeLog(dir, 'recent.jsonl', 1);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 1);
+    assert.equal(existsSync(log), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('entries that are not .jsonl logs are ignored entirely', () => {
+  const dir = makeRunDir();
+  try {
+    const txt = writeLog(dir, 'noise.txt', 100);
+    const rotated = writeLog(dir, 'rotated.jsonl.1', 100);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 0, 'non-log entries are not counted as kept logs');
+    assert.equal(existsSync(txt), true);
+    assert.equal(existsSync(rotated), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a symlink or directory over a log name is kept, never followed or unlinked', () => {
+  const dir = makeRunDir();
+  try {
+    const target = join(dir, 'target.jsonl');
+    writeFileSync(target, '{"v":1}\n');
+    const old = new Date(Date.now() - 100 * DAY_MS);
+    utimesSync(target, old, old);
+    const link = join(dir, 'logs', 'link.jsonl');
+    symlinkSync(target, link);
+    const asDir = join(dir, 'logs', 'dir.jsonl');
+    mkdirSync(asDir);
+
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 2);
+    assert.equal(existsSync(link), true, 'the symlink itself must remain');
+    assert.equal(existsSync(target), true, 'the symlink target must not be removed through the link');
+    assert.equal(existsSync(asDir), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dry run reports the logs a real run would remove and deletes nothing', () => {
+  const dir = makeRunDir();
+  try {
+    const log = writeLog(dir, 'dead.jsonl', 10);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set(), dryRun: true });
+    assert.equal(result.dryRun, true);
+    assert.deepEqual(result.pruned, [log]);
+    assert.equal(existsSync(log), true, 'a dry run must not remove anything');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a log that vanishes before the unlink is not counted anywhere', () => {
+  const dir = makeRunDir();
+  try {
+    const log = writeLog(dir, 'raced.jsonl', 10);
+    const result = pruneEndedSessionLogs({
+      runDir: dir,
+      olderThanDays: 7,
+      aliveSessions: new Set(),
+      // Another sweep (or the operator) removes it first: unlink then hits ENOENT.
+      beforeUnlink: file => rmSync(file, { force: true }),
+    });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 0);
+    assert.deepEqual(result.failures, []);
+    assert.equal(existsSync(log), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a log that cannot be unlinked is reported as a failure, not a crash', () => {
+  const dir = makeRunDir();
+  try {
+    const log = writeLog(dir, 'stuck.jsonl', 10);
+    const result = pruneEndedSessionLogs({
+      runDir: dir,
+      olderThanDays: 7,
+      aliveSessions: new Set(),
+      // unlink(2) on a directory fails (EISDIR on Linux, EPERM on darwin).
+      beforeUnlink: file => {
+        rmSync(file, { force: true });
+        mkdirSync(file);
+      },
+    });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 0);
+    assert.equal(result.failures.length, 1);
+    assert.equal(result.failures[0].file, log);
+    assert.equal(typeof result.failures[0].code, 'string');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a mixed run dir is split into pruned and kept by the two guards', () => {
+  const dir = makeRunDir();
+  try {
+    const pruned = writeLog(dir, 'old-dead.jsonl', 30);
+    writeLog(dir, 'old-alive.jsonl', 30);
+    writeLog(dir, 'new-dead.jsonl', 1);
+    writeLog(dir, 'noise.txt', 30);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set(['old-alive']) });
+    assert.deepEqual(result.pruned, [pruned]);
+    assert.equal(result.kept, 2);
+    assert.deepEqual(result.failures, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('without an alive set the sweep queries tmux for live sessions', () => {
+  // Stub `tmux` on PATH (in-process, like the spawned-CLI stubs elsewhere):
+  // list-sessions reports pluk-ret-alive, everything else is ended.
+  const bin = mkdtempSync(join(tmpdir(), 'pluk-ret-bin-'));
+  const stub = join(bin, 'tmux');
+  writeFileSync(stub, '#!/bin/sh\necho pluk-ret-alive\n');
+  chmodSync(stub, 0o755);
+  const dir = makeRunDir();
+  const previousPath = process.env.PATH;
+  try {
+    const aliveLog = writeLog(dir, 'pluk-ret-alive.jsonl', 10);
+    const deadLog = writeLog(dir, 'pluk-ret-dead.jsonl', 10);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7 });
+    assert.deepEqual(result.pruned, [deadLog]);
+    assert.equal(result.kept, 1);
+    assert.equal(existsSync(aliveLog), true);
+  } finally {
+    process.env.PATH = previousPath;
+    rmSync(bin, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -7,6 +7,7 @@ import { startDiagnostics, log, MAX_INTERVAL_MS } from './diagnostics.js';
 import { PLUK_EVENT_TYPES, type PlukEventType } from './event.js';
 import { listAvailableCLIs, bundledPatternsDir, getPatterns, getPatternsWithProvenance, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
 import { discoverSessionsWithStatus } from './sessions.js';
+import { pruneEndedSessionLogs, logRetentionDays } from './retention.js';
 import { resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
 import { attach, splitShellWords } from './attach.js';
 import { send } from './send.js';
@@ -27,10 +28,11 @@ function usage(): void {
 
 ${paintStdout(ANSI_CYAN, 'Usage:')}
   pluk attach <session> [--cli=claude] [--rationguard] [--rationguard-bin=<cmd>] [--rebuttal=send] [--dangerous] [--verbose] [--command=<cmd>] [--cli-args=<args>] [--run-dir=<path>] [--no-raw] [--dir=<path>] [--no-open]
-  pluk sessions [--run-dir=<path>] [--json]
+  pluk sessions [--run-dir=<path>] [--json] [--active]
   pluk subscribe <session> [--run-dir=<path>] [--filter=type1,type2] [--from-beginning] [--verbose] [--diagnostics[=secs]] [--stall-after=<secs>] [--exit-on-gap]
   pluk watch <session> [--cli=claude] [--filter=type1,type2] [--include-raw] [--capture[=ms]] [--diagnostics[=secs]] [--patterns-dir=<dir>] [--pane=<pane>] [--run-dir=<path>]
   pluk send <session> [--session=<session>] --text="<text>" [--enter] [--literal]
+  pluk clean [--older-than=<days>] [--dry-run] [--run-dir=<path>] [--json]
   pluk patterns [--cli=claude] [--patterns-dir=<dir>]
   pluk version
 
@@ -40,6 +42,7 @@ ${paintStdout(ANSI_CYAN, 'Commands:')}
   subscribe   Tail a pluk JSONL log file (from pluk watch or any other publisher)
   watch       Classify stdin line-by-line, or poll whole tmux frames (--capture)
   send        Send text to a tmux session (inject rebuttals, commands)
+  clean       Prune ended sessions' logs older than a retention age
   patterns    Show loaded patterns for a CLI
   version     Print version
   --help, -h  Show this usage (also works after a subcommand)
@@ -419,7 +422,7 @@ function cmdAttach(args: string[]): void {
 function cmdSessions(args: string[]): void {
   const { flags } = parseArgs(args, COMMAND_FLAGS['sessions']!, 'sessions');
   const runDir = flags['run-dir'] ?? process.env['PLUK_RUN_DIR'];
-  const { sessions, logsDirError, tmuxError } = discoverSessionsWithStatus(runDir);
+  const { sessions, logsDirError, tmuxError } = discoverSessionsWithStatus(runDir, { activeOnly: flags['active'] === 'true' });
 
   // The runbooks send operators here during incidents, so "cannot read" must
   // not look like "nothing monitored": an unreadable logs dir warns on stderr
@@ -557,6 +560,44 @@ function cmdSend(args: string[]): void {
   }
 }
 
+function cmdClean(args: string[]): void {
+  const { flags } = parseArgs(args, COMMAND_FLAGS['clean']!, 'clean');
+  const runDir = flags['run-dir'] ?? process.env['PLUK_RUN_DIR'];
+
+  let olderThanDays: number | undefined;
+  if (flags['older-than'] !== undefined) {
+    olderThanDays = Number(flags['older-than']);
+    if (!Number.isInteger(olderThanDays) || olderThanDays <= 0) {
+      log('error', `--older-than expects a positive integer number of days`);
+      process.exit(2);
+    }
+  } else {
+    olderThanDays = logRetentionDays();
+  }
+  if (olderThanDays === undefined) {
+    log('error', `pluk clean needs a retention age: pass --older-than=<days> or set PLUK_LOG_RETENTION_DAYS to a positive integer`);
+    process.exit(2);
+  }
+
+  const result = pruneEndedSessionLogs({ runDir, olderThanDays, dryRun: flags['dry-run'] === 'true' });
+
+  if (flags['json'] === 'true') {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    const verb = result.dryRun ? 'would prune' : 'pruned';
+    console.log(
+      `${paintStdout(ANSI_BOLD, 'pluk clean:')} ${verb} ${result.pruned.length}, kept ${result.kept}, failed ${result.failures.length}` +
+        ` (ended sessions, logs at least ${result.olderThanDays}d old; run dir ${result.runDir})`,
+    );
+    for (const failure of result.failures) {
+      log('warn', `could not remove ${failure.file} (see --json for the errno code)`);
+    }
+  }
+  // A sweep that could not remove everything it selected must not report
+  // success to the scheduler that invoked it.
+  if (result.failures.length > 0) process.exit(1);
+}
+
 // Dedicated bin names are pinned to one subcommand; the generic `pluk` bin
 // reads it from argv. Keep this the only place that mapping lives.
 const BIN_COMMANDS: Record<string, string> = {
@@ -615,6 +656,9 @@ function main(): void {
         break;
       case 'send':
         cmdSend(rest);
+        break;
+      case 'clean':
+        cmdClean(rest);
         break;
       case 'patterns':
         cmdPatterns(rest);
