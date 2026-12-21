@@ -71,12 +71,23 @@ export function writeLocalStats(
 export const LOCAL_STATS_INTERVAL_MS = 30_000;
 
 /**
- * Epoch ms of the `updated_at` in `<run-dir>/stats/<command>.json`, or null
- * when the file is missing, unreadable, or carries no parseable timestamp.
+ * Epoch ms of the `updated_at` in `<run-dir>/stats/<command>.json`, or in the
+ * session-attributed `<command>-<session>.json` when `session` is given, or
+ * null when the file is missing, unreadable, or carries no parseable timestamp.
+ * The per-session snapshot is the only one a sibling watcher sharing the run
+ * dir cannot rewrite (#575, #630, #634).
  */
-export function readLocalStatsUpdatedAt(command: 'watch' | 'send', runDir?: string): number | null {
+export function readLocalStatsUpdatedAt(
+  command: 'watch' | 'send',
+  runDir?: string,
+  session?: string,
+): number | null {
   try {
-    const raw = readFileSync(join(resolveRunDir(runDir), 'stats', `${command}.json`), 'utf-8');
+    // The session is a snapshot filename segment; reject anything that could
+    // traverse out of the private run dir, as writeLocalStats does.
+    if (session !== undefined) validateSessionName(session);
+    const name = session === undefined ? `${command}.json` : `${command}-${session}.json`;
+    const raw = readFileSync(join(resolveRunDir(runDir), 'stats', name), 'utf-8');
     const parsed = JSON.parse(raw) as { updated_at?: unknown };
     const ms = typeof parsed.updated_at === 'string' ? Date.parse(parsed.updated_at) : NaN;
     return Number.isNaN(ms) ? null : ms;
