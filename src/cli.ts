@@ -282,11 +282,14 @@ function cmdWatch(args: string[]): void {
     let logRotationFailures = 0;
     // A failed stats write is swallowed too, so count it: otherwise a healthy
     // watcher with an unwritable run dir looks like a dead one (stale file).
+    // The session attributes the per-session snapshot (stats/watch-<session>.json)
+    // that `subscribe --stall-after` checks, so a sibling watcher sharing the
+    // run dir cannot mask this watcher's death (#575).
     const reportStats = (): void => {
       if (!writeLocalStats('watch', {
         ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
         statsWriteFailures,
-      }, runDir)) statsWriteFailures++;
+      }, runDir, session)) statsWriteFailures++;
     };
     reportStats();
     const rotateInterval = setInterval(() => {
