@@ -19,6 +19,7 @@ signals pluk already emits. A breach means open this runbook.
 | Publisher liveness | `pid` in `stats/watch.json` is running | Always while a session is attached |
 | Capture health | `captureFailures` in `stats/watch.json` (watch `--capture`) | Flat while `framesPolled` advances; `--stall-after` treats a rising count as a dead publisher |
 | Sink delivery | `emitErrors` in `stats/watch.json` | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
+| Input and classification health | `classifyErrors` and `inputErrors` in `stats/watch.json` (watch, stream mode) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Log writability | `logRotationFailures` (watch) | 0 |
 | Stats writability | `statsWriteFailures` (watch `--diagnostics`, and `stats/watch.json` once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher died |
@@ -30,8 +31,11 @@ agent over `pluk send` — has its own objectives in
 
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
-been silent that long and the publisher fails the freshness or liveness
-objectives above, so a supervisor can restart the pipeline.
+been silent that long and the publisher fails the freshness, liveness,
+capture, sink delivery, or input and classification objectives above, so a
+supervisor can restart the pipeline. It does not check delivery completeness
+(`rotationGaps`) or log writability (`logRotationFailures`); watch those
+separately.
 
 ## Triage
 
