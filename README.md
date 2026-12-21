@@ -217,6 +217,9 @@ It includes the existing health counters plus `patternMatches` and
 session log rotations done, and rotation attempts that threw (for example an
 unwritable log). Failures stay off stderr, so a rising `logRotationFailures`
 is the only sign that the log is no longer bounded by `PLUK_LOG_MAX_BYTES`.
+`statsWriteFailures` counts failed writes of this file itself (for example an
+unwritable run dir), also shown in `watch --diagnostics`: when it is above 0, a
+stale `updated_at` means the watcher cannot write, not that it died.
 The pattern keys are the fixed keys in the
 [pattern file format](#pattern-file-format), including `WORKING_PATTERNS`.
 Matches count detector hits before event filtering and debounce, so repeated

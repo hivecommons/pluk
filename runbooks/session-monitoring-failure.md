@@ -21,6 +21,7 @@ signals pluk already emits. A breach means open this runbook.
 | Sink delivery | `emitErrors` in `stats/watch.json` | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Log writability | `logRotationFailures` (watch) | 0 |
+| Stats writability | `statsWriteFailures` (watch `--diagnostics`, and `stats/watch.json` once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher died |
 
 The table above covers detection and delivery of events to consumers. The
 other half of the rationguard rebuttal path — transporting the rebuttal to the
@@ -67,7 +68,8 @@ objectives above, so a supervisor can restart the pipeline.
 5. Is the watcher itself alive and classifying? `pluk watch <session>` keeps a
    latest-process snapshot at `<run-dir>/stats/watch.json` (no `--diagnostics`
    needed). Check `updated_at` is within the last 60 s (see Objectives) and `pid` is running;
-   a stale file means the watcher exited or hung (the file outlives the process).
+   a stale file means the watcher exited or hung (the file outlives the process)
+   unless `statsWriteFailures` is above 0 (see below).
    ```sh
    cat "<run-dir>/stats/watch.json"; kill -0 "$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "<run-dir>/stats/watch.json")" && echo alive
    ```

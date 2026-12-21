@@ -224,6 +224,9 @@ function cmdWatch(args: string[]): void {
   // does before deriving a log path from it. Without a session positional
   // the "stdin" label is only a placeholder: this watch is not writing to
   // any <run-dir>/logs file, so it must not rotate one.
+
+  // Declared outside the try so the diagnostics closure can read it; the
+  // counting rationale is at reportStats below.
   let statsWriteFailures = 0;
   try {
     if (positional[0] === undefined) throw new Error('no session');
