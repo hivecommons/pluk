@@ -11,16 +11,19 @@ export function writeStub(dir, name, script) {
 }
 
 // Shell fragment for a fake tmux that behaves like a healthy capture pipeline:
-// `pipe-pane` makes the fake watcher publish <run-dir>/stats/watch.json (run dir
-// taken from the PLUK_RUN_DIR=... prefix of the pipe command; far-future
-// timestamp so it always postdates attach's post-wire check) and `list-panes`
-// reports #{pane_pipe} == 1.
+// `pipe-pane` makes the fake watcher publish <run-dir>/stats/watch.json and the
+// session-attributed stats/watch-<session>.json (run dir from the PLUK_RUN_DIR=...
+// prefix and session from the -t =<session>: target of the pipe command; a real
+// watcher writes both, per #575; far-future timestamp so it always postdates
+// attach's post-wire check) and `list-panes` reports #{pane_pipe} == 1.
 export const HEALTHY_CAPTURE_TMUX_SNIPPET = `
 if [ "$1" = "pipe-pane" ]; then
   rd=$(printf '%s' "$*" | sed -n "s/.*PLUK_RUN_DIR='\\([^']*\\)'.*/\\1/p")
+  sess=$(printf '%s' "$*" | sed -n "s/.*pipe-pane -t =\\([^:]*\\):.*/\\1/p")
   if [ -n "$rd" ]; then
     mkdir -p "$rd/stats"
     printf '{"updated_at":"2999-01-01T00:00:00.000Z"}\\n' > "$rd/stats/watch.json"
+    printf '{"updated_at":"2999-01-01T00:00:00.000Z","session":"%s"}\\n' "$sess" > "$rd/stats/watch-$sess.json"
   fi
 fi
 [ "$1" = "list-panes" ] && echo 1

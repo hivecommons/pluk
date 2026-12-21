@@ -28,7 +28,7 @@ function usage(): void {
 ${paintStdout(ANSI_CYAN, 'Usage:')}
   pluk attach <session> [--cli=claude] [--rationguard] [--rationguard-bin=<cmd>] [--rebuttal=send] [--dangerous] [--verbose] [--command=<cmd>] [--cli-args=<args>] [--run-dir=<path>] [--no-raw] [--dir=<path>] [--no-open]
   pluk sessions [--run-dir=<path>] [--json]
-  pluk subscribe <session> [--run-dir=<path>] [--filter=type1,type2] [--from-beginning] [--verbose] [--diagnostics[=secs]] [--stall-after=<secs>]
+  pluk subscribe <session> [--run-dir=<path>] [--filter=type1,type2] [--from-beginning] [--verbose] [--diagnostics[=secs]] [--stall-after=<secs>] [--exit-on-gap]
   pluk watch <session> [--cli=claude] [--filter=type1,type2] [--include-raw] [--capture[=ms]] [--diagnostics[=secs]] [--patterns-dir=<dir>] [--pane=<pane>] [--run-dir=<path>]
   pluk send <session> [--session=<session>] --text="<text>" [--enter] [--literal]
   pluk patterns [--cli=claude] [--patterns-dir=<dir>]
@@ -134,6 +134,7 @@ function cmdSubscribe(args: string[]): void {
     fromBeginning: flags['from-beginning'] === 'true',
     verbose: flags['verbose'] === 'true',
     stallAfterMs,
+    exitOnRotationGap: flags['exit-on-gap'] === 'true',
   });
 
   sub.on('event', event => {
