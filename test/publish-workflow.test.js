@@ -48,3 +48,38 @@ test('release creation verifies the tag and preserves existing releases', () => 
     else assert.equal(result.stdout, 'release\ncreate\nv0.9.0\n--verify-tag\n--title\nv0.9.0\n--notes-file\nrelease-notes.md\n');
   }
 });
+
+// The publish-failure runbook recovers a failed dispatch by re-dispatching the
+// same tag; the publish step must treat an already-published version as green.
+test('publish step skips npm publish with a notice when the version is already on npm', () => {
+  const script = step(workflow, 'Publish package with provenance (Trusted Publishing)');
+  const run = (view) => spawnSync('bash', ['-e', '-c', `
+    npm() {
+      if [ "$1" = view ]; then ${view}; return $?; fi
+      printf 'npm %s\\n' "$*" >&2
+      return 0
+    }
+    ${script}
+  `], { env: { ...process.env, GITHUB_REF_NAME: 'v0.9.0' }, encoding: 'utf8' });
+
+  // Registry already has 0.9.0: green with a notice, and no publish attempt.
+  let result = run("printf '0.9.0\\n'");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /::notice::@hivecommons\/pluk@0\.9\.0 is already on the registry/);
+  assert.doesNotMatch(result.stderr, /npm publish/);
+
+  // Registry lookup fails or misses the version: publish runs as before.
+  for (const view of ['return 1', "printf '0.8.0\\n'", 'printf %s ""']) {
+    result = run(view);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /npm publish --access public --provenance/);
+  }
+});
+
+test('same-tag publish runs queue instead of racing', () => {
+  // Mirrors the serialization auto-release.yml applies to the tagging side.
+  assert.match(
+    workflow,
+    /concurrency:\n {2}group: publish-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: false/
+  );
+});
