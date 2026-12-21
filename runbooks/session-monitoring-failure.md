@@ -30,8 +30,11 @@ agent over `pluk send` — has its own objectives in
 
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
-been silent that long and the publisher fails any objective above, so a
-supervisor can restart the pipeline.
+been silent that long and the publisher fails the freshness, liveness,
+capture, sink delivery, or input and classification objectives above, so a
+supervisor can restart the pipeline. It does not check delivery completeness
+(`rotationGaps`) or log writability (`logRotationFailures`); watch those
+separately.
 
 ## Triage
 
