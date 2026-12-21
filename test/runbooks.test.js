@@ -2,10 +2,11 @@
 // the index, every relative link resolves, and the diagnostics counter table
 // in session-monitoring-failure.md names exactly the counters that
 // `--diagnostics` reports for `watch` and `subscribe`, and every key of the
-// `stats/watch.json` snapshot is named somewhere in that runbook.
+// `stats/watch.json` and `stats/subscribe.json` snapshots is named somewhere in
+// that runbook.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -95,6 +96,33 @@ test('every stats/watch.json key is named in the session-monitoring runbook', (t
     .filter((key) => key !== 'pluk_stats' && key !== 'command')
     .filter((key) => !doc.includes(`\`${key}\``));
   assert.deepEqual(missing, [], `runbooks/session-monitoring-failure.md does not name stats/watch.json keys: ${missing.join(', ')}`);
+});
+
+// The subscribe snapshot must stay covered too: ask a real `pluk subscribe`
+// (which writes its initial snapshot before the log even exists) for its keys.
+test('every stats/subscribe.json key is named in the session-monitoring runbook', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pluk-runbook-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const child = spawn(process.execPath, [join(ROOT, 'dist', 'cli.js'), 'subscribe', 'runbook-check', `--run-dir=${dir}`], {
+    stdio: 'ignore',
+  });
+  t.after(() => child.kill('SIGKILL'));
+  const file = join(dir, 'stats', 'subscribe.json');
+  let snapshot;
+  for (let i = 0; i < 400 && !snapshot; i++) {
+    try {
+      snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  assert.ok(snapshot, 'pluk subscribe did not write stats/subscribe.json');
+  const doc = read('session-monitoring-failure.md');
+  const missing = Object.keys(snapshot)
+    .filter((key) => key !== 'pluk_stats' && key !== 'command')
+    .filter((key) => !doc.includes(`\`${key}\``));
+  assert.deepEqual(missing, [], `runbooks/session-monitoring-failure.md does not name stats/subscribe.json keys: ${missing.join(', ')}`);
+  assert.ok(doc.includes('stats/subscribe.json'), 'runbooks/session-monitoring-failure.md does not name stats/subscribe.json');
 });
 
 // Trusted Publishing only covers `npm publish`, and publish.yml marks every new

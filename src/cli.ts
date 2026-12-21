@@ -122,9 +122,10 @@ function cmdSubscribe(args: string[]): void {
     stallAfterMs = seconds * 1000;
   }
 
+  const runDir = flags['run-dir'] ?? process.env['PLUK_RUN_DIR'];
   const sub = new Subscriber({
     session,
-    runDir: flags['run-dir'] ?? process.env['PLUK_RUN_DIR'],
+    runDir,
     filter,
     fromBeginning: flags['from-beginning'] === 'true',
     verbose: flags['verbose'] === 'true',
@@ -136,6 +137,19 @@ function cmdSubscribe(args: string[]): void {
   });
 
   const stopDiagnostics = startDiagnostics('subscribe', () => ({ ...sub.stats() }), diagnosticsFlag);
+
+  // A subscriber is often started by another process (a hive agent, a
+  // wrapper, a service manager) whose stderr the operator cannot see, so its
+  // counters must be inspectable without restarting it with --diagnostics.
+  // Mirror watch: an initial snapshot, one every 30 s, and a final one on exit.
+  const reportStats = (): void => writeLocalStats('subscribe', { ...sub.stats() }, runDir);
+  reportStats();
+  const statsInterval = setInterval(reportStats, LOG_ROTATE_CHECK_INTERVAL_MS);
+  statsInterval.unref();
+  process.on('exit', () => {
+    clearInterval(statsInterval);
+    reportStats();
+  });
 
   sub.on('error', err => {
     log('error', `${(err as Error).message}`);
