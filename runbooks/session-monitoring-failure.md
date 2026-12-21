@@ -21,6 +21,7 @@ signals pluk already emits. A breach means open this runbook.
 | Classification coverage | Total `patternMatches` in `stats/watch.json` (sum across detectors) | Advances whenever `linesSeen` advances (stream mode); a flat total while input advances over the objective period is a breach — zero detector hits while input keeps flowing (`classifierMisses` rising is only weak corroboration). In capture mode `framesPolled` and `classifierMisses` rise on every poll even for a static pane, so neither proves input and `--stall-after` does not judge drift there. `--stall-after` treats it as a dead publisher once the flat total has persisted a further full stall window beyond the silence, so an unmatched burst shorter than a further full stall window does not trip it. The match total, not the miss count, carries the objective: arbitrary tool output legitimately matches no detector, so only a flat total with advancing input that *persists* is a breach |
 | Sink delivery | `emitErrors` in `stats/watch.json` | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Input and classification health | `classifyErrors` and `inputErrors` in `stats/watch.json` (watch, stream mode) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
+| Log integrity | `malformedLines` (subscribe `--diagnostics`) | 0 over any period; `--stall-after` treats a count that keeps rising, with no well-formed event in between, for the whole stall window as a corrupt or interleaved log (one stray line followed by silence does not breach) |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Log writability | `logRotationFailures` (watch) | 0 |
 | Stats writability | `statsWriteFailures` (watch `--diagnostics`, and `stats/watch.json` once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher died |
@@ -34,9 +35,12 @@ Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness, liveness,
 capture, sink delivery, input and classification, or classification coverage
-objectives above, so a supervisor can restart the pipeline. It does not check
-delivery completeness (`rotationGaps`) or log writability
-(`logRotationFailures`); watch those separately.
+objectives above, or when lines keep arriving that long but none are
+well-formed pluk events (the log integrity objective — a corrupt log or a
+second writer interleaving it, see [attach-failure.md](attach-failure.md)), so
+a supervisor can restart the pipeline. It does not check delivery completeness
+(`rotationGaps`) or log writability (`logRotationFailures`); watch those
+separately.
 
 ## Triage
 
@@ -68,7 +72,7 @@ delivery completeness (`rotationGaps`) or log writability
    | `classifyErrors`, `inputErrors` (watch) | Malformed input or a broken input stream |
    | `emitErrors` (watch) | The event sink threw; events were classified but not delivered |
    | `eventsFiltered` | `--filter` is dropping the types you expect |
-   | `malformedLines` (subscribe) | The log contains lines that are not pluk events |
+   | `malformedLines` (subscribe) | The log contains lines that are not pluk events — a log-integrity objective breach, often two watchers answering one session or a foreign process appending to the same log; `--stall-after` exits 1 while it keeps rising |
    | `rotationGaps` (subscribe) | The subscriber fell more than the kept lines behind a log rotation, so lines between its last delivered event and the kept tail were never delivered; consume events faster or raise the rotation size. `logRotations` alone rising is normal |
    | `linesSeen` stuck at 0 (watch, stream mode) | Nothing reaches stdin; re-attach so `pipe-pane` is re-established |
    | `linesRead` = 0 (subscribe) | Log is empty or the subscriber reads the wrong run dir |

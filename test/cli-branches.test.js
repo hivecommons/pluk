@@ -60,8 +60,23 @@ exit 0
 });
 
 after(() => {
-  rmSync(scratch, { recursive: true, force: true });
+  // maxRetries covers a straggling child still flushing into scratch.
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
+
+// SIGINT a spawned CLI and wait for it to exit, so nothing is still writing
+// under scratch when the `after` hook removes it.
+function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise(resolve => {
+    const force = setTimeout(() => child.kill('SIGKILL'), 3000);
+    child.once('exit', () => {
+      clearTimeout(force);
+      resolve();
+    });
+    child.kill('SIGINT');
+  });
+}
 
 function runCli(args, { argv1 = CLI, env = {}, bin = stubBin, input } = {}) {
   const res = spawnSync(process.execPath, [argv1, ...args], {
@@ -232,7 +247,7 @@ test('watch --capture polls the pane named by --pane, not the session', async ()
         resolve();
       }
     });
-  }).finally(() => child.kill('SIGINT'));
+  }).finally(() => stopChild(child));
   const calls = readFileSync(tmuxLog, 'utf-8');
   assert.match(calls, /capture-pane -p -t %7/);
   assert.ok(!calls.includes('-t cap-sess'), `pane target must win: ${calls}`);
@@ -290,7 +305,7 @@ test('subscribe resolves the run dir from PLUK_RUN_DIR when --run-dir is absent'
         resolve();
       }
     });
-  }).finally(() => child.kill('SIGINT'));
+  }).finally(() => stopChild(child));
   const ev = JSON.parse(out.trim().split('\n')[0]);
   assert.equal(ev.type, 'state_change');
   assert.equal(ev.data.to, 'idle');
