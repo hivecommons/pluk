@@ -68,6 +68,8 @@ export class Subscriber extends EventEmitter {
   private lastLine = '';
   /** `captureFailures` from the previous publisher snapshot read, to spot a capture watcher that keeps failing. */
   private lastCaptureFailures: number | undefined;
+  /** `emitErrors` from the previous publisher snapshot read, to spot a publisher whose event sink keeps throwing. */
+  private lastEmitErrors: number | undefined;
   /**
    * Set when a rotation re-read found no complete line yet: the next bytes
    * that show up must go through the resume path again so the kept tail is
@@ -183,7 +185,7 @@ export class Subscriber extends EventEmitter {
             continue;
           }
           if (this.stallAfterMs !== undefined && Date.now() - lastDataAt >= this.stallAfterMs && (await this.publisherDead())) {
-            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch.json, dead pid, or rising captureFailures)`));
+            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch.json, dead pid, or rising captureFailures or emitErrors)`));
             return;
           }
           await sleep(POLL_INTERVAL_MS);
@@ -306,12 +308,13 @@ export class Subscriber extends EventEmitter {
   /**
    * True when `stats/watch.json` is missing, stale, names a pid that is not
    * running, or shows a capture watcher whose `captureFailures` keeps rising
-   * (it can no longer see its pane, so no events will flow). Anything unreadable counts as dead: the caller only asks after
+   * (it can no longer see its pane, so no events will flow), or whose `emitErrors`
+   * keeps rising (its event sink throws, so classified events are dropped). Anything unreadable counts as dead: the caller only asks after
    * the log has already been silent for the stall window.
    */
   private async publisherDead(): Promise<boolean> {
     try {
-      const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as { pid?: unknown; updated_at?: unknown; captureFailures?: unknown };
+      const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as { pid?: unknown; updated_at?: unknown; captureFailures?: unknown; emitErrors?: unknown };
       const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
       if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return true;
       if (typeof snap.pid !== 'number') return true;
@@ -321,10 +324,19 @@ export class Subscriber extends EventEmitter {
         if ((err as NodeJS.ErrnoException).code !== 'EPERM') return true;
       }
       const failures = snap.captureFailures;
-      if (typeof failures !== 'number') return false;
-      const previous = this.lastCaptureFailures;
-      this.lastCaptureFailures = failures;
-      return previous !== undefined && failures > previous;
+      let rising = false;
+      if (typeof failures === 'number') {
+        const previous = this.lastCaptureFailures;
+        this.lastCaptureFailures = failures;
+        rising = previous !== undefined && failures > previous;
+      }
+      const emitErrors = snap.emitErrors;
+      if (typeof emitErrors === 'number') {
+        const previous = this.lastEmitErrors;
+        this.lastEmitErrors = emitErrors;
+        if (previous !== undefined && emitErrors > previous) rising = true;
+      }
+      return rising;
     } catch {
       return true;
     }
