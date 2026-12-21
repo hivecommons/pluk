@@ -68,11 +68,15 @@ pluk sessions
 ```
 
 ```
-SESSION          CLI       STATE     TMUX  LAST ACTIVITY EVENTS
-scanner          claude    working   ●     2s ago        1204
-helper           claude    idle      ●     45s ago       892
-goose-exp        goose     idle      ○     3m ago        156
+SESSION          CLI       STATE     TMUX  LAST ACTIVITY EVENTS  MONITORING
+scanner          claude    working   ●     2s ago        1204    ok
+helper           claude    idle      ●     45s ago       892     no-pipe
+goose-exp        goose     idle      ○     3m ago        156     dead
 ```
+
+`MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and `<run-dir>/stats/watch.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence). It is `no-pipe` when tmux is alive but no pipe is open, `stale` when the pipe is open but `watch.json` is missing or older than that, and `dead` when the tmux session is gone. `watch.json` is one file per run dir, so `stale` means no watcher in this run dir is publishing.
+
+After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 1 and for a `stats/watch.json` written after wiring started. If that does not happen it keeps its exit code, prints a warning pointing to [runbooks/attach-failure.md](runbooks/attach-failure.md) and omits the "Session ready" hint.
 
 ## Reference: commands, integration, and event formats
 
@@ -219,6 +223,9 @@ It includes the existing health counters plus `patternMatches` and
 session log rotations done, and rotation attempts that threw (for example an
 unwritable log). Failures stay off stderr, so a rising `logRotationFailures`
 is the only sign that the log is no longer bounded by `PLUK_LOG_MAX_BYTES`.
+`statsWriteFailures` counts failed writes of this file itself (for example an
+unwritable run dir), also shown in `watch --diagnostics`: when it is above 0, a
+stale `updated_at` means the watcher cannot write, not that it died.
 The pattern keys are the fixed keys in the
 [pattern file format](#pattern-file-format), including `WORKING_PATTERNS`.
 Matches count detector hits before event filtering and debounce, so repeated

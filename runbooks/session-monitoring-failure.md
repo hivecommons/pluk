@@ -24,6 +24,7 @@ signals pluk already emits. A breach means open this runbook.
 | Log integrity | `malformedLines` (subscribe `--diagnostics`) | 0 over any period; `--stall-after` treats a count that keeps rising, with no well-formed event in between, for the whole stall window as a corrupt or interleaved log (one stray line followed by silence does not breach) |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Log writability | `logRotationFailures` (watch) | 0 |
+| Stats writability | `statsWriteFailures` (watch `--diagnostics`, and `stats/watch.json` once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher died |
 
 The table above covers detection and delivery of events to consumers. The
 other half of the rationguard rebuttal path — transporting the rebuttal to the
@@ -78,7 +79,8 @@ separately.
 5. Is the watcher itself alive and classifying? `pluk watch <session>` keeps a
    latest-process snapshot at `<run-dir>/stats/watch.json` (no `--diagnostics`
    needed). Check `updated_at` is within the last 60 s (see Objectives) and `pid` is running;
-   a stale file means the watcher exited or hung (the file outlives the process).
+   a stale file means the watcher exited or hung (the file outlives the process)
+   unless `statsWriteFailures` is above 0 (see below).
    ```sh
    cat "<run-dir>/stats/watch.json"; kill -0 "$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "<run-dir>/stats/watch.json")" && echo alive
    ```
@@ -90,7 +92,10 @@ separately.
    `logRotationFailures`
    above 0 means the session log could not be rotated (often an unwritable
    `logs/<session>.jsonl`) and keeps growing past `PLUK_LOG_MAX_BYTES`; fix its
-   ownership and mode (`0600`, owned by you) and re-attach. Concurrent watchers on one
+   ownership and mode (`0600`, owned by you) and re-attach. `statsWriteFailures`
+   (in `--diagnostics` output, and in the file once writes recover) above 0 means
+   the watcher is alive but could not write this file, so a stale file does not
+   prove it died; check the run dir is writable. Concurrent watchers on one
    run dir overwrite the same file; use a run dir per watcher to tell them apart.
    For the subscriber side, `pluk subscribe <session>` keeps the same kind of
    snapshot at `<run-dir>/stats/subscribe.json` with its `--diagnostics`

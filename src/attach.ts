@@ -3,7 +3,8 @@ import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSessionName } from './run-dir.js';
 import { log as diagnosticLog } from './diagnostics.js';
-import { assertPipePaneCommandFits, exactTarget, tmuxAttach, tmuxHasSession, tmuxNewSession, tmuxPipePane, tmuxRunInherited } from './tmux.js';
+import { readLocalStatsUpdatedAt } from './local-stats.js';
+import { assertPipePaneCommandFits, exactTarget, tmuxAttach, tmuxHasSession, tmuxNewSession, tmuxPanePipeActive, tmuxPipePane, tmuxRunInherited } from './tmux.js';
 import { runWithSendStats } from './send.js';
 import { plukPackageSpec } from './version.js';
 
@@ -212,18 +213,35 @@ function resolveDangerousEnv(cli: string): string {
   return DANGEROUS_ENV[cli] ?? '';
 }
 
-function resolvePlukBin(): string {
-  const path = findExecutable(['pluk', 'pluk-classify']);
+/**
+ * Budget for the `npx --yes <spec> version` probe in {@link resolvePlukBin}.
+ * Much larger than the tmux bound because a legitimate probe downloads the
+ * package from the registry; a stalled network still must not hang attach
+ * indefinitely — the probe is abandoned and the pipe-pane skipped with a
+ * warning instead.
+ */
+const NPX_PROBE_TIMEOUT_MS = 60_000;
+
+/**
+ * Resolve the pluk binary for the pipe-pane command: a `pluk`/`pluk-classify`
+ * already on PATH, else the running release via `npx --yes <spec>`, else ''.
+ * `npxProbeTimeoutMs` and `lookup` are injection seams for tests.
+ */
+export function resolvePlukBin(
+  npxProbeTimeoutMs: number = NPX_PROBE_TIMEOUT_MS,
+  lookup: (candidates: string[]) => string = findExecutable,
+): string {
+  const path = lookup(['pluk', 'pluk-classify']);
   if (path) return shellQuote(path);
 
   // Pin to the running release: the pipe-pane must run the same pluk that
   // performed the attach, not whatever `latest` the registry serves.
   const spec = plukPackageSpec();
   try {
-    execFileSync('npx', ['--yes', spec, 'version'], { stdio: 'ignore' });
+    execFileSync('npx', ['--yes', spec, 'version'], { stdio: 'ignore', timeout: npxProbeTimeoutMs });
     return `npx --yes ${spec}`;
   } catch {
-    // not available
+    // not available (or the probe timed out on a stalled network)
   }
 
   return '';
@@ -312,6 +330,35 @@ function openTmuxInNewWindow(session: string): void {
   diagnosticLog('info', `To interact with the agent: tmux attach -t ${session}`, '');
 }
 
+const VERIFY_TIMEOUT_MS = 3000;
+const VERIFY_POLL_MS = 100;
+
+// attach is fully synchronous (execFileSync); Atomics.wait is Node's only
+// synchronous sleep, so do not swap it for setTimeout.
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Bounded post-wire check: the pane pipe is open and a watcher published
+ * stats/watch.json after `since`. Returns false on timeout; never throws.
+ */
+function verifyCapture(session: string, runDir: string, since: number): boolean {
+  const deadline = Date.now() + VERIFY_TIMEOUT_MS;
+  for (;;) {
+    let piped = false;
+    try {
+      piped = tmuxPanePipeActive(session);
+    } catch {
+      // tmux could not answer; treated as not verified
+    }
+    const updatedAt = readLocalStatsUpdatedAt('watch', runDir);
+    if (piped && updatedAt !== null && updatedAt >= since) return true;
+    if (Date.now() >= deadline) return false;
+    sleepSync(VERIFY_POLL_MS);
+  }
+}
+
 export function attach(opts: AttachOptions): void {
   const session = opts.session;
   validateSessionName(session);
@@ -374,8 +421,10 @@ export function attach(opts: AttachOptions): void {
     : '';
   if (pipeCmd) assertPipePaneCommandFits(pipeCmd);
 
+  let wireStartedAt = 0;
   const wirePipePane = (): void => {
     if (pipeCmd) {
+      wireStartedAt = Date.now();
       log(`pipe-pane command: ${pipeCmd}`);
       diagnosticLog('info', `Attaching pluk pipe-pane: ${cli}`, '');
       log(`pipe-pane target: ${exactTarget(session)}`);
@@ -442,6 +491,12 @@ export function attach(opts: AttachOptions): void {
   }
 
   diagnosticLog('info', `Pluk logs: ${logFile}`, '');
+
+  // Without a pipe command the missing-binary warning above already said capture is off.
+  const captureVerified = pipeCmd ? verifyCapture(session, runDir, wireStartedAt) : true;
+  if (!captureVerified) {
+    diagnosticLog('warn', `capture for ${session} was not confirmed (pane_pipe is not 1 or stats/watch.json did not appear); the session may be unmonitored. See runbooks/attach-failure.md`);
+  }
 
   if (opts.rationguard) {
     if (!opts.noOpen) {
@@ -529,7 +584,7 @@ export function attach(opts: AttachOptions): void {
       } catch {
         diagnosticLog('info', `Session detached. To reattach: tmux attach -t ${session}`, '');
       }
-    } else {
+    } else if (captureVerified) {
       diagnosticLog('info', `\nSession ready. To interact: tmux attach -t ${session}`, '');
       diagnosticLog('info', `To monitor: pluk subscribe ${session} --run-dir=${runDir}`, '');
     }

@@ -11,12 +11,16 @@ import { resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run
 import { attach, splitShellWords } from './attach.js';
 import { send } from './send.js';
 import { ANSI_GREEN, ANSI_CYAN, ANSI_DIM, ANSI_BOLD, ANSI_RESET, paintStdout } from './ansi.js';
-import { writeLocalStats } from './local-stats.js';
+import { LOCAL_STATS_INTERVAL_MS, writeLocalStats } from './local-stats.js';
 import { packageVersion } from './version.js';
 import { COMMAND_FLAGS, parseArgs } from './cli-args.js';
 
-/** How often a running `pluk watch` checks its log file for rotation. */
-const LOG_ROTATE_CHECK_INTERVAL_MS = 30_000;
+/**
+ * How often a running `pluk watch` checks its log file for rotation. The same
+ * tick republishes stats/watch.json, so it is tied to the cadence that
+ * `pluk sessions` uses for its freshness threshold.
+ */
+const LOG_ROTATE_CHECK_INTERVAL_MS = LOCAL_STATS_INTERVAL_MS;
 
 function usage(): void {
   console.log(`${paintStdout(ANSI_BOLD, 'pluk')} — structured events from AI agent terminal output
@@ -138,7 +142,9 @@ function cmdSubscribe(args: string[]): void {
   // wrapper, a service manager) whose stderr the operator cannot see, so its
   // counters must be inspectable without restarting it with --diagnostics.
   // Mirror watch: an initial snapshot, one every 30 s, and a final one on exit.
-  const reportStats = (): void => writeLocalStats('subscribe', { ...sub.stats() }, runDir);
+  const reportStats = (): void => {
+    writeLocalStats('subscribe', { ...sub.stats() }, runDir);
+  };
   reportStats();
   const statsInterval = setInterval(reportStats, LOG_ROTATE_CHECK_INTERVAL_MS);
   statsInterval.unref();
@@ -238,6 +244,10 @@ function cmdWatch(args: string[]): void {
   // does before deriving a log path from it. Without a session positional
   // the "stdin" label is only a placeholder: this watch is not writing to
   // any <run-dir>/logs file, so it must not rotate one.
+
+  // Declared outside the try so the diagnostics closure can read it; the
+  // counting rationale is at reportStats below.
+  let statsWriteFailures = 0;
   try {
     if (positional[0] === undefined) throw new Error('no session');
     validateSessionName(session);
@@ -248,9 +258,14 @@ function cmdWatch(args: string[]): void {
     // with nothing in the snapshot to show it.
     let logRotations = 0;
     let logRotationFailures = 0;
-    const reportStats = (): void => writeLocalStats('watch', {
-      ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
-    }, runDir);
+    // A failed stats write is swallowed too, so count it: otherwise a healthy
+    // watcher with an unwritable run dir looks like a dead one (stale file).
+    const reportStats = (): void => {
+      if (!writeLocalStats('watch', {
+        ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
+        statsWriteFailures,
+      }, runDir)) statsWriteFailures++;
+    };
     reportStats();
     const rotateInterval = setInterval(() => {
       try {
@@ -272,7 +287,7 @@ function cmdWatch(args: string[]): void {
     // skip rotation rather than derive a log path from it.
   }
 
-  const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats() }), diagnosticsFlag);
+  const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats(), statsWriteFailures }), diagnosticsFlag);
   process.on('exit', stopDiagnostics);
 
   process.on('SIGINT', () => {
@@ -355,19 +370,23 @@ function cmdSessions(args: string[]): void {
   const COL_STATE = 10;
   const COL_TMUX = 6;
   const COL_AGO = 14;
+  const COL_EVENTS = 8;
 
   console.log(
     paintStdout(
       ANSI_BOLD,
-      `${'SESSION'.padEnd(COL_SESSION)}${'CLI'.padEnd(COL_CLI)}${'STATE'.padEnd(COL_STATE)}${'TMUX'.padEnd(COL_TMUX)}${'LAST ACTIVITY'.padEnd(COL_AGO)}EVENTS`,
+      `${'SESSION'.padEnd(COL_SESSION)}${'CLI'.padEnd(COL_CLI)}${'STATE'.padEnd(COL_STATE)}${'TMUX'.padEnd(COL_TMUX)}${'LAST ACTIVITY'.padEnd(COL_AGO)}${'EVENTS'.padEnd(COL_EVENTS)}MONITORING`,
     ),
   );
 
   for (const s of sessions) {
     const tmuxIcon = s.tmuxAlive ? paintStdout(ANSI_GREEN, '●') : paintStdout(ANSI_DIM, '○');
+    const monitoringLabel = s.monitoring === 'ok'
+      ? paintStdout(ANSI_GREEN, 'ok')
+      : paintStdout(ANSI_DIM, s.monitoring);
     const stateColor = s.state === 'working' ? ANSI_GREEN : s.state === 'idle' ? ANSI_CYAN : ANSI_DIM;
     console.log(
-      `${s.session.padEnd(COL_SESSION)}${s.cli.padEnd(COL_CLI)}${paintStdout(stateColor, s.state.padEnd(COL_STATE))}${tmuxIcon}${''.padEnd(COL_TMUX - 1)}${s.lastActivityAgo.padEnd(COL_AGO)}${s.eventCount}`,
+      `${s.session.padEnd(COL_SESSION)}${s.cli.padEnd(COL_CLI)}${paintStdout(stateColor, s.state.padEnd(COL_STATE))}${tmuxIcon}${''.padEnd(COL_TMUX - 1)}${s.lastActivityAgo.padEnd(COL_AGO)}${String(s.eventCount).padEnd(COL_EVENTS)}${monitoringLabel}`,
     );
   }
 }
