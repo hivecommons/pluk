@@ -34,6 +34,10 @@ git ls-remote --tags origin refs/tags/vX.Y.Z
   ```sh
   gh workflow run publish.yml --ref vX.Y.Z
   ```
+  Re-dispatching is safe even if the first run is still in flight or already
+  published: same-tag runs queue in a concurrency group, and a run whose
+  version is already on npm skips `npm publish` with a notice and finishes
+  green.
 
 A green run that created no tag for a new version means `CHANGELOG.md` had no
 non-empty `## X.Y.Z` section (the run shows a notice). Add the section on
