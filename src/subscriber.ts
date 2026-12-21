@@ -17,6 +17,15 @@ const ROTATION_RETRY_LIMIT = 3;
 const HEAD_FINGERPRINT_BYTES = 256;
 /** `stats/watch.json` is rewritten every 30 s; two missed writes mean the publisher is gone. */
 const PUBLISHER_STALE_MS = 60_000;
+/**
+ * Watcher health counters whose steady rise means no events can flow even
+ * though the watcher process itself stays alive: its tmux capture keeps
+ * throwing (`captureFailures`), its event sink keeps throwing (`emitErrors`),
+ * its classifier keeps throwing (`classifyErrors`), or its input stream keeps
+ * erroring (`inputErrors`).
+ */
+const PUBLISHER_HEALTH_COUNTERS = ['captureFailures', 'emitErrors', 'classifyErrors', 'inputErrors'] as const;
+type PublisherHealthCounter = (typeof PUBLISHER_HEALTH_COUNTERS)[number];
 
 /**
  * Bounded aggregate health counters for one subscriber: fixed categories
@@ -66,10 +75,12 @@ export class Subscriber extends EventEmitter {
    * line does not replay the kept tail.
    */
   private lastLine = '';
-  /** `captureFailures` from the previous publisher snapshot read, to spot a capture watcher that keeps failing. */
-  private lastCaptureFailures: number | undefined;
-  /** `emitErrors` from the previous publisher snapshot read, to spot a publisher whose event sink keeps throwing. */
-  private lastEmitErrors: number | undefined;
+  /**
+   * Values of the {@link PUBLISHER_HEALTH_COUNTERS} from the previous
+   * publisher snapshot read, to spot a publisher that keeps failing at one
+   * stage of its pipeline.
+   */
+  private lastPublisherCounters: Partial<Record<PublisherHealthCounter, number>> = {};
   /**
    * Set when a rotation re-read found no complete line yet: the next bytes
    * that show up must go through the resume path again so the kept tail is
@@ -185,7 +196,7 @@ export class Subscriber extends EventEmitter {
             continue;
           }
           if (this.stallAfterMs !== undefined && Date.now() - lastDataAt >= this.stallAfterMs && (await this.publisherDead())) {
-            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch.json, dead pid, or rising captureFailures or emitErrors)`));
+            this.reportError(new Error(`No new data for ${Math.round((Date.now() - lastDataAt) / 1000)}s and the publisher for ${this.session} is not running (stale or missing stats/watch.json, dead pid, or rising captureFailures, emitErrors, classifyErrors or inputErrors)`));
             return;
           }
           await sleep(POLL_INTERVAL_MS);
@@ -307,14 +318,17 @@ export class Subscriber extends EventEmitter {
 
   /**
    * True when `stats/watch.json` is missing, stale, names a pid that is not
-   * running, or shows a capture watcher whose `captureFailures` keeps rising
-   * (it can no longer see its pane, so no events will flow), or whose `emitErrors`
-   * keeps rising (its event sink throws, so classified events are dropped). Anything unreadable counts as dead: the caller only asks after
-   * the log has already been silent for the stall window.
+   * running, or shows a watcher whose {@link PUBLISHER_HEALTH_COUNTERS} keep
+   * rising: a capture watcher that can no longer see its pane
+   * (`captureFailures`), an event sink that throws (`emitErrors`), a
+   * classifier that throws (`classifyErrors`), or a broken input stream
+   * (`inputErrors`) — in every case no events will flow. Anything unreadable
+   * counts as dead: the caller only asks after the log has already been
+   * silent for the stall window.
    */
   private async publisherDead(): Promise<boolean> {
     try {
-      const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as { pid?: unknown; updated_at?: unknown; captureFailures?: unknown; emitErrors?: unknown };
+      const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as { pid?: unknown; updated_at?: unknown } & Partial<Record<PublisherHealthCounter, unknown>>;
       const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
       if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return true;
       if (typeof snap.pid !== 'number') return true;
@@ -323,18 +337,13 @@ export class Subscriber extends EventEmitter {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EPERM') return true;
       }
-      const failures = snap.captureFailures;
       let rising = false;
-      if (typeof failures === 'number') {
-        const previous = this.lastCaptureFailures;
-        this.lastCaptureFailures = failures;
-        rising = previous !== undefined && failures > previous;
-      }
-      const emitErrors = snap.emitErrors;
-      if (typeof emitErrors === 'number') {
-        const previous = this.lastEmitErrors;
-        this.lastEmitErrors = emitErrors;
-        if (previous !== undefined && emitErrors > previous) rising = true;
+      for (const key of PUBLISHER_HEALTH_COUNTERS) {
+        const value = snap[key];
+        if (typeof value !== 'number') continue;
+        const previous = this.lastPublisherCounters[key];
+        this.lastPublisherCounters[key] = value;
+        if (previous !== undefined && value > previous) rising = true;
       }
       return rising;
     } catch {
