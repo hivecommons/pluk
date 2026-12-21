@@ -107,6 +107,23 @@ test('the release-rollback runbook covers npm maintainer auth and the GitHub Lat
   assert.ok(doc.includes('gh release edit v<last-good-version> --latest'), 'release-rollback.md does not move the GitHub Latest badge back');
 });
 
+// The pipe-pane watcher is a tmux-server child started once at attach time,
+// pinned to the binary `resolvePlukBin` found then (the absolute PATH path, or
+// `npx --yes @hivecommons/pluk@<version>`); registry, dist-tag and global
+// install changes never reach an already-running watcher. A rollback that only
+// fixes npm and GitHub state leaves every attached session on the bad code, so
+// the runbook must also re-attach the running fleet and verify it.
+test('the release-rollback runbook contains the running fleet, not just the registry', () => {
+  const doc = read('release-rollback.md');
+  const contain = doc.slice(doc.indexOf('## Contain'), doc.indexOf('## Fix forward'));
+  assert.ok(/pluk sessions/.test(contain), 'release-rollback.md does not enumerate attached sessions');
+  assert.ok(/pluk attach <session>/.test(contain), 'release-rollback.md does not re-attach existing sessions onto the good binary');
+  assert.ok(contain.includes('`npx --yes @hivecommons/pluk@<version>`'), 'release-rollback.md does not cover the npx-pinned watcher on PATH-less hosts');
+  assert.ok(/deprecate.*does not stop `npx`/.test(contain), 'release-rollback.md does not warn that deprecation does not block npx');
+  const after = doc.slice(doc.indexOf('## After'));
+  assert.ok(/re-attached and are emitting events/.test(after), 'release-rollback.md After checklist does not verify re-attached sessions are emitting events');
+});
+
 // `pluk send` is the delivery half of the rationguard rebuttal path: without
 // stated objectives an operator can tell a subscriber stopped delivering
 // (rotationGaps) but not that a rebuttal never reached the agent. The send
