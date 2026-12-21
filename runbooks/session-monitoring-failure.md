@@ -10,7 +10,8 @@ to an idle agent, so rate limits, errors and stalls go unnoticed.
 
 ## Objectives
 
-Targets for the pipeline (attach, watch, JSONL log, subscribe), expressed in
+Targets for the pipeline (attach, watch, JSONL log, subscribe, and the rationguard
+watcher that consumes it), expressed in
 signals pluk already emits. A breach means open this runbook.
 
 | Objective | Signal | Target |
@@ -28,6 +29,7 @@ signals pluk already emits. A breach means open this runbook.
 | Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
 | Log writability | `logRotationFailures` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` — or their per-session twins — once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died |
+| Detection/rebuttal liveness | `rationguardWatchers` in `pluk sessions --json` (`RATIONGUARD` column): this user's processes matching `rationguard watch <session>` | Exactly 1 for every session attached with `--rationguard`, always while attached. `?` can also mean a watcher is running under a bin pluk cannot identify (custom `--rationguard-bin` not set in `PLUK_RATIONGUARD_BIN` for this shell): check `pgrep -af 'watch <session>'`. 0 means the session runs with no excuse detection and no rebuttals; see [attach-failure.md](attach-failure.md) |
 
 The table above covers detection and delivery of events to consumers. The
 other half of the rationguard rebuttal path — transporting the rebuttal to the
