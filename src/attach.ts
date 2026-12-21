@@ -212,18 +212,35 @@ function resolveDangerousEnv(cli: string): string {
   return DANGEROUS_ENV[cli] ?? '';
 }
 
-function resolvePlukBin(): string {
-  const path = findExecutable(['pluk', 'pluk-classify']);
+/**
+ * Budget for the `npx --yes <spec> version` probe in {@link resolvePlukBin}.
+ * Much larger than the tmux bound because a legitimate probe downloads the
+ * package from the registry; a stalled network still must not hang attach
+ * indefinitely — the probe is abandoned and the pipe-pane skipped with a
+ * warning instead.
+ */
+const NPX_PROBE_TIMEOUT_MS = 60_000;
+
+/**
+ * Resolve the pluk binary for the pipe-pane command: a `pluk`/`pluk-classify`
+ * already on PATH, else the running release via `npx --yes <spec>`, else ''.
+ * `npxProbeTimeoutMs` and `lookup` are injection seams for tests.
+ */
+export function resolvePlukBin(
+  npxProbeTimeoutMs: number = NPX_PROBE_TIMEOUT_MS,
+  lookup: (candidates: string[]) => string = findExecutable,
+): string {
+  const path = lookup(['pluk', 'pluk-classify']);
   if (path) return shellQuote(path);
 
   // Pin to the running release: the pipe-pane must run the same pluk that
   // performed the attach, not whatever `latest` the registry serves.
   const spec = plukPackageSpec();
   try {
-    execFileSync('npx', ['--yes', spec, 'version'], { stdio: 'ignore' });
+    execFileSync('npx', ['--yes', spec, 'version'], { stdio: 'ignore', timeout: npxProbeTimeoutMs });
     return `npx --yes ${spec}`;
   } catch {
-    // not available
+    // not available (or the probe timed out on a stalled network)
   }
 
   return '';
