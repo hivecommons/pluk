@@ -5,6 +5,6 @@ export { type PatternSet, type PatternId, type PatternWarning, getPatterns, load
 export { Subscriber, subscribe, type SubscriberOptions, type SubscriberStats } from './subscriber.js';
 export { watch, emptyWatchStats, CAPTURE_FAILURE_EXIT_COUNT, CAPTURE_FAILURE_EXIT_MS, type WatchOptions, type WatchHandle, type WatchStats, type ClassificationStats } from './watch.js';
 export { startDiagnostics } from './diagnostics.js';
-export { discoverSessions, type SessionInfo } from './sessions.js';
+export { discoverSessions, discoverSessionsWithStatus, type SessionInfo, type SessionDiscovery } from './sessions.js';
 export { attach, type AttachOptions } from './attach.js';
 export { send, type SendOptions } from './send.js';

@@ -72,7 +72,16 @@ SESSION          CLI       STATE     TMUX  LAST ACTIVITY EVENTS  MONITORING
 scanner          claude    working   ●     2s ago        1204    ok
 helper           claude    idle      ●     45s ago       892     no-pipe
 goose-exp        goose     idle      ○     3m ago        156     dead
+quiet            claude    no events ○     unknown       0       dead
 ```
+
+A row with state `no events` is a session whose log exists but has produced no
+parseable event yet (a quiet session, or a capture that never started) — it is
+listed rather than omitted, so a missing row always means "never attached under
+this run dir". When the run dir's `logs/` directory cannot be read (permissions,
+a foreign-owned path), `pluk sessions` warns on stderr naming the directory and
+exits 1 instead of reporting an empty fleet; a run dir with no `logs/` directory
+yet is the normal empty state and exits 0.
 
 `MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and `<run-dir>/stats/watch.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence). It is `no-pipe` when tmux is alive but no pipe is open, `stale` when the pipe is open but `watch.json` is missing or older than that, and `dead` when the tmux session is gone. `watch.json` is one file per run dir, so `stale` means no watcher in this run dir is publishing.
 
@@ -183,7 +192,7 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures` (at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count), `emitErrors`, `classifyErrors` or `inputErrors` rising between reads: a watcher discarding its input, classified events or sink writes); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
-| `sessions` | `--json` | Print the session list as JSON instead of a table |
+| `sessions` | `--json` | Print the session list as JSON instead of a table; exits 1 (with `[]` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
 
 ### Health diagnostics (`watch`, `subscribe`)
 
@@ -310,6 +319,9 @@ const sessions = discoverSessions('/tmp/pluk-run');
 for (const s of sessions) {
   console.log(`${s.session}: ${s.cli} (${s.state}, ${s.lastActivityAgo})`);
 }
+// discoverSessionsWithStatus() returns the same list plus the read status, so
+// "nothing is monitored" can be told from "the run dir cannot be read":
+// const { sessions, logsDirError, tmuxError } = discoverSessionsWithStatus('/tmp/pluk-run');
 
 // Classify individual lines
 const patterns = getPatterns('claude');

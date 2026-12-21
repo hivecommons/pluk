@@ -49,6 +49,10 @@ across a reset is not mistaken for transport health.
    tmux has-session -t "=<session>:" && echo ok
    pluk sessions
    ```
+   A row with state `no events` means no event has been parsed yet (dead
+   capture or quiet session); exit 1 with a `cannot read logs dir` warning
+   means the run dir is unreadable — see
+   [run-dir-refused.md](run-dir-refused.md).
 3. Does the tmux server answer for the user running `pluk send`? A different
    user, or a different `TMUX_TMPDIR`, talks to a different server.
 4. Text arrived but did not run: `pluk send` types the text only. Add

@@ -127,6 +127,18 @@ not check delivery completeness (`rotationGaps`) or log writability
    server failed continuously (exit 1) — restart tmux or re-attach before
    restarting the watcher, or it will exit again for the same reason.
 6. Does `pluk sessions` show the session with the expected CLI and state?
+   Read the answer carefully:
+   - A row with state `no events` means the log exists but no parseable event
+     has been written — a dead capture or a failed start (continue with step
+     5's watcher snapshot), or an attached session that is simply quiet.
+   - A missing row means the session was never attached under this run dir;
+     check for a different `--run-dir` / `PLUK_RUN_DIR` on either side.
+   - Exit 1 with a `cannot read logs dir` warning means the run dir itself is
+     unreadable; see [run-dir-refused.md](run-dir-refused.md). Exit 0 with
+     "No active pluk sessions found." really does mean nothing is monitored.
+   - A stderr warning that `tmux list-sessions failed` means the TMUX column
+     is unknowable this run, not that every session died; check the tmux
+     server separately (`tmux has-session -t "=<session>:"`).
 
 ## Common causes
 
