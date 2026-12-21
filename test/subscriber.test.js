@@ -586,3 +586,24 @@ test('stallAfterMs stays quiet when outputErrors is not rising', async () => {
     assert.equal((await stallError(dir)).length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('stallAfterMs reports an error when a live publisher keeps failing to rotate its log', async () => {
+  const dir = makeRunDir();
+  const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), logRotations: 5, logRotationFailures: n });
+  try {
+    writeSnapshot(dir, snap(1));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /logRotationFailures/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when logRotationFailures is not rising', async () => {
+  const dir = makeRunDir();
+  try {
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), logRotations: 5, logRotationFailures: 2 });
+    assert.equal((await stallError(dir)).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
