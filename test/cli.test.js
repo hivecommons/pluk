@@ -6,6 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
 import {
+  appendFileSync,
   chmodSync,
   mkdirSync,
   mkdtempSync,
@@ -17,6 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HEALTHY_CAPTURE_TMUX_SNIPPET } from './helpers/attach-stubs.js';
+import { rotateLogFileIfNeeded } from '../dist/run-dir.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf-8'));
@@ -484,4 +486,75 @@ test('subscribe --from-beginning replays events from an existing log then is sto
   const ev = JSON.parse(out.trim().split('\n')[0]);
   assert.equal(ev.type, 'state_change');
   assert.equal(ev.session, 's');
+});
+
+test('subscribe --exit-on-gap exits 1 when a rotation gets ahead of the subscriber', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'gap-e2e.jsonl');
+  const line = (i) => JSON.stringify({
+    v: 1, ts: '2026-01-01T00:00:00.000Z', seq: i, pid: 1,
+    session: 's', pane: 'p', source: 't', type: 'state_change', data: { to: 'idle' },
+  }) + '\n';
+  writeFileSync(log, Array.from({ length: 100 }, (_, i) => line(i)).join(''));
+  const child = spawn(
+    process.execPath,
+    [CLI, 'subscribe', 'gap-e2e', `--run-dir=${dir}`, '--from-beginning', '--exit-on-gap'],
+    { env: { ...process.env, PATH: `${stubBin}:${process.env.PATH}` } },
+  );
+  let out = '';
+  let stderr = '';
+  child.stdout.on('data', d => { out += d; });
+  child.stderr.on('data', d => { stderr += d; });
+  const exit = new Promise(resolve => child.on('exit', code => resolve(code)));
+  // Pipe data can outlive the 'exit' event; drain before parsing stdout.
+  const stdoutEnd = new Promise(resolve => child.stdout.on('end', resolve));
+  try {
+    // Wait for the replay of the 100 existing lines, then freeze the
+    // subscriber so it cannot poll while 100 more lines land and the log
+    // rotates down to the newest 50: its last delivered line (seq 99) is
+    // rotated away, so the resume finds a gap and the process must exit 1.
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no events seen; got: ${out}`)), 10000);
+      child.stdout.on('data', () => {
+        if (out.split('\n').length - 1 >= 100) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+    child.kill('SIGSTOP');
+    appendFileSync(log, Array.from({ length: 100 }, (_, i) => line(100 + i)).join(''));
+    assert.equal(rotateLogFileIfNeeded(log, { maxBytes: 20_000, keepLines: 50 }), true);
+  } finally {
+    child.kill('SIGCONT');
+  }
+  const withTimeout = (promise, message) => {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), 10000);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  };
+  let code;
+  try {
+    code = await withTimeout(exit, `subscriber did not exit; out: ${out}; stderr: ${stderr}`);
+    await withTimeout(stdoutEnd, 'subscriber stdout did not end');
+  } finally {
+    // A no-op once the child has exited; on a timeout it prevents a leak.
+    child.kill('SIGKILL');
+  }
+  assert.equal(code, 1);
+  assert.match(stderr, /Rotation gap on gap-e2e/);
+  assert.match(stderr, /rotationGaps=1/);
+  // The 100 replayed lines arrived before the rotation; the 50 kept lines
+  // (seq 150..199) are delivered before the breach exit wherever the pipe
+  // flushed them (the in-process subscriber tests pin that exactly).
+  const delivered = out.split('\n').filter(l => l.trim()).map(l => JSON.parse(l).seq);
+  assert.deepEqual(delivered.slice(0, 100), Array.from({ length: 100 }, (_, i) => i));
+  assert.ok(delivered.length >= 100 && delivered.length <= 150, `unexpected delivered count: ${delivered.length}`);
+  for (const seq of delivered.slice(100)) {
+    assert.ok(seq >= 150 && seq <= 199, `only kept-tail lines may follow the replay, got seq ${seq}`);
+  }
 });

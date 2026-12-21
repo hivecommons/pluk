@@ -37,10 +37,12 @@ const CAPTURE_FAILURE_RATIO = 0.9;
  * though the watcher process itself stays alive: its tmux capture keeps
  * throwing (`captureFailures`), its event sink keeps throwing (`emitErrors`),
  * its classifier keeps throwing (`classifyErrors`), its input stream keeps
- * erroring (`inputErrors`), or its output survival guards keep swallowing
- * faults (`outputErrors`, #587).
+ * erroring (`inputErrors`), its output survival guards keep swallowing faults
+ * (`outputErrors`, #587), or its session log can no longer be rotated
+ * (`logRotationFailures` — the log grows without bound past
+ * `PLUK_LOG_MAX_BYTES`).
  */
-const PUBLISHER_HEALTH_COUNTERS = ['captureFailures', 'emitErrors', 'classifyErrors', 'inputErrors', 'outputErrors'] as const;
+const PUBLISHER_HEALTH_COUNTERS = ['captureFailures', 'emitErrors', 'classifyErrors', 'inputErrors', 'outputErrors', 'logRotationFailures'] as const;
 type PublisherHealthCounter = (typeof PUBLISHER_HEALTH_COUNTERS)[number];
 const RISING_REASONS: Record<PublisherHealthCounter, string> = {
   captureFailures: 'its capture-mode watcher cannot read the tmux pane',
@@ -48,6 +50,7 @@ const RISING_REASONS: Record<PublisherHealthCounter, string> = {
   classifyErrors: 'its classifier keeps throwing',
   inputErrors: 'its input stream keeps erroring',
   outputErrors: 'its output survival guards keep swallowing faults',
+  logRotationFailures: 'its session log can no longer be rotated and grows without bound',
 };
 
 /**
@@ -85,6 +88,13 @@ export interface SubscriberOptions {
    * default.
    */
   stallAfterMs?: number;
+  /**
+   * Report an error and stop the tail when a log rotation gets ahead of the
+   * subscriber: its last delivered line is no longer in the kept tail, so the
+   * lines in between were never delivered (`rotationGaps` rises). Off by
+   * default.
+   */
+  exitOnRotationGap?: boolean;
 }
 
 export class Subscriber extends EventEmitter {
@@ -96,6 +106,7 @@ export class Subscriber extends EventEmitter {
   private verbose: boolean;
   private fileWaitTimeoutMs: number;
   private stallAfterMs: number | undefined;
+  private exitOnRotationGap: boolean;
   private counters: SubscriberStats = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
   private eventCount = 0;
   /**
@@ -157,6 +168,7 @@ export class Subscriber extends EventEmitter {
     this.verbose = opts.verbose ?? false;
     this.fileWaitTimeoutMs = opts.fileWaitTimeoutMs ?? FILE_WAIT_TIMEOUT_MS;
     this.stallAfterMs = opts.stallAfterMs;
+    this.exitOnRotationGap = opts.exitOnRotationGap ?? false;
   }
 
   private log(msg: string): void {
@@ -348,8 +360,17 @@ export class Subscriber extends EventEmitter {
     }
     const marker = this.lastLine ? lines.lastIndexOf(this.lastLine) : -1;
     this.counters.logRotations++;
-    if (this.lastLine && marker === -1) this.counters.rotationGaps++;
+    const gap = this.lastLine !== '' && marker === -1;
+    if (gap) this.counters.rotationGaps++;
     for (const line of lines.slice(marker + 1)) this.consumeLine(line);
+    if (gap && this.exitOnRotationGap) {
+      // The kept tail has been delivered above; the lines between the last
+      // delivered one and it are gone for good. Breach instead of tailing on:
+      // a supervisor can restart the consumer — `--from-beginning` replays
+      // the whole log — or alert on the loss.
+      this.aborted = true;
+      this.reportError(new Error(`Rotation gap on ${this.session}: the last delivered line is no longer in the kept tail, so the lines between it and the tail were never delivered (rotationGaps=${this.counters.rotationGaps}). Restart the subscriber with --from-beginning to replay the log, or consume faster / raise PLUK_LOG_KEEP_LINES`));
+    }
     return { position, partial, decoder };
   }
 
@@ -390,8 +411,10 @@ export class Subscriber extends EventEmitter {
    * {@link PUBLISHER_HEALTH_COUNTERS} keep rising: a capture watcher that can no
    * longer see its pane (`captureFailures`), an event sink that throws
    * (`emitErrors`), a classifier that throws (`classifyErrors`), a broken
-   * input stream (`inputErrors`), or output survival guards that swallow faults
-   * (`outputErrors`, #587); in every case no events will flow. It also
+   * input stream (`inputErrors`), output survival guards that swallow faults
+   * (`outputErrors`, #587), or a session log that can no longer be rotated
+   * (`logRotationFailures`); in every case either no events will flow or the
+   * log's size objective is breached. It also
    * fails when input keeps flowing while the total detector match count stays
    * flat across snapshots for a further stall window (a monitored CLI changed
    * its output format, so the bundled patterns match nothing and the log goes
