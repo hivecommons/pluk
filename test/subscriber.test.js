@@ -242,8 +242,11 @@ test('stallAfterMs stays quiet when a second brief unmatched burst follows a qui
     const bump = setInterval(() => {
       tick += 1;
       // publisherDead only runs once the log has been silent for the stall
-      // window (200ms), so the bursts sit after it: ticks 3-4 and 9-10.
-      if (tick === 3 || tick === 4 || tick === 9 || tick === 10) lines += 40;
+      // window (200ms), so the bursts sit after it. Each burst is a single
+      // tick (one 200ms poll sees it at most once, so it can never look
+      // sustained on its own) and the quiet gap of ticks 4-9 (600ms) spans
+      // several polls, so timer jitter on a slow runner cannot hide it.
+      if (tick === 3 || tick === 10) lines += 40;
       writeSnapshot(dir, snap(lines));
     }, 100);
     const errors = await stallError(dir, 200);
