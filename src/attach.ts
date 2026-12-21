@@ -340,8 +340,11 @@ function sleepSync(ms: number): void {
 }
 
 /**
- * Bounded post-wire check: the pane pipe is open and a watcher published
- * stats/watch.json after `since`. Returns false on timeout; never throws.
+ * Bounded post-wire check: the pane pipe is open and this session's watcher
+ * published its per-session stats/watch-<session>.json snapshot after `since`.
+ * The shared stats/watch.json is rewritten by every watcher in the run dir, so
+ * reading it would let a live sibling mask a watcher that never started
+ * (#630). Returns false on timeout; never throws.
  */
 function verifyCapture(session: string, runDir: string, since: number): boolean {
   const deadline = Date.now() + VERIFY_TIMEOUT_MS;
@@ -352,7 +355,7 @@ function verifyCapture(session: string, runDir: string, since: number): boolean 
     } catch {
       // tmux could not answer; treated as not verified
     }
-    const updatedAt = readLocalStatsUpdatedAt('watch', runDir);
+    const updatedAt = readLocalStatsUpdatedAt('watch', runDir, session);
     if (piped && updatedAt !== null && updatedAt >= since) return true;
     if (Date.now() >= deadline) return false;
     sleepSync(VERIFY_POLL_MS);
@@ -495,7 +498,7 @@ export function attach(opts: AttachOptions): void {
   // Without a pipe command the missing-binary warning above already said capture is off.
   const captureVerified = pipeCmd ? verifyCapture(session, runDir, wireStartedAt) : true;
   if (!captureVerified) {
-    diagnosticLog('warn', `capture for ${session} was not confirmed (pane_pipe is not 1 or stats/watch.json did not appear); the session may be unmonitored. See runbooks/attach-failure.md`);
+    diagnosticLog('warn', `capture for ${session} was not confirmed (pane_pipe is not 1 or stats/watch-${session}.json did not appear); the session may be unmonitored. See runbooks/attach-failure.md`);
   }
 
   if (opts.rationguard) {

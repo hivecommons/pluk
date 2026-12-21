@@ -9,7 +9,7 @@ import { Classifier } from '../dist/classifier.js';
 import { parsePatternsContent, PATTERN_KEYS } from '../dist/patterns.js';
 import { log } from '../dist/diagnostics.js';
 import { watch } from '../dist/watch.js';
-import { writeLocalStats } from '../dist/local-stats.js';
+import { readLocalStatsUpdatedAt, writeLocalStats } from '../dist/local-stats.js';
 import { buildPipePaneCommand } from '../dist/attach.js';
 import { tmuxRunInherited, tmuxSendKeys } from '../dist/tmux.js';
 import { runWithSendStats } from '../dist/send.js';
@@ -234,6 +234,22 @@ test('an unsafe session name is rejected before any snapshot is written', t => {
   const dir = scratch(t);
   assert.throws(() => writeLocalStats('watch', { linesSeen: 1 }, dir, 'bad/session'), /Unsafe session name/);
   assert.ok(!existsSync(join(dir, 'stats')));
+});
+
+// #630: attach's capture confirmation reads the session's own snapshot, so the
+// read must resolve the per-session path and reject unsafe names like the write.
+test('readLocalStatsUpdatedAt reads the per-session snapshot and null on missing or unsafe input', t => {
+  const dir = scratch(t);
+  writeLocalStats('watch', { linesSeen: 1 }, dir, 's');
+  const own = readLocalStatsUpdatedAt('watch', dir, 's');
+  assert.ok(Number.isFinite(own));
+  assert.ok(Math.abs(own - Date.now()) < 60_000);
+  // A different session (or the shared file) is not this session's evidence.
+  assert.equal(readLocalStatsUpdatedAt('watch', dir, 'other'), null);
+  assert.equal(readLocalStatsUpdatedAt('watch', dir, 'bad/session'), null);
+  // Without a session the shared file keeps its meaning for existing callers.
+  assert.ok(Number.isFinite(readLocalStatsUpdatedAt('watch', dir)));
+  assert.equal(readLocalStatsUpdatedAt('watch', join(dir, 'missing')), null);
 });
 
 test('snapshot failures are silent, preserve existing data and clean staging files', t => {

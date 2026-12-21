@@ -25,9 +25,9 @@ signals pluk already emits. A breach means open this runbook.
 | Input and classification health | `classifyErrors` and `inputErrors` in `stats/watch.json` (watch; `inputErrors` is stream mode only) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Log integrity | `malformedLines` (subscribe `--diagnostics`) | 0 over any period; `--stall-after` treats a count that keeps rising, with no well-formed event in between, for the whole stall window as a corrupt or interleaved log (one stray line followed by silence does not breach) |
 | Output survival guards | `outputErrors` in `stats/watch.json` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
-| Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
+| Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period; `pluk subscribe --exit-on-gap` exits 1 the moment it rises, so a supervisor can restart the consumer, with `--from-beginning` to replay the lost lines |
 | Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
-| Log writability | `logRotationFailures` (watch) | 0 |
+| Log writability | `logRotationFailures` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died |
 | Detection/rebuttal liveness | `rationguardWatchers` in `pluk sessions --json` (`RATIONGUARD` column): this user's processes matching `rationguard watch <session>` | Exactly 1 for every session attached with `--rationguard`, always while attached. `?` can also mean a watcher is running under a bin pluk cannot identify (custom `--rationguard-bin` not set in `PLUK_RATIONGUARD_BIN` for this shell): check `pgrep -af 'watch <session>'`. 0 means the session runs with no excuse detection and no rebuttals; see [attach-failure.md](attach-failure.md) |
 
@@ -39,8 +39,8 @@ agent over `pluk send` — has its own objectives in
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness, liveness,
-capture-health, sink delivery, input and classification, output survival guard, or
-classification coverage objectives above (a capture-mode publisher whose `captureFailures` has risen by
+capture-health, sink delivery, input and classification, output survival guard,
+classification coverage, or log writability objectives above (a capture-mode publisher whose `captureFailures` has risen by
 at least 10 since the stall began and is still rising between reads is treated
 as dead even while its process runs), or when lines keep arriving that long but none are
 well-formed pluk events (the log integrity objective — a corrupt log or a
@@ -49,9 +49,11 @@ a supervisor can restart the pipeline. Liveness is read
 from the session's own `stats/watch-<session>.json`; with no per-session
 snapshot (a publisher too old to write one) it falls back to the shared
 `stats/watch.json`, whose freshness only proves that some watcher in the run
-dir is alive (see the Publisher attribution row above for that bound). It does
-not check delivery completeness (`rotationGaps`) or log writability
-(`logRotationFailures`); watch those separately.
+dir is alive (see the Publisher attribution row above for that bound). Delivery
+completeness is the one objective it cannot see (a rotation gap delivers new
+bytes, so the log is not silent): run the subscriber with
+`pluk subscribe <session> --exit-on-gap` to exit 1 the moment `rotationGaps`
+rises.
 
 ## Triage
 
@@ -85,7 +87,7 @@ not check delivery completeness (`rotationGaps`) or log writability
    | `outputErrors` (watch) | The watcher's survival guards swallowed a stdout write failure (full disk, closed pipe) or an absorbed exception; the watcher stays alive but its events are not being delivered — fix the sink and restart the watcher |
    | `eventsFiltered` | `--filter` is dropping the types you expect |
    | `malformedLines` (subscribe) | The log contains lines that are not pluk events — a log-integrity objective breach, often two watchers answering one session or a foreign process appending to the same log; `--stall-after` exits 1 while it keeps rising |
-   | `rotationGaps` (subscribe) | The subscriber fell more than the kept lines behind a log rotation, so lines between its last delivered event and the kept tail were never delivered; consume events faster or raise the rotation size. `logRotations` alone rising is normal |
+   | `rotationGaps` (subscribe) | The subscriber fell more than the kept lines behind a log rotation, so lines between its last delivered event and the kept tail were never delivered; consume events faster or raise the rotation size, and run with `--exit-on-gap` to turn a rise into exit 1. `logRotations` alone rising is normal |
    | `linesSeen` stuck at 0 (watch, stream mode) | Nothing reaches stdin; re-attach so `pipe-pane` is re-established |
    | `linesRead` = 0 (subscribe) | Log is empty or the subscriber reads the wrong run dir |
 5. Is the watcher itself alive and classifying? `pluk watch <session>` keeps a

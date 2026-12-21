@@ -1,0 +1,1 @@
+- `pluk attach` now confirms capture from the session's own `stats/watch-<session>.json` snapshot instead of the shared `stats/watch.json`, so a sibling watcher sharing the run dir can no longer make attach report capture verified for a session whose own watcher never started (#630).

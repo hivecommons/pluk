@@ -166,6 +166,76 @@ test('rotation: when the last seen line was trimmed away, the whole kept tail is
   }
 });
 
+test('rotation: exitOnRotationGap reports an error and stops the tail when the marker is rotated away', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'rot-gap-exit.jsonl');
+  writeFileSync(log, '');
+  const { sub, events, done } = await startTail(dir, 'rot-gap-exit', { exitOnRotationGap: true });
+  const errors = [];
+  sub.on('error', e => errors.push(e));
+  try {
+    await new Promise(r => setTimeout(r, 250));
+    let body = '';
+    for (let i = 0; i < 300; i++) body += seqLine(i);
+    appendFileSync(log, body);
+    await waitFor(() => events.length === 300);
+
+    // Same gap as the rot3 test above: the marker (seq 299) is rotated away.
+    let extra = '';
+    for (let i = 300; i < 400; i++) extra += seqLine(i);
+    appendFileSync(log, extra);
+    assert.equal(rotateLogFileIfNeeded(log, { maxBytes: 20_000, keepLines: 50 }), true);
+
+    await waitFor(() => errors.length === 1);
+    await done;
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /Rotation gap on rot-gap-exit/);
+    assert.match(errors[0].message, /rotationGaps=1/);
+    assert.equal(events.length, 350, 'the kept tail is delivered before the breach');
+    assert.equal(events[349].seq, 399);
+    assert.equal(sub.stats().rotationGaps, 1);
+
+    // The breach aborted the tail: appended lines after it are not delivered.
+    appendFileSync(log, seqLine(1000));
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(events.length, 350);
+  } finally {
+    sub.stop();
+    await done;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rotation: exitOnRotationGap stays quiet when the marker survives the rotation', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'rot-gap-quiet.jsonl');
+  writeFileSync(log, '');
+  const { sub, events, done } = await startTail(dir, 'rot-gap-quiet', { exitOnRotationGap: true });
+  const errors = [];
+  sub.on('error', e => errors.push(e));
+  try {
+    await new Promise(r => setTimeout(r, 250));
+    let body = '';
+    for (let i = 0; i < 200; i++) body += seqLine(i);
+    appendFileSync(log, body);
+    await waitFor(() => events.length === 200);
+
+    assert.equal(rotateLogFileIfNeeded(log, { maxBytes: 10_000, keepLines: 50 }), true);
+    appendFileSync(log, seqLine(999, 'bypass_permissions'));
+
+    await waitFor(() => events.length >= 201);
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(events.length, 201, 'kept lines must not be replayed');
+    assert.equal(events[200].type, 'bypass_permissions');
+    assert.equal(sub.stats().rotationGaps, 0);
+    assert.deepEqual(errors, [], 'a rotation that keeps the marker must not breach');
+  } finally {
+    sub.stop();
+    await done;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('rotation: a kept tail spanning several read chunks is read whole and the tail continues after it', async () => {
   const dir = makeRunDir();
   const log = join(dir, 'logs', 'rot-chunks.jsonl');
