@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeLocalStats } from './local-stats.js';
 import { resolveRunDir } from './run-dir.js';
+import { acquireStatsLock } from './stats-lock.js';
 import { exactTarget, tmuxSendKeys } from './tmux.js';
 
 export interface SendOptions {
@@ -40,14 +41,36 @@ export function buildSendCommands(opts: SendOptions): string[][] {
 
 let tmuxSendFailures = 0;
 
-/** Cumulative totals already persisted in this run dir's `stats/send.json`; 0 when absent or unreadable. */
-function priorTotals(runDir?: string): { sendAttemptsTotal: number; sendFailuresTotal: number } {
+interface PriorTotals {
+  sendAttemptsTotal: number;
+  sendFailuresTotal: number;
+  /**
+   * True when a snapshot exists but could not be read or parsed. Starting from
+   * 0 is then a reset, not a continuation, and the next snapshot says so with
+   * `sendTotalsReset` — otherwise a transient read failure silently zeroes the
+   * history and the transport-health objective reads green.
+   */
+  unreadable: boolean;
+}
+
+/** Cumulative totals already persisted in this run dir's `stats/send.json`; 0 when absent (clean start) or unreadable (reset). */
+function priorTotals(runDir?: string): PriorTotals {
+  let raw: string;
   try {
-    const snap = JSON.parse(readFileSync(join(resolveRunDir(runDir), 'stats', 'send.json'), 'utf8')) as Record<string, unknown>;
-    const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
-    return { sendAttemptsTotal: num(snap.sendAttemptsTotal), sendFailuresTotal: num(snap.sendFailuresTotal) };
+    raw = readFileSync(join(resolveRunDir(runDir), 'stats', 'send.json'), 'utf8');
+  } catch (err) {
+    // A missing snapshot is a clean start, not a reset of existing history.
+    return { sendAttemptsTotal: 0, sendFailuresTotal: 0, unreadable: (err as NodeJS.ErrnoException).code !== 'ENOENT' };
+  }
+  try {
+    const snap = JSON.parse(raw) as Record<string, unknown>;
+    const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+    const attempts = num(snap?.sendAttemptsTotal);
+    const failures = num(snap?.sendFailuresTotal);
+    if (attempts === undefined || failures === undefined) throw new Error('not a send snapshot');
+    return { sendAttemptsTotal: attempts, sendFailuresTotal: failures, unreadable: false };
   } catch {
-    return { sendAttemptsTotal: 0, sendFailuresTotal: 0 };
+    return { sendAttemptsTotal: 0, sendFailuresTotal: 0, unreadable: true };
   }
 }
 
@@ -55,8 +78,22 @@ function priorTotals(runDir?: string): { sendAttemptsTotal: number; sendFailures
  * Runs one tmux call and, for `send-keys`, counts a failure and publishes the
  * `send` stats snapshot. Both pluk send and attach's launch keys use this
  * process-local counter, so the transport seam in tmux.ts stays a pure wrapper.
+ *
+ * The cumulative totals are a cross-process read-modify-write, so the update
+ * runs under a short-lived stats lock: two overlapping senders (a rationguard
+ * rebuttal racing a manual `pluk send`, or attach typing its launch keys) both
+ * read the same prior totals and the last rename wins — silently dropping the
+ * other's attempt and, when it failed, its failure. The lock is held only
+ * around the totals update, never around the tmux call, and gives way rather
+ * than hanging (see stats-lock.ts).
  */
-export function runWithSendStats(args: string[], run: (args: string[]) => void, runDir?: string): void {
+export function runWithSendStats(
+  args: string[],
+  run: (args: string[]) => void,
+  runDir?: string,
+  /** Test seam: invoked after the prior totals are read, before the snapshot is written (while the lock is held). */
+  onPriorRead?: () => void,
+): void {
   let failed = false;
   try {
     run(args);
@@ -66,14 +103,21 @@ export function runWithSendStats(args: string[], run: (args: string[]) => void, 
     throw err;
   } finally {
     if (args[0] === 'send-keys') {
-      // The latest-invocation counter resets with each process; the totals
-      // carry over via the previous snapshot so a period's failures stay countable.
-      const prior = priorTotals(runDir);
-      writeLocalStats('send', {
-        tmuxSendFailures,
-        sendAttemptsTotal: prior.sendAttemptsTotal + 1,
-        sendFailuresTotal: prior.sendFailuresTotal + (failed ? 1 : 0),
-      }, runDir);
+      const lock = acquireStatsLock('send', runDir);
+      try {
+        // The latest-invocation counter resets with each process; the totals
+        // carry over via the previous snapshot so a period's failures stay countable.
+        const prior = priorTotals(runDir);
+        onPriorRead?.();
+        writeLocalStats('send', {
+          tmuxSendFailures,
+          sendAttemptsTotal: prior.sendAttemptsTotal + 1,
+          sendFailuresTotal: prior.sendFailuresTotal + (failed ? 1 : 0),
+          ...(prior.unreadable ? { sendTotalsReset: true } : {}),
+        }, runDir);
+      } finally {
+        lock.release();
+      }
     }
   }
 }
