@@ -15,6 +15,7 @@ concurrency:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   fossa:
@@ -27,11 +28,33 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Forks and repos without the secret skip the scan instead of failing
-      # the check on a missing input; the scan activates once FOSSA_API_KEY is set.
+      # Fork PRs have no access to repository secrets, so a missing key on a
+      # pull_request event is by design: skip green instead of failing the
+      # check on a missing input. The scan activates once FOSSA_API_KEY is set.
       - name: Skip when FOSSA_API_KEY is not configured
-        if: env.FOSSA_API_KEY == ''
+        if: env.FOSSA_API_KEY == '' && github.event_name == 'pull_request'
         run: echo "FOSSA_API_KEY secret not set; skipping FOSSA scan." >> "$GITHUB_STEP_SUMMARY"
+
+      # Everywhere else the secret should exist, so a missing key means
+      # license scanning has silently stopped — a green skip hid exactly that
+      # (#636). Follow the auto-release.yml search-then-create convention to
+      # leave a durable issue, then exit 1 so the run goes red; restoring the
+      # secret is the only green path.
+      - name: Alert when FOSSA_API_KEY is not configured
+        if: env.FOSSA_API_KEY == '' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="FOSSA license scanning is not configured"
+          body="FOSSA_API_KEY is not set, so $GITHUB_WORKFLOW on $GITHUB_REF_NAME skipped the license scan; license compliance scanning is not running. Restore the FOSSA_API_KEY repository secret (a push-only token from the CNCF FOSSA organization, see .github/workflows/fossa.yml) to re-enable it. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+          echo "::error::FOSSA_API_KEY is not set; the FOSSA license scan did not run (tracked in '$title')"
+          exit 1
 
       # The key must be a push-only token from the *CNCF* FOSSA organization so
       # the project lands in the CNCF instance (cncf/sandbox#545). `team` takes
