@@ -1,0 +1,1 @@
+- `pluk watch` now records `patternsSource` and `detectorsDisabled` in `stats/watch.json`, so a `--patterns-dir` fallback to the bundled set or a detector disabled by an invalid regex is visible even when `pipe-pane` discards the stderr warning; the session-monitoring runbook lists pattern set provenance as an objective.

@@ -25,6 +25,7 @@ signals pluk already emits. A breach means open this runbook.
 | Log integrity | `malformedLines` (subscribe `--diagnostics`) | 0 over any period; `--stall-after` treats a count that keeps rising, with no well-formed event in between, for the whole stall window as a corrupt or interleaved log (one stray line followed by silence does not breach) |
 | Output survival guards | `outputErrors` in `stats/watch.json` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
+| Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
 | Log writability | `logRotationFailures` (watch) | 0 |
 | Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died |
 
@@ -105,6 +106,11 @@ not check delivery completeness (`rotationGaps`) or log writability
    coverage objective breach (see Objectives); in stream mode `--stall-after`
    exits 1 for it. In capture mode both counters rise on a static pane, so check
    the pane itself.
+   `patternsSource` other than the set you configured (`bundled` or `builtin`
+   after a mistyped `--patterns-dir`) or `detectorsDisabled` above 0 (an invalid
+   regex in `<cli>.patterns`) means the watcher is classifying with a degraded
+   set while the other counters look healthy; fix the file or path and
+   re-attach (`pluk patterns --patterns-dir=<dir>` checks the set).
    `logRotationFailures`
    above 0 means the session log could not be rotated (often an unwritable
    `logs/<session>.jsonl`) and keeps growing past `PLUK_LOG_MAX_BYTES`; fix its

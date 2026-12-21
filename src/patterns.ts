@@ -239,31 +239,56 @@ export function hasAnyPattern(p: PatternSet): boolean {
   return Object.values(p).some((v) => v instanceof RegExp);
 }
 
-export function getPatterns(cli: string, patternsDir?: string, warn?: PatternWarning): PatternSet {
+export type PatternsSource = 'patterns-dir' | 'bundled' | 'builtin' | 'none';
+
+export interface PatternsProvenance {
+  patterns: PatternSet;
+  /** Which set is actually classifying: a fixed category, never a path. */
+  source: PatternsSource;
+  /** Detectors whose regex failed to compile and so never match. */
+  detectorsDisabled: number;
+}
+
+export function getPatternsWithProvenance(cli: string, patternsDir?: string, warn?: PatternWarning): PatternsProvenance {
+  let detectorsDisabled = 0;
+  const countingWarn: PatternWarning = (msg) => {
+    detectorsDisabled++;
+    warn?.(msg);
+  };
   if (patternsDir) {
     try {
-      return loadPatterns(patternsDir, cli, warn);
+      return { patterns: loadPatterns(patternsDir, cli, countingWarn), source: 'patterns-dir', detectorsDisabled };
     } catch {
       // fall through to bundled/builtin, reported below
+      detectorsDisabled = 0;
     }
   }
 
   const bundled = bundledPatternsDir();
   let result: PatternSet;
-  let source: string;
+  let source: PatternsSource;
   try {
-    result = loadPatterns(bundled, cli, warn);
-    source = 'using bundled patterns';
+    result = loadPatterns(bundled, cli, countingWarn);
+    source = 'bundled';
   } catch {
+    detectorsDisabled = 0;
     const inline = BUILTIN_PATTERNS[cli];
     if (inline) {
-      result = parsePatternsFrom(inline, cli, `builtin patterns for ${cli}`, warn);
-      source = 'using builtin patterns';
+      result = parsePatternsFrom(inline, cli, `builtin patterns for ${cli}`, countingWarn);
+      source = 'builtin';
     } else {
       // Nothing to fall back to: callers report the empty set themselves, so stay quiet here.
-      return { cli, idle: null, working: null, rateLimit: null, login: null, trustDialog: null, bypass: null, toolStart: null, toolEnd: null, error: null, model: null, sessionEnd: null };
+      return {
+        patterns: { cli, idle: null, working: null, rateLimit: null, login: null, trustDialog: null, bypass: null, toolStart: null, toolEnd: null, error: null, model: null, sessionEnd: null },
+        source: 'none',
+        detectorsDisabled: 0,
+      };
     }
   }
-  if (patternsDir) warn?.(`patterns-dir ${patternsDir} has no readable ${cli}.patterns; ${source}`);
-  return result;
+  if (patternsDir) warn?.(`patterns-dir ${patternsDir} has no readable ${cli}.patterns; using ${source} patterns`);
+  return { patterns: result, source, detectorsDisabled };
+}
+
+export function getPatterns(cli: string, patternsDir?: string, warn?: PatternWarning): PatternSet {
+  return getPatternsWithProvenance(cli, patternsDir, warn).patterns;
 }
