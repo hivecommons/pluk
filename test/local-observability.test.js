@@ -297,6 +297,19 @@ for (const status of [0, 1]) {
   });
 }
 
+test('pluk send --run-dir publishes the snapshot in the flagged run dir, overriding PLUK_RUN_DIR (#616)', t => {
+  const envDir = scratch(t);
+  const flagDir = scratch(t);
+  writeFileSync(join(envDir, 'tmux'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const result = spawnSync(process.execPath, [CLI, 'send', 'private-target', '--text=hi', `--run-dir=${flagDir}`], {
+    encoding: 'utf8', env: { ...process.env, PATH: envDir, PLUK_RUN_DIR: envDir },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const snapshot = JSON.parse(readFileSync(join(flagDir, 'stats', 'send.json'), 'utf8'));
+  assert.equal(snapshot.tmuxSendFailures, 0);
+  assert.ok(!existsSync(join(envDir, 'stats', 'send.json')), 'the PLUK_RUN_DIR tree must not receive the snapshot when --run-dir is given');
+});
+
 test('active watchers publish initial, periodic and final snapshots without a diagnostics flag', async t => {
   const dir = scratch(t);
   const child = spawn(process.execPath, ['--import', FAST_TIMERS, CLI, 'watch', 's', `--run-dir=${dir}`], {
