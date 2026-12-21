@@ -6,6 +6,13 @@ on:
       - "v*"
   workflow_dispatch:
 
+# The publish-failure runbook recovers a failed dispatch by re-dispatching on
+# the same tag; those runs must queue behind the in-flight one instead of
+# racing it to npm publish. Never cancel an in-flight publish.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -88,8 +95,18 @@ jobs:
             echo "::error::ACTIONS_ID_TOKEN_REQUEST_URL is not set; the job needs 'id-token: write' for npm Trusted Publishing"
             exit 1
           fi
+      # Mirror the release job's guard: a re-dispatch of an already-published
+      # tag must go green ("already published") instead of failing red at
+      # `npm publish` with a "version already exists" registry error.
       - name: Publish package with provenance (Trusted Publishing)
-        run: npm publish --access public --provenance
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          on_npm="$(npm view "@hivecommons/pluk@${ver}" version 2>/dev/null || true)"
+          if [ "$on_npm" = "$ver" ]; then
+            echo "::notice::@hivecommons/pluk@${ver} is already on the registry; leaving it untouched"
+            exit 0
+          fi
+          npm publish --access public --provenance
 
   release:
     name: GitHub release
