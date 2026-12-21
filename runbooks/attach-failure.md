@@ -39,7 +39,7 @@ with no excuse detection and no rebuttals.
 
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
-| `pluk attach` never returns, or exits non-zero with `ETIMEDOUT` | tmux server wedged (accepts the socket but never answers) | Time `tmux list-sessions` and restart the tmux server, see [session-monitoring-failure.md](session-monitoring-failure.md); attach fails at the first wiring call instead of leaving a half-wired session |
+| `pluk attach` never returns, or exits non-zero with `ETIMEDOUT` | tmux server wedged (accepts the socket but never answers) | Time `tmux list-sessions` and restart the tmux server, see [session-monitoring-failure.md](session-monitoring-failure.md); attach now fails fast with `ETIMEDOUT` instead of hanging; a timeout after `new-session` can leave an orphaned session without capture or CLI, so check `tmux list-sessions` and re-attach (see Recovery) |
 | `rationguard not found on PATH` | rationguard is not installed | `npm install -g @hivecommons/rationguard`, or pass `--rationguard-bin=COMMAND` / set `PLUK_RATIONGUARD_BIN` |
 | `--rationguard-bin / PLUK_RATIONGUARD_BIN command not found or not executable` | Override points at a missing command | Fix the path; the first word of the override must resolve |
 | `Failed to start rationguard (<cmd>)` | Binary exists but cannot be spawned | Run `<cmd> --version` directly; fix permissions or `PATH` |

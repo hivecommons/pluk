@@ -44,9 +44,10 @@ export function createAttachHarness(scratch, defaults = {}) {
 
     writeStub(dir, 'tmux', `#!/bin/sh
 printf '%s\\n' "$*" >> '${logFor('tmux')}'
-${tmuxHangs ? 'exec sleep 30' : `[ "$1" = "has-session" ] && exit ${hasSession ? 0 : 1}
+${tmuxHangs ? `exec sleep 30
+` : ''}[ "$1" = "has-session" ] && exit ${hasSession ? 0 : 1}
 [ "$1" = "attach" ] && exit ${tmuxAttachOk ? 0 : 1}
-exit 0`}
+exit 0
 `);
     writeStub(dir, 'which', `#!/bin/sh
 case "$1" in

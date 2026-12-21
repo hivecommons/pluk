@@ -1,3 +1,6 @@
+// Bounded-ETIMEDOUT seam tests: every tmux helper (capture-pane, has-session,
+// new-session, pipe-pane, run-inherited) must give up against a hung tmux.
+// Despite the filename this covers all of them; each test stubs a hanging tmux.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
