@@ -10,10 +10,13 @@ import { execFileSync } from 'node:child_process';
  * and swappable (e.g. for testing) rather than duplicated ad hoc.
  */
 
-// The read-only queries (list-sessions, capture-pane) and send-keys are bounded
-// so a hung tmux server throws ETIMEDOUT instead of blocking the caller
-// indefinitely. Interactive commands (attach, new-session) are deliberately
-// left unbounded.
+// The read-only queries (list-sessions, capture-pane), send-keys and the
+// one-shot wiring commands (has-session, new-session -d, pipe-pane) are
+// bounded so a hung tmux server throws ETIMEDOUT instead of blocking the
+// caller indefinitely — attach wires a session in stages, and an unbounded
+// call could freeze it between side effects, leaving a session that exists
+// but has no capture and no CLI. Only the interactive `attach` command is
+// deliberately left unbounded.
 const TMUX_QUERY_TIMEOUT_MS = 5000;
 
 /**
@@ -26,22 +29,29 @@ export function exactTarget(session: string): string {
   return `=${session}:`;
 }
 
-export function tmuxHasSession(session: string): boolean {
+/**
+ * A wedged tmux server must not be misread as "session absent", which would
+ * send attach down the create path against a server that never answers: the
+ * timeout is rethrown. Every other failure (no server, no such session)
+ * still answers false.
+ */
+export function tmuxHasSession(session: string, timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): boolean {
   try {
-    execFileSync('tmux', ['has-session', '-t', exactTarget(session)], { stdio: 'ignore' });
+    execFileSync('tmux', ['has-session', '-t', exactTarget(session)], { stdio: 'ignore', timeout: timeoutMs });
     return true;
-  } catch {
+  } catch (err) {
+    if ((err as { code?: string }).code === 'ETIMEDOUT') throw err;
     return false;
   }
 }
 
-export function tmuxNewSession(session: string, workDir: string): void {
-  execFileSync('tmux', ['new-session', '-d', '-s', session, '-c', workDir], { stdio: 'inherit' });
+export function tmuxNewSession(session: string, workDir: string, timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): void {
+  execFileSync('tmux', ['new-session', '-d', '-s', session, '-c', workDir], { stdio: 'inherit', timeout: timeoutMs });
 }
 
 /** Runs an arbitrary `send-keys`-style argv with output passed through to the parent. */
-export function tmuxRunInherited(args: string[]): void {
-  execFileSync('tmux', args, { stdio: 'inherit' });
+export function tmuxRunInherited(args: string[], timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): void {
+  execFileSync('tmux', args, { stdio: 'inherit', timeout: timeoutMs });
 }
 
 /** Size of tmux's strftime buffer in format_expand1 (format.c `expanded[8192]`), 3.0 through 3.5a. */
@@ -90,11 +100,12 @@ export function assertPipePaneCommandFits(pipeCmd: string): string {
   return literalCmd;
 }
 
-export function tmuxPipePane(session: string, pipeCmd: string): void {
+export function tmuxPipePane(session: string, pipeCmd: string, timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): void {
   const literalCmd = assertPipePaneCommandFits(pipeCmd);
-  execFileSync('tmux', ['pipe-pane', '-t', exactTarget(session), literalCmd], { stdio: 'inherit' });
+  execFileSync('tmux', ['pipe-pane', '-t', exactTarget(session), literalCmd], { stdio: 'inherit', timeout: timeoutMs });
 }
 
+/** Interactive: deliberately unbounded, unlike every one-shot command here. */
 export function tmuxAttach(session: string): void {
   execFileSync('tmux', ['attach', '-t', exactTarget(session)], { stdio: 'inherit' });
 }
