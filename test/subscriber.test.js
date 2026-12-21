@@ -200,12 +200,30 @@ test('stallAfterMs reports an error when a live publisher sees input that matche
     linesSeen: lines, patternMatches: MATCHES, classifierMisses: misses,
   });
   try {
+    let n = 0;
     writeSnapshot(dir, snap(100, 200));
-    const bump = setTimeout(() => writeSnapshot(dir, snap(140, 280)), 300);
+    const bump = setInterval(() => { n += 40; writeSnapshot(dir, snap(100 + n, 200 + 2 * n)); }, 100);
     const errors = await stallError(dir);
-    clearTimeout(bump);
+    clearInterval(bump);
     assert.equal(errors.length, 1);
     assert.match(errors[0].message, /no pattern matches/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when unmatched input is only seen briefly (long tool run)', async () => {
+  const dir = makeRunDir();
+  // Input advances against a flat match total, but only for less than a full
+  // stall window after the silence began: a healthy publisher mid tool run.
+  const snap = (lines) => ({
+    pid: process.pid, updated_at: new Date().toISOString(),
+    linesSeen: lines, patternMatches: MATCHES,
+  });
+  try {
+    writeSnapshot(dir, snap(100));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(140)), 1100);
+    const errors = await stallError(dir, 900);
+    clearTimeout(bump);
+    assert.equal(errors.length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -218,10 +236,11 @@ test('stallAfterMs reports an error when a live capture publisher polls frames t
     framesPolled: frames, patternMatches: MATCHES,
   });
   try {
+    let n = 0;
     writeSnapshot(dir, snap(50));
-    const bump = setTimeout(() => writeSnapshot(dir, snap(90)), 300);
+    const bump = setInterval(() => { n += 40; writeSnapshot(dir, snap(50 + n)); }, 100);
     const errors = await stallError(dir);
-    clearTimeout(bump);
+    clearInterval(bump);
     assert.equal(errors.length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

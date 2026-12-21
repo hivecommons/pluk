@@ -89,6 +89,8 @@ export class Subscriber extends EventEmitter {
   private lastFramesPolled: number | undefined;
   /** Total detector matches from the previous publisher snapshot read, to spot a pattern set that no longer fits the CLI. */
   private lastPatternMatches: number | undefined;
+  /** When input first advanced against a flat match total; cleared once matches rise. Drift must persist a further stall window before it counts. */
+  private driftSince: number | undefined;
   /**
    * Set when a rotation re-read found no complete line yet: the next bytes
    * that show up must go through the resume path again so the kept tail is
@@ -332,7 +334,7 @@ export class Subscriber extends EventEmitter {
    * classifier that throws (`classifyErrors`), or a broken input stream
    * (`inputErrors`) — in every case no events will flow. It also fails when
    * input keeps flowing while the total detector match count stays flat
-   * across two snapshots (a monitored CLI changed its output format, so the
+   * across snapshots for a further stall window (a monitored CLI changed its output format, so the
    * bundled patterns match nothing and the log goes silent while the
    * publisher stays fresh, live and error-free). Anything unreadable counts
    * as dead: the caller only asks after the log has already been silent for
@@ -369,7 +371,8 @@ export class Subscriber extends EventEmitter {
       // the miss count, carries the check: arbitrary tool output legitimately
       // matches no detector, so only a flat total *with* advancing input is
       // a breach. Missing counters (an older publisher) leave the previous
-      // values in place and never fire.
+      // values in place and never fire. The breach must also be sustained for
+      // a stall window, so a long tool run with unmatched output stays green.
       const matches = sumPatternMatches(snap.patternMatches);
       if (matches !== undefined) {
         const previousMatches = this.lastPatternMatches;
@@ -383,7 +386,18 @@ export class Subscriber extends EventEmitter {
         const inputAdvanced =
           (lines !== undefined && previousLines !== undefined && lines > previousLines) ||
           (frames !== undefined && previousFrames !== undefined && frames > previousFrames);
-        if (previousMatches !== undefined && matches === previousMatches && inputAdvanced) rising = true;
+        if (previousMatches !== undefined && matches !== previousMatches) {
+          this.driftSince = undefined;
+        } else if (previousMatches !== undefined && inputAdvanced) {
+          // A long tool run can emit plenty of output that matches no detector
+          // while the publisher is healthy, so a single flat interval is not
+          // proof: input must still be advancing against the flat total a
+          // full stall window after the drift was first seen (on top of the
+          // silence that got us here) before it counts.
+          const now = Date.now();
+          this.driftSince ??= now;
+          if (now - this.driftSince >= (this.stallAfterMs ?? 0)) rising = true;
+        }
       }
       return rising;
     } catch {
