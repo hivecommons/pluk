@@ -54,6 +54,14 @@ across a reset is not mistaken for transport health.
    capture or quiet session); exit 1 with a `cannot read logs dir` warning
    means the run dir is unreadable — see
    [run-dir-refused.md](run-dir-refused.md).
+   For a session without tmux (`--backend=libghostty`), the send must use the
+   run dir the session was started with, or pluk looks for it on tmux and
+   reports `can't find pane`. The socket must exist there and be yours:
+   ```sh
+   ls -l "<run-dir>/sessions/<session>.sock"
+   ```
+   `session control timed out` means its `crux-session` process is running but
+   not answering.
 3. Does the tmux server answer for the user running `pluk send`? A different
    user, or a different `TMUX_TMPDIR`, talks to a different server.
 4. Text arrived but did not run: `pluk send` types the text only. Add

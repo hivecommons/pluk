@@ -8,7 +8,9 @@ import { PLUK_EVENT_TYPES, type PlukEventType } from './event.js';
 import { listAvailableCLIs, bundledPatternsDir, getPatterns, getPatternsWithProvenance, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
 import { discoverSessionsWithStatus } from './sessions.js';
 import { resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
-import { attach, splitShellWords } from './attach.js';
+import { attach, SESSION_BACKENDS, splitShellWords } from './attach.js';
+import { controlAttach, controlHasSession } from './control.js';
+import { tmuxAttach } from './tmux.js';
 import { send } from './send.js';
 import { ANSI_GREEN, ANSI_CYAN, ANSI_DIM, ANSI_BOLD, ANSI_RESET, paintStdout } from './ansi.js';
 import { LOCAL_STATS_INTERVAL_MS, writeLocalStats } from './local-stats.js';
@@ -26,20 +28,22 @@ function usage(): void {
   console.log(`${paintStdout(ANSI_BOLD, 'pluk')} — structured events from AI agent terminal output
 
 ${paintStdout(ANSI_CYAN, 'Usage:')}
-  pluk attach <session> [--cli=claude] [--rationguard] [--rationguard-bin=<cmd>] [--rebuttal=send] [--dangerous] [--verbose] [--command=<cmd>] [--cli-args=<args>] [--run-dir=<path>] [--no-raw] [--dir=<path>] [--no-open]
+  pluk attach <session> [--cli=claude] [--rationguard] [--rationguard-bin=<cmd>] [--rebuttal=send] [--dangerous] [--verbose] [--command=<cmd>] [--cli-args=<args>] [--run-dir=<path>] [--no-raw] [--dir=<path>] [--no-open] [--backend=tmux|libghostty]
+  pluk open <session> [--run-dir=<path>]
   pluk sessions [--run-dir=<path>] [--json]
   pluk subscribe <session> [--run-dir=<path>] [--filter=type1,type2] [--from-beginning] [--verbose] [--diagnostics[=secs]] [--stall-after=<secs>] [--exit-on-gap]
   pluk watch <session> [--cli=claude] [--filter=type1,type2] [--include-raw] [--capture[=ms]] [--diagnostics[=secs]] [--patterns-dir=<dir>] [--pane=<pane>] [--run-dir=<path>]
-  pluk send <session> [--session=<session>] --text="<text>" [--enter] [--literal]
+  pluk send <session> [--session=<session>] --text="<text>" [--enter] [--literal] [--run-dir=<path>]
   pluk patterns [--cli=claude] [--patterns-dir=<dir>]
   pluk version
 
 ${paintStdout(ANSI_CYAN, 'Commands:')}
-  attach      Create tmux session, start AI CLI, wire pluk + rationguard
+  attach      Create tmux (or libghostty) session, start AI CLI, wire pluk + rationguard
+  open        Connect this terminal to a running session (C-b d detaches)
   sessions    List active pluk-monitored sessions
   subscribe   Tail a pluk JSONL log file (from pluk watch or any other publisher)
-  watch       Classify stdin line-by-line, or poll whole tmux frames (--capture)
-  send        Send text to a tmux session (inject rebuttals, commands)
+  watch       Classify stdin line-by-line, or poll whole rendered frames (--capture)
+  send        Send text to a session (inject rebuttals, commands)
   patterns    Show loaded patterns for a CLI
   version     Print version
   --help, -h  Show this usage (also works after a subcommand)
@@ -256,13 +260,14 @@ function cmdWatch(args: string[]): void {
     includeRaw: flags['include-raw'] === 'true' || noPatternSet,
     mode: capture ? 'capture' : 'stream',
     pane: flags['pane'],
+    runDir: flags['run-dir'],
     captureIntervalMs,
     // A capture watcher that can no longer poll tmux is a dead pipeline with
     // a live pid: report it once and exit 1 so a supervisor — or an operator
     // reading the runbook — sees the dependency failure instead of a healthy
     // quiet session (#570).
     onCaptureFailureExit() {
-      log('error', `tmux capture-pane has failed continuously (${CAPTURE_FAILURE_EXIT_COUNT} polls in a row or ${Math.round(CAPTURE_FAILURE_EXIT_MS / 1000)}s, whichever comes first) — the pane or tmux server is gone, so no events can flow; exiting (see runbooks/session-monitoring-failure.md)`);
+      log('error', `capture-pane has failed continuously (${CAPTURE_FAILURE_EXIT_COUNT} polls in a row or ${Math.round(CAPTURE_FAILURE_EXIT_MS / 1000)}s, whichever comes first) — the pane, its session or the tmux server is gone, so no events can flow; exiting (see runbooks/session-monitoring-failure.md)`);
       process.exit(1);
     },
     outputErrors,
@@ -391,6 +396,12 @@ function cmdAttach(args: string[]): void {
     }
   }
 
+  const backend = flags['backend'];
+  if (backend !== undefined && !(SESSION_BACKENDS as readonly string[]).includes(backend)) {
+    log('error', `--backend must be one of: ${SESSION_BACKENDS.join(', ')}`);
+    process.exit(2);
+  }
+
   if (flags['rationguard'] !== 'true') {
     for (const flag of ['rebuttal', 'rationguard-bin']) {
       if (flags[flag] !== undefined) {
@@ -413,7 +424,27 @@ function cmdAttach(args: string[]): void {
     verbose: flags['verbose'] === 'true',
     dangerouslySkipPermissions: flags['dangerous'] === 'true',
     rationguardBin: flags['rationguard-bin'],
+    backend,
   });
+}
+
+function cmdOpen(args: string[]): void {
+  const { positional, flags } = parseArgs(args, COMMAND_FLAGS['open']!, 'open');
+  const session = positional[0];
+  if (!session) {
+    log('error', `session name is required`);
+    log('info', '  pluk open <session>', '');
+    process.exit(1);
+  }
+  try {
+    if (controlHasSession(session, flags['run-dir'])) controlAttach(session, flags['run-dir']);
+    else tmuxAttach(session);
+  } catch (err) {
+    // The client already printed why on this terminal; pass its status on.
+    const { status } = err as { status?: number | null };
+    if (typeof status === 'number') process.exit(status);
+    throw err;
+  }
 }
 
 function cmdSessions(args: string[]): void {
@@ -426,7 +457,7 @@ function cmdSessions(args: string[]): void {
   // and exits 1 instead of printing the healthy empty-fleet message. A missing
   // logs dir (nothing attached under this run dir yet) still exits 0.
   if (tmuxError && sessions.length > 0) {
-    log('warn', `tmux list-sessions failed (${tmuxError}); every session shows as not tmux-alive (○)`);
+    log('warn', `tmux list-sessions failed (${tmuxError}); every session on tmux shows as not alive (○)`);
   }
 
   if (flags['json'] === 'true') {
@@ -544,6 +575,7 @@ function cmdSend(args: string[]): void {
       text,
       enter: flags['enter'] === 'true',
       literal: flags['literal'] === 'true',
+      runDir: flags['run-dir'],
     });
   } catch (err) {
     log('error', `failed to send to session "${session}": ${(err as Error).message}`);
@@ -595,6 +627,9 @@ function main(): void {
     switch (command) {
       case 'attach':
         cmdAttach(rest);
+        break;
+      case 'open':
+        cmdOpen(rest);
         break;
       case 'sessions':
       case 'ls':

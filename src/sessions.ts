@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEvent, type PlukEvent } from './event.js';
+import { controlSessions } from './control.js';
+import type { ControlReply } from './control-protocol.js';
 import { resolveRunDir } from './run-dir.js';
 import { tmuxListSessionNames, tmuxPanePipeActive } from './tmux.js';
 import { LOCAL_STATS_INTERVAL_MS, readLocalStatsUpdatedAt } from './local-stats.js';
@@ -22,7 +24,10 @@ export interface SessionInfo {
   lastActivityAgo: string;
   eventCount: number;
   logFile: string;
+  /** Whether the session is running, on tmux or behind a control socket (the name predates the latter). */
   tmuxAlive: boolean;
+  /** What hosts the running session: `tmux`, or the backend its control socket reports (`libghostty`). Absent when it is not running. */
+  backend?: string;
   /** Whether a pipe-pane is open on the session (false when tmux is not alive or cannot answer). */
   panePiped: boolean;
   /**
@@ -61,7 +66,8 @@ export interface SessionDiscovery {
   logsDirError?: string;
   /**
    * `tmux list-sessions` failed (tmux missing or the server down), so every
-   * session reads as not tmux-alive. The session list itself is still valid.
+   * session without a live control socket reads as not alive. Not set when
+   * there is no such session. The session list itself is still valid.
    */
   tmuxError?: string;
 }
@@ -160,7 +166,15 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
     };
   }
 
-  const { sessions: tmuxSessions, error: tmuxError } = getTmuxSessions();
+  let controlled = new Map<string, ControlReply>();
+  try {
+    controlled = controlSessions(files.map(f => f.replace('.jsonl', '')), runDir);
+  } catch {
+    // The client process failed as a whole: fall back to what tmux knows.
+  }
+  // tmux being absent is no fault when nothing here needs it.
+  const needsTmux = controlled.size === 0 || controlled.size < files.length;
+  const { sessions: tmuxSessions, error: tmuxError } = needsTmux ? getTmuxSessions() : { sessions: new Set<string>(), error: undefined };
   const results: SessionInfo[] = [];
   // The shared snapshot is rewritten by every watcher in the run dir, so its
   // freshness only proves some watcher is alive; each row is judged on the
@@ -177,8 +191,10 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
     const session = sanitizeField(file.replace('.jsonl', ''));
     const filePath = join(logsDir, file);
     const events = readLastEvents(filePath, MAX_TAIL_EVENTS);
-    const tmuxAlive = tmuxSessions.has(session);
-    const panePiped = tmuxAlive && isPanePiped(session);
+    const control = controlled.get(session);
+    const tmuxAlive = control !== undefined || tmuxSessions.has(session);
+    const panePiped = control ? control.piped === true : tmuxAlive && isPanePiped(session);
+    const backend = control ? { backend: control.backend ?? 'unknown' } : tmuxAlive ? { backend: 'tmux' } : {};
     const monitoring = !tmuxAlive ? 'dead' : !panePiped ? 'no-pipe' : watchFreshFor(session) ? 'ok' : 'stale';
 
     if (events.length === 0) {
@@ -194,6 +210,7 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
         eventCount: 0,
         logFile: filePath,
         tmuxAlive,
+        ...backend,
         panePiped,
         monitoring,
       });
@@ -226,6 +243,7 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
       eventCount: countEvents(filePath),
       logFile: filePath,
       tmuxAlive,
+      ...backend,
       panePiped,
       monitoring,
     });

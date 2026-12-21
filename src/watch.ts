@@ -1,6 +1,7 @@
 import { Classifier, STATE_DEBOUNCE_SECONDS, stripANSI } from './classifier.js';
 import { PATTERN_KEYS, type PatternId, type PatternSet, type PatternWarning, getPatterns } from './patterns.js';
 import { type PlukEvent, type PlukEventType } from './event.js';
+import { controlCapture, hasControlSocket } from './control.js';
 import { createInterface } from 'node:readline';
 import { type Readable } from 'node:stream';
 import { MAX_INTERVAL_MS } from './diagnostics.js';
@@ -94,7 +95,8 @@ export interface WatchOptions {
   includeRaw?: boolean;
   /**
    * 'stream' (default): classify stdin line-by-line (pipe-pane).
-   * 'capture': poll `tmux capture-pane -p` and classify each whole rendered
+   * 'capture': poll `tmux capture-pane -p` (or, unless `pane` is set, the
+   * session's control socket when it has one) and classify each whole rendered
    * frame at once (state_change, plus raw_output per changed frame with
    * includeRaw). Frame classification is order-immune
    * and also covers TUIs whose pipe-pane byte stream carries no line feeds.
@@ -102,6 +104,8 @@ export interface WatchOptions {
   mode?: 'stream' | 'capture';
   /** tmux pane target for capture mode; defaults to the session name. */
   pane?: string;
+  /** Run dir holding the session's control socket, for capture mode. */
+  runDir?: string;
   /** Poll interval for capture mode in milliseconds (default 1000). */
   captureIntervalMs?: number;
   /** Capture mode only: consecutive failed polls that end the watcher (default {@link CAPTURE_FAILURE_EXIT_COUNT}). */
@@ -190,36 +194,30 @@ export function watch(opts: WatchOptions): WatchHandle {
     let consecutiveFailures = 0;
     let failureRunStartedAt: number | undefined;
 
-    const timer = setInterval(() => {
-      stats.framesPolled++;
-      let frame: string;
-      try {
-        // A hung tmux server makes this throw ETIMEDOUT, counted below as a capture failure.
-        frame = tmuxCapturePane(target);
-      } catch {
-        // Pane may be gone or tmux unavailable — keep polling quietly, but
-        // count it so --diagnostics can tell a quiet pane from a dead one.
-        stats.captureFailures++;
-        consecutiveFailures++;
-        if (failureRunStartedAt === undefined) failureRunStartedAt = Date.now();
-        // A capture-mode watcher exists only to poll tmux. Once that
-        // dependency has failed continuously for the exit bound, no event can
-        // ever flow again, yet the process would keep rewriting a fresh,
-        // alive-looking stats/watch.json — every stated objective green while
-        // the pipeline is dead (#570). Stop polling instead (stream mode ends
-        // the same way at EOF) so freshness, the pid check and --stall-after
-        // can do their job.
-        if (consecutiveFailures >= exitCount || Date.now() - failureRunStartedAt >= exitMs) {
-          clearInterval(timer);
-          try {
-            opts.onCaptureFailureExit?.();
-          } catch {
-            // A throwing exit callback must not crash the host process.
-          }
+    const onCaptureFailure = (): void => {
+      // Pane may be gone or tmux unavailable — keep polling quietly, but
+      // count it so --diagnostics can tell a quiet pane from a dead one.
+      stats.captureFailures++;
+      consecutiveFailures++;
+      if (failureRunStartedAt === undefined) failureRunStartedAt = Date.now();
+      // A capture-mode watcher exists only to poll tmux. Once that
+      // dependency has failed continuously for the exit bound, no event can
+      // ever flow again, yet the process would keep rewriting a fresh,
+      // alive-looking stats/watch.json — every stated objective green while
+      // the pipeline is dead (#570). Stop polling instead (stream mode ends
+      // the same way at EOF) so freshness, the pid check and --stall-after
+      // can do their job.
+      if (consecutiveFailures >= exitCount || Date.now() - failureRunStartedAt >= exitMs) {
+        clearInterval(timer);
+        try {
+          opts.onCaptureFailureExit?.();
+        } catch {
+          // A throwing exit callback must not crash the host process.
         }
-        return;
       }
-      // tmux answered: only capture failures count toward the exit bound.
+    };
+    const onFrame = (frame: string): void => {
+      // The host answered: only capture failures count toward the exit bound.
       consecutiveFailures = 0;
       failureRunStartedAt = undefined;
       try {
@@ -243,10 +241,35 @@ export function watch(opts: WatchOptions): WatchHandle {
         // --diagnostics see) without feeding captureFailures or the exit bound.
         stats.classifyErrors++;
       }
+    };
+
+    let stopped = false;
+    let polling = false;
+    const timer = setInterval(() => {
+      if (polling) return; // the previous control request is still open
+      stats.framesPolled++;
+      // Checked on every poll: the session may start after the watcher.
+      if (opts.pane === undefined && hasControlSocket(opts.session, opts.runDir)) {
+        polling = true;
+        void controlCapture(opts.session, opts.runDir)
+          .then(frame => { if (!stopped) onFrame(frame); }, () => { if (!stopped) onCaptureFailure(); })
+          .finally(() => { polling = false; });
+        return;
+      }
+      let frame: string;
+      try {
+        // A hung tmux server makes this throw ETIMEDOUT, counted as a capture failure.
+        frame = tmuxCapturePane(target);
+      } catch {
+        onCaptureFailure();
+        return;
+      }
+      onFrame(frame);
     }, intervalMs);
 
     return {
       stop() {
+        stopped = true;
         clearInterval(timer);
       },
       stats: snapshot,
