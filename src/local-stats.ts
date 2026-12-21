@@ -18,9 +18,15 @@ import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSe
  * an attribution key, not a counter label, and
  * the session name is already a path segment of `logs/<session>.jsonl` in the
  * same private run dir, so it adds no new exposure.
+ *
+ * `classify` is the session-less watch pipe (`pluk-classify`): it has no
+ * session and no log file, so it publishes only the shared
+ * `stats/classify.json`. It must never publish `stats/watch.json`: that file
+ * is the freshness fallback for session'd watchers, and a session-less writer
+ * would keep it fresh while a real watcher is dead (#643).
  */
 export function writeLocalStats(
-  command: 'watch' | 'send' | 'subscribe',
+  command: 'watch' | 'send' | 'subscribe' | 'classify',
   counters: object,
   runDir?: string,
   session?: string,
