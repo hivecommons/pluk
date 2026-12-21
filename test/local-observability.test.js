@@ -399,12 +399,16 @@ test('a failed send snapshot write warns on stderr and the next write carries th
   const blocked = join(dir, 'blocked');
   writeFileSync(blocked, 'not a directory');
   const output = t.mock.method(console, 'error', () => {});
+  // statsWriteFailures is process-wide, so earlier tests that blocked a write
+  // already moved it; assert the delta, not an absolute count.
+  runWithSendStats(['send-keys', '-t', '=s:', 'Enter'], () => {}, dir);
+  const before = JSON.parse(readFileSync(join(dir, 'stats', 'send.json'), 'utf8')).statsWriteFailures;
   runWithSendStats(['send-keys', '-t', '=s:', 'Enter'], () => {}, blocked);
   assert.ok(output.mock.calls.some(call => String(call.arguments[0]).includes('stats/send.json')),
     'no stderr warning for the failed snapshot write');
   runWithSendStats(['send-keys', '-t', '=s:', 'Enter'], () => {}, dir);
   const snapshot = JSON.parse(readFileSync(join(dir, 'stats', 'send.json'), 'utf8'));
-  assert.equal(snapshot.statsWriteFailures, 1);
+  assert.equal(snapshot.statsWriteFailures, before + 1);
 });
 
 test('pluk send still succeeds and warns on stderr when the snapshot cannot be written', t => {
