@@ -182,8 +182,8 @@ test('watch with an unreachable run dir path stays silent: that is not a guard r
     return;
   }
   const base = mkdtempSync(join(tmpdir(), 'pluk-watch-eacces-'));
+  const parent = join(base, 'noaccess');
   try {
-    const parent = join(base, 'noaccess');
     mkdirSync(parent);
     chmodSync(parent, 0o000);
     const { code, stderr } = run(
@@ -194,6 +194,8 @@ test('watch with an unreachable run dir path stays silent: that is not a guard r
     assert.equal(code, 0);
     assert.doesNotMatch(stderr, /Refusing to use/);
   } finally {
+    // Restore access first: rmSync cannot remove a 000 dir's contents (EACCES/ENOTEMPTY).
+    chmodSync(parent, 0o700);
     rmSync(base, { recursive: true, force: true });
   }
 });
