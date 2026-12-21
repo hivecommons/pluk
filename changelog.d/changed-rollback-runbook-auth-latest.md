@@ -1,1 +1,0 @@
-- The release rollback runbook now says the npm deprecate and dist-tag steps need an npm maintainer login (Trusted Publishing only covers `npm publish`) and moves the GitHub release `Latest` badge back to the last good version.

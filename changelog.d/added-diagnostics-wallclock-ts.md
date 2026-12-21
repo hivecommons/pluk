@@ -1,1 +1,0 @@
-- `--diagnostics` health lines and `PLUK_LOG_FORMAT=json` stderr diagnostics now carry a `ts` field (ISO 8601 wall-clock time, the same format as events), so a redirected stderr stream can be aligned with an incident timeline.
