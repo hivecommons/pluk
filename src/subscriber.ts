@@ -21,12 +21,16 @@ const SNAPSHOT_STALE_REASON = 'stale or missing stats/watch.json';
 const PATTERN_DRIFT_REASON = 'input is flowing but no pattern matches — the monitored CLI output format may have drifted';
 const SNAPSHOT_NO_PID_REASON = 'stats/watch.json has no pid';
 /**
- * Failed capture polls, accumulated since the stall began, before a rising
- * `captureFailures` counts as a dead publisher. A lone failed poll (tmux
- * hiccup) on a healthy watcher must not end the subscription; a watcher that
- * truly cannot read its pane fails every poll and crosses this within seconds.
+ * Failed capture polls in an unbroken run before `captureFailures` counts as a
+ * dead publisher. The run only grows across snapshot reads in which nearly
+ * every polled frame failed ({@link CAPTURE_FAILURE_RATIO}) and resets as soon
+ * as a read shows the watcher polling successfully, so scattered transient
+ * failures over a long idle window never add up; a watcher that truly cannot
+ * read its pane fails every poll and crosses this within seconds.
  */
 const CAPTURE_FAILURE_RISE_MIN = 10;
+/** Share of the polls between two snapshot reads that must have failed for the interval to extend the failure run. */
+const CAPTURE_FAILURE_RATIO = 0.9;
 /**
  * Watcher health counters whose steady rise means no events can flow even
  * though the watcher process itself stays alive: its tmux capture keeps
@@ -111,8 +115,10 @@ export class Subscriber extends EventEmitter {
   private driftSince: number | undefined;
   /** `updated_at` of the last snapshot the drift check judged, so a re-read of the same snapshot is not mistaken for idle input. */
   private lastSnapshotAt: number | undefined;
-  /** `captureFailures` at the first read of the current stall window; cleared whenever data arrives. */
-  private captureFailuresBaseline: number | undefined;
+  /** Failed polls in the current unbroken run of all-failing snapshot intervals; reset by a healthy interval or by data arriving. */
+  private captureFailureRun = 0;
+  /** `framesPolled` from the previous snapshot read, to turn the `captureFailures` delta into a failure rate. */
+  private lastFramesPolled: number | undefined;
   /**
    * Set when a rotation re-read found no complete line yet: the next bytes
    * that show up must go through the resume path again so the kept tail is
@@ -259,7 +265,8 @@ export class Subscriber extends EventEmitter {
         // failure baseline so old, recovered failures never count toward a
         // later stall.
         this.lastPublisherCounters = {};
-        this.captureFailuresBaseline = undefined;
+        this.captureFailureRun = 0;
+        this.lastFramesPolled = undefined;
 
         if (this.resumePending) {
           ({ position, partial, decoder } = await this.resumeAfterRotation(fh));
@@ -394,6 +401,7 @@ export class Subscriber extends EventEmitter {
         pid?: unknown;
         updated_at?: unknown;
         linesSeen?: unknown;
+        framesPolled?: unknown;
         patternMatches?: unknown;
       } & Partial<Record<PublisherHealthCounter, unknown>>;
       const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
@@ -410,10 +418,25 @@ export class Subscriber extends EventEmitter {
         if (typeof value !== 'number') continue;
         const previous = this.lastPublisherCounters[key];
         this.lastPublisherCounters[key] = value;
-        if (key === 'captureFailures') this.captureFailuresBaseline ??= value;
+        if (key === 'captureFailures') {
+          // Judge the failure rate per interval, not a running total: only an
+          // unbroken run of (nearly) all-failing intervals is a dead pane.
+          const frames = typeof snap.framesPolled === 'number' ? snap.framesPolled : undefined;
+          const previousFrames = this.lastFramesPolled;
+          this.lastFramesPolled = frames;
+          if (previous !== undefined) {
+            const failed = value - previous;
+            const polled = frames !== undefined && previousFrames !== undefined ? frames - previousFrames : undefined;
+            if (failed > 0) {
+              if (polled === undefined || failed >= polled * CAPTURE_FAILURE_RATIO) this.captureFailureRun += failed;
+              else this.captureFailureRun = 0;
+            } else if (polled !== undefined && polled > 0) {
+              this.captureFailureRun = 0;
+            }
+          }
+          if (this.captureFailureRun < CAPTURE_FAILURE_RISE_MIN) continue;
+        }
         if (previous === undefined || value <= previous || rising !== null) continue;
-        // A lone failed capture poll is a tmux hiccup, not a dead pane.
-        if (key === 'captureFailures' && value - this.captureFailuresBaseline! < CAPTURE_FAILURE_RISE_MIN) continue;
         rising = `${key} still rising in stats/watch.json — ${RISING_REASONS[key]}`;
       }
       // Pattern drift: input advances between two snapshots while the total

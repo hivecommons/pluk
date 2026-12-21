@@ -176,7 +176,7 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `watch` | `--patterns-dir=<dir>` | Load pattern files from this directory; a missing or unreadable `<cli>.patterns` is reported once on stderr and the bundled set is used |
 | `patterns` | `--patterns-dir=<dir>` | Show the patterns loaded from this directory (same lookup and stderr warning as `watch`) |
 | `subscribe` | `--from-beginning` | Replay the existing log from the start instead of only new lines |
-| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy (`stats/watch.json` older than 60 s, missing, its `pid` not running, its `captureFailures` still rising and up by at least 10 since the stall began — a capture-mode watcher that can no longer read its pane — or its `emitErrors`, `classifyErrors` or `inputErrors` rising between reads — a watcher discarding its input, classified events or sink writes — or input that matches no pattern — a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted; stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it), or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
+| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy (`stats/watch.json` older than 60 s, missing, its `pid` not running, its `captureFailures` still rising, with at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count — a capture-mode watcher that can no longer read its pane — or its `emitErrors`, `classifyErrors` or `inputErrors` rising between reads — a watcher discarding its input, classified events or sink writes — or input that matches no pattern — a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted; stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it), or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
 | `sessions` | `--json` | Print the session list as JSON instead of a table |
@@ -187,8 +187,10 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 <summary>Operator reference: counters and diagnostics intervals</summary>
 
 `pluk watch` and `pluk subscribe` deliberately swallow input errors and
-malformed log lines so the pipe-pane process never dies, and `pluk subscribe`
-likewise rides out capture-pane failures. `pluk watch --capture` tolerates
+malformed log lines so the pipe-pane process never dies. `pluk subscribe`
+only tails the JSONL log and never runs `capture-pane` itself; with
+`--stall-after` it detects a capture-mode watcher that cannot read its pane.
+`pluk watch --capture` tolerates
 failed polls only up to a bound: after 60 consecutive failures or 60 s of
 continuous failure it exits 1, so supervisors should treat that exit as a tmux
 dependency failure and restart it. To
@@ -314,6 +316,22 @@ const watcher = watch({
       console.warn('Rate limited!', event.data.message);
     }
   },
+});
+
+// Capture mode (mode: 'capture') polls tmux capture-pane and stops itself
+// after sustained failures: `captureFailureExitCount` consecutive failed polls
+// (default CAPTURE_FAILURE_EXIT_COUNT = 60) or `captureFailureExitMs` of
+// continuous failure (default CAPTURE_FAILURE_EXIT_MS = 60000). Both constants
+// are exported. The watcher then stops silently unless you pass
+// `onCaptureFailureExit`, so set it to restart or alert.
+const captureWatcher = watch({
+  session: 'my-agent',
+  cli: 'claude',
+  mode: 'capture',
+  captureFailureExitCount: 60,   // optional
+  captureFailureExitMs: 60_000,  // optional
+  onCaptureFailureExit: () => console.error('tmux pane unreadable; watcher stopped'),
+  onEvent(event) { console.log(event.type); },
 });
 ```
 
