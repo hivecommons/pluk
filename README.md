@@ -126,7 +126,7 @@ tmux attach -t my-agent
 |----------|---------|---------------|
 | `PLUK_RUN_DIR` | `$XDG_RUNTIME_DIR/pluk`, else `<tmpdir>/pluk-<uid>` | Directory for session metadata and JSONL event logs |
 | `PLUK_LOG_MAX_BYTES` | `10485760` (10 MiB) | Positive integer byte cap for a session's event log: once exceeded, the log is trimmed to the newest lines that fit under it |
-| `PLUK_LOG_FORMAT` | `text` | Set exactly `json` for one `{"level":"info","message":"..."}` JSON object per pluk stderr diagnostic; other values retain human-readable text. `--diagnostics` health summaries keep their existing JSON schema |
+| `PLUK_LOG_FORMAT` | `text` | Set exactly `json` for one `{"ts":"...","level":"info","message":"..."}` JSON object per pluk stderr diagnostic (`ts` is ISO 8601 wall-clock time, so a redirected log can be aligned with an incident timeline); other values retain human-readable text. `--diagnostics` health summaries are always JSON and unaffected by this variable |
 | `PLUK_LOG_KEEP_LINES` | `5000` | Positive integer; keep up to this many trailing lines across rotation, within the `PLUK_LOG_MAX_BYTES` cap |
 | `PLUK_RATIONGUARD_BIN` | *(unset)* | Rationguard command for `pluk attach --rationguard` when it is not on `PATH`; same as `--rationguard-bin` |
 | `NO_COLOR` | *(unset)* | When set, `pluk --help`, `pluk sessions`, `pluk patterns` and all stderr diagnostics are written without ANSI colour codes even on a TTY (colour is already off when the stream is not a TTY) |
@@ -200,11 +200,13 @@ It writes one JSON line per period, plus a final one on exit, to **stderr** —
 stdout stays pure event JSONL:
 
 ```json
-{"pluk_diagnostics":1,"command":"watch","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"eventsFiltered":4}
+{"pluk_diagnostics":1,"command":"watch","ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"eventsFiltered":4}
 ```
 
 Only fixed counter categories are reported — never the session name, raw
 terminal output or any other user-provided value — and nothing is sent off-box.
+Each line also carries `ts`, the ISO 8601 wall-clock time it was written, so a
+redirected stderr stream can be aligned with an incident timeline.
 For `subscribe`, `logRotations` counts resumes after an in-place log rotation
 and `rotationGaps` counts the ones where the last delivered line had already
 been rotated away, so lines in between were never delivered.
