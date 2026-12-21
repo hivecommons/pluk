@@ -50,7 +50,11 @@ test('log JSON escapes multiline messages and has the same schema for every leve
   });
   const output = t.mock.method(console, 'error', () => {});
   for (const level of ['info', 'warn', 'error']) log(level, 'hello\n"world"\x1b', '[custom]');
-  assert.deepEqual(output.mock.calls.map(call => JSON.parse(call.arguments[0])),
+  assert.deepEqual(output.mock.calls.map(call => {
+    const { ts, ...rest } = JSON.parse(call.arguments[0]);
+    assert.match(ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, 'JSON log lines carry a wall-clock ts (#606)');
+    return rest;
+  }),
     ['info', 'warn', 'error'].map(level => ({ level, message: 'hello\n"world"\x1b' })));
   assert.ok(output.mock.calls.every(call => !call.arguments[0].includes('\x1b')));
 });
@@ -82,7 +86,7 @@ for (const args of [
     const lines = parseLines(result.stderr);
     assert.ok(lines.length > 0);
     assert.equal(lines[0].level, 'error');
-    assert.ok(lines.every(line => Object.keys(line).sort().join(',') === 'level,message'));
+    assert.ok(lines.every(line => Object.keys(line).sort().join(',') === 'level,message,ts'));
     if (args[0] === 'bogus-command') assert.match(lines[0].message, /Unknown command: bogus-command/);
   });
 }
