@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 - `pluk subscribe --stall-after=<secs>` exits 1 when the log goes silent and the publisher's `stats/watch.json` is stale or its pid is not running. The monitoring runbook now states freshness and delivery objectives.
 - `pluk watch <session>` now reports `logRotations` and `logRotationFailures` in `<run-dir>/stats/watch.json`, so a session log that can no longer be rotated (and grows without bound) is visible without stderr noise.
 - `--diagnostics` health lines and `PLUK_LOG_FORMAT=json` stderr diagnostics now carry a `ts` field (ISO 8601 wall-clock time, the same format as events), so a redirected stderr stream can be aligned with an incident timeline.
+- `pluk subscribe` now publishes an always-on `<run-dir>/stats/subscribe.json` snapshot of its health counters (`linesRead`, `malformedLines`, `logRotations`, `rotationGaps`) initially, every 30 seconds and on exit, so a running subscriber can be inspected without restarting it with `--diagnostics`.
 
 ### Changed
 
@@ -27,6 +28,7 @@ All notable changes to this project are documented in this file.
 - `pluk send` now fails with `ETIMEDOUT` after 5 s instead of hanging when the tmux server is wedged, and `pluk subscribe --stall-after` now treats a capture-mode publisher whose `captureFailures` keeps rising as dead.
 - `pluk subscribe --stall-after` now treats a rising `classifyErrors` or `inputErrors` in `stats/watch.json` (a publisher whose classifier keeps throwing, or whose input stream keeps erroring, so lines are dropped before becoming events) as a dead publisher, and the session-monitoring runbook lists input and classification health as an objective.
 - `pluk subscribe --stall-after` now treats a rising `emitErrors` in `stats/watch.json` (a publisher whose event sink keeps throwing) as a dead publisher, and the session-monitoring runbook lists sink delivery as an objective.
+- `pluk subscribe --stall-after` now treats a publisher whose input keeps flowing while its total `patternMatches` stays flat across snapshots for a further full stall window — a monitored CLI changed its output format, so the classifier runs but no bundled pattern matches — as a dead publisher, and the session-monitoring runbook lists classification coverage as an objective.
 - `pluk subscribe` now reads a log that did not exist when it started from the first line, so events written before it noticed the file are no longer dropped.
 - `pluk subscribe` now exits cleanly (status 0) when its stdout reader goes away, for example `pluk subscribe s | head -n1`, instead of crashing with an unhandled `write EPIPE` stack trace.
 - `subscribe()` no longer crashes the host process when the log file never appears and no `'error'` listener is attached; the error is logged instead.
