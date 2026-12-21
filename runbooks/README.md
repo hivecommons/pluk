@@ -9,6 +9,7 @@ Start here when something is wrong with a pluk release or a monitored session.
 | `pluk subscribe` / `pluk watch` goes quiet for a session that should be active | [session-monitoring-failure.md](session-monitoring-failure.md) |
 | `pluk attach` fails, or the session is not captured / the rationguard watcher is missing | [attach-failure.md](attach-failure.md) |
 | pluk reports `Refusing to use ...` (run dir or log ownership/symlink) or `Unsafe session name` | [run-dir-refused.md](run-dir-refused.md) |
+| The run dir grows without bound in session count; `pluk sessions` is slow or lists long-dead sessions | [run-dir-growth.md](run-dir-growth.md) |
 | `pluk send` fails, or injected text / rebuttals never reach the agent | [send-failure.md](send-failure.md) |
 | A `pull_request_target` workflow (`pr-verifier`, `greetings`, `ai-fix`, `copilot-automation`) ends in `startup_failure` with no jobs | [pr-target-startup-failure.md](pr-target-startup-failure.md) |
 | After any incident that reached users | [postmortem-template.md](postmortem-template.md) |

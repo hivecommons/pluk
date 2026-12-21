@@ -1,0 +1,3 @@
+- `pluk clean --older-than=<days>` prunes the event logs of ended sessions once their mtime is past the retention age (default age from `PLUK_LOG_RETENTION_DAYS`); a session still alive in tmux is never pruned, `--dry-run` previews the sweep, and `--json` reports pruned/kept/failed for schedulers. Exit 1 signals logs that could not be removed, exit 2 a missing or invalid age.
+- `pluk sessions --active` lists only sessions whose tmux session still exists, skipping ended sessions' logs without reading them.
+- New [run dir growth runbook](runbooks/run-dir-growth.md) covers the accumulation failure mode, the retention mechanism and scheduling it from cron or a container entrypoint.
