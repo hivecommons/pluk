@@ -18,7 +18,7 @@ signals pluk already emits. A breach means open this runbook.
 | Publisher freshness | Age of `updated_at` in `<run-dir>/stats/watch.json` | Under 60 s. The file is rewritten every 30 s (`LOG_ROTATE_CHECK_INTERVAL_MS`), so 60 s is two missed writes |
 | Publisher liveness | `pid` in `stats/watch.json` is running | Always while a session is attached |
 | Capture health | `captureFailures` in `stats/watch.json` (watch `--capture`) | Flat while `framesPolled` advances; `--stall-after` treats a rising count as a dead publisher |
-| Classification coverage | Total `patternMatches` in `stats/watch.json` (sum across detectors) | Advances whenever `linesSeen` / `framesPolled` advances; a flat total while input advances over the objective period is a breach — zero detector hits while input keeps flowing, with rising `classifierMisses` as corroboration. `--stall-after` treats it as a dead publisher once the flat total has persisted a further full stall window beyond the silence, so a long tool run with unmatched output does not trip it. The match total, not the miss count, carries the objective: arbitrary tool output legitimately matches no detector, so only a flat total *with* advancing input is a breach |
+| Classification coverage | Total `patternMatches` in `stats/watch.json` (sum across detectors) | Advances whenever `linesSeen` / `framesPolled` advances; a flat total while input advances over the objective period is a breach - zero detector hits while input keeps flowing, with rising `classifierMisses` as corroboration. `--stall-after` treats it as a dead publisher once the flat total has persisted a further full stall window beyond the silence, so a long tool run with unmatched output does not trip it. The match total, not the miss count, carries the objective: arbitrary tool output legitimately matches no detector, so only a flat total *with* advancing input is a breach |
 | Sink delivery | `emitErrors` in `stats/watch.json` | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Input and classification health | `classifyErrors` and `inputErrors` in `stats/watch.json` (watch, stream mode) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
@@ -61,7 +61,7 @@ delivery completeness (`rotationGaps`) or log writability
    | --- | --- |
    | `captureFailures` rising with `framesPolled` (watch `--capture`) | Pane gone, wrong `--pane`, tmux unreachable, or tmux server wedged (accepts the socket but `capture-pane` exceeds the 5 s query timeout, surfacing as `ETIMEDOUT`); time `tmux list-sessions` and restart the tmux server if it takes more than a few seconds |
    | `framesPolled` = 0 (watch `--capture`) | Watcher not polling; check the `--capture` interval and restart |
-   | `eventsEmitted` = 0 while `linesSeen` / `framesPolled` rises | Input arrives but nothing classifies, or all events are filtered; if `eventsFiltered` also rises, review `--filter`, else no pattern matches this CLI (`pluk patterns --cli=<cli>`) — a flat `patternMatches` total while input advances is the classification coverage objective (see Objectives) |
+   | `eventsEmitted` = 0 while `linesSeen` / `framesPolled` rises | Input arrives but nothing classifies, or all events are filtered; if `eventsFiltered` also rises, review `--filter`, else no pattern matches this CLI (`pluk patterns --cli=<cli>`) - a flat `patternMatches` total while input advances is the classification coverage objective (see Objectives) |
    | `classifyErrors`, `inputErrors` (watch) | Malformed input or a broken input stream |
    | `emitErrors` (watch) | The event sink threw; events were classified but not delivered |
    | `eventsFiltered` | `--filter` is dropping the types you expect |
@@ -77,7 +77,7 @@ delivery completeness (`rotationGaps`) or log writability
    cat "<run-dir>/stats/watch.json"; kill -0 "$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "<run-dir>/stats/watch.json")" && echo alive
    ```
    `classifierMisses` rising with `patternMatches` flat means lines arrive but no
-   pattern fits this CLI (`pluk patterns --cli=<cli>`) — the classification
+   pattern fits this CLI (`pluk patterns --cli=<cli>`) - the classification
    coverage objective breach (see Objectives); `--stall-after` exits 1 for it.
    `logRotationFailures`
    above 0 means the session log could not be rotated (often an unwritable

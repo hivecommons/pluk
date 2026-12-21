@@ -332,7 +332,7 @@ export class Subscriber extends EventEmitter {
    * rising: a capture watcher that can no longer see its pane
    * (`captureFailures`), an event sink that throws (`emitErrors`), a
    * classifier that throws (`classifyErrors`), or a broken input stream
-   * (`inputErrors`) — in every case no events will flow. It also fails when
+   * (`inputErrors`) - in every case no events will flow. It also fails when
    * input keeps flowing while the total detector match count stays flat
    * across snapshots for a further stall window (a monitored CLI changed its output format, so the
    * bundled patterns match nothing and the log goes silent while the
@@ -366,7 +366,7 @@ export class Subscriber extends EventEmitter {
         if (previous !== undefined && value > previous) rising = true;
       }
       // Pattern drift: input advances between two snapshots while the total
-      // match count does not — the classifier runs fine but no pattern fits
+      // match count does not - the classifier runs fine but no pattern fits
       // this CLI any more, so no event will ever flow. The match total, not
       // the miss count, carries the check: arbitrary tool output legitimately
       // matches no detector, so only a flat total *with* advancing input is
@@ -494,7 +494,7 @@ function sleep(ms: number): Promise<void> {
 /**
  * Total detector matches in a `stats/watch.json` `patternMatches` record
  * (the watch snapshot stores one counter per detector). Undefined when the
- * field is missing or not a record of numbers — an older publisher that
+ * field is missing or not a record of numbers - an older publisher that
  * does not write classification stats. Counts come from `JSON.parse`, so
  * any number is finite.
  */
