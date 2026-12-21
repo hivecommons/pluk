@@ -1,0 +1,1 @@
+- `pluk subscribe --stall-after` now treats a rising `classifyErrors` or `inputErrors` in `stats/watch.json` (a publisher whose classifier keeps throwing, or whose input stream keeps erroring, so lines are dropped before becoming events) as a dead publisher, and the session-monitoring runbook lists input and classification health as an objective.
