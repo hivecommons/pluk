@@ -63,7 +63,7 @@ test('auto-release decision step: invalid version, existing tag, remote errors, 
       r = run({ version: '0.10.0', changelog });
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stdout, /::notice::No nonempty CHANGELOG section for 0\.10\.0; not tagging/);
-      assert.deepEqual(outputs(output), { tag: 'v0.10.0', release: 'false' });
+      assert.deepEqual(outputs(output), { tag: 'v0.10.0', release: 'false', stalled: 'true' });
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -100,5 +100,4 @@ test('auto-release alerts maintainers on a stalled or failed release', () => {
     assert.match(r.stdout, new RegExp(`^gh issue ${verb} `));
     assert.match(r.stdout, /actions\/runs\/7/);
   }
-});
 });
