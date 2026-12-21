@@ -1,1 +1,0 @@
-- `pluk subscribe --stall-after` now treats a rising `emitErrors` in `stats/watch.json` (a publisher whose event sink keeps throwing) as a dead publisher, and the session-monitoring runbook lists sink delivery as an objective.

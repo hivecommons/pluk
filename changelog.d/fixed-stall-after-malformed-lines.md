@@ -1,1 +1,0 @@
-- `pluk subscribe --stall-after` now also exits 1 when lines keep arriving for the stall window but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it, previously dropped silently while every stated objective stayed green), and the session-monitoring runbook lists log integrity as an objective.

@@ -2,6 +2,51 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.13.0 - 2026-12-21
+
+### Added
+
+- `Subscriber#stats()` and `pluk subscribe --diagnostics` now report `logRotations` (resumes after an in-place log rotation) and `rotationGaps` (resumes where the last delivered line had already been rotated away, so lines in between were lost).
+- `pluk subscribe --stall-after=<secs>` exits 1 when the log goes silent and the publisher's `stats/watch.json` is stale or its pid is not running. The monitoring runbook now states freshness and delivery objectives.
+- `pluk watch <session>` now reports `logRotations` and `logRotationFailures` in `<run-dir>/stats/watch.json`, so a session log that can no longer be rotated (and grows without bound) is visible without stderr noise.
+- `--diagnostics` health lines and `PLUK_LOG_FORMAT=json` stderr diagnostics now carry a `ts` field (ISO 8601 wall-clock time, the same format as events), so a redirected stderr stream can be aligned with an incident timeline.
+- `pluk subscribe` now publishes an always-on `<run-dir>/stats/subscribe.json` snapshot of its health counters (`linesRead`, `malformedLines`, `logRotations`, `rotationGaps`) initially, every 30 seconds and on exit, so a running subscriber can be inspected without restarting it with `--diagnostics`.
+- `publish.yml` and `auto-release.yml` now open (or comment on) a GitHub issue when the release pipeline fails, and `auto-release.yml` does the same when a version bump has no nonempty `CHANGELOG.md` section and so silently does not tag, so a stopped npm release train reaches a maintainer (#611).
+
+### Changed
+
+- `test/cli-support-matrix.test.js` now fails when the ROADMAP "Recently shipped" or README pattern-files prose list omits a bundled CLI; the ROADMAP line now names IBM Bob (`bob`) (#521).
+- The release rollback runbook now says the npm deprecate and dist-tag steps need an npm maintainer login (Trusted Publishing only covers `npm publish`) and moves the GitHub release `Latest` badge back to the last good version.
+- The release rollback runbook now contains the running fleet, not just the registry: it enumerates attached sessions (`pluk sessions`), re-runs `pluk attach <session>` to replace each session's pipe-pane watcher with one launched from the pinned good binary, verifies events flow again, and warns that on hosts without a global `pluk` the watcher is `npx`-pinned to the attaching release and `npm deprecate` does not stop `npx`, so the good version must be on `PATH` before re-attaching there.
+- The `pluk send` runbook now states delivery objectives (exit 0 per invocation, `tmuxSendFailures` = 0 in `stats/send.json`), bounded to the latest-invocation snapshot the counter actually supports, and the monitoring runbook's Objectives section cross-links them so both halves of the rationguard rebuttal path have stated expectations.
+- `pluk subscribe --verbose` now logs each poll that finds the log file missing while it waits for the file to appear.
+- CONTRIBUTING.md gains a "CI checks and branch protection" section recording the exact check names the Test matrix reports (`test (ubuntu-latest, 22)` and siblings) and the rule that any matrix change must update `main`'s required status checks in the same PR, after the `os` axis added in #555 renamed the checks and left every PR merge-blocked with green CI (#619). `test/required-checks.test.js` now fails `npm test` when the documented names drift from the matrix, and the Test workflow carries the same warning at the matrix itself.
+
+### Fixed
+
+- attach: a relative `--run-dir` or `PLUK_RUN_DIR` is now resolved against the current working directory, so the `tmux pipe-pane` watcher (which runs in the tmux server's directory) writes to the same log instead of silently losing events.
+- `publish.yml` now queues same-tag runs in a per-ref concurrency group and skips `npm publish` with a notice when the version is already on the npm registry, so the publish-failure runbook's manual re-dispatch recovery finishes green instead of failing red against a release that actually shipped.
+- `stats/send.json` now carries cumulative `sendFailuresTotal` and `sendAttemptsTotal` so failed sends can be counted over a period.
+- `pluk send` now fails with `ETIMEDOUT` after 5 s instead of hanging when the tmux server is wedged, and `pluk subscribe --stall-after` now treats a capture-mode publisher whose `captureFailures` keeps rising as dead.
+- `pluk subscribe --stall-after` now treats a rising `classifyErrors` or `inputErrors` in `stats/watch.json` (a publisher whose classifier keeps throwing, or whose input stream keeps erroring, so lines are dropped before becoming events) as a dead publisher, and the session-monitoring runbook lists input and classification health as an objective.
+- `pluk subscribe --stall-after` now treats a rising `emitErrors` in `stats/watch.json` (a publisher whose event sink keeps throwing) as a dead publisher, and the session-monitoring runbook lists sink delivery as an objective.
+- `pluk subscribe --stall-after` now treats a publisher whose input keeps flowing while its total `patternMatches` stays flat across snapshots for a further full stall window — a monitored CLI changed its output format, so the classifier runs but no bundled pattern matches — as a dead publisher, and the session-monitoring runbook lists classification coverage as an objective.
+- `pluk subscribe` now reads a log that did not exist when it started from the first line, so events written before it noticed the file are no longer dropped.
+- `pluk subscribe` now exits cleanly (status 0) when its stdout reader goes away, for example `pluk subscribe s | head -n1`, instead of crashing with an unhandled `write EPIPE` stack trace.
+- `subscribe()` no longer crashes the host process when the log file never appears and no `'error'` listener is attached; the error is logged instead.
+- `pluk send` and `pluk attach` now persist their own send stats; the tmux transport module no longer writes to the run directory. Stats files are unchanged.
+- sessions: `pluk sessions` and `--json` now report watcher liveness (`panePiped`, `monitoring`: ok, no-pipe, stale, dead) from tmux `pane_pipe` and the age of `stats/watch.json`. attach: verifies capture after wiring the pipe and prints a warning pointing to `runbooks/attach-failure.md` instead of the success hint when it did not come up.
+- `pluk attach` now fails with `ETIMEDOUT` after 5 s instead of hanging forever when the tmux server is wedged, so attach no longer blocks indefinitely (the bound is per tmux call, not transactional: a server that wedges after the session is created can still leave it without capture or a started CLI, so re-run attach, which is safe on an existing session), and the `npx` fallback probe for the pipe-pane binary gives up after 60 s on a stalled network instead of blocking the attach.
+- The FOSSA policy-test step now retries for up to 10 attempts (45 s apart) while FOSSA finishes analyzing a freshly pushed base revision, instead of failing PRs red with "Revision for locator ... was not found" when their CI starts within minutes of a merge to `main`; real policy violations still fail immediately (#615).
+- `stats/send.json` cumulative totals (`sendAttemptsTotal`, `sendFailuresTotal`) are now updated under a short-lived cross-process lock, so two overlapping `pluk send` invocations — or a rationguard rebuttal racing a manual send, or attach typing its launch keys — can no longer silently drop an attempt or a failure from the transport-health signal the send runbook alerts on.
+- A send snapshot whose predecessor existed but could not be read or parsed now carries `sendTotalsReset: true`, so a totals history that restarted from zero is visible to a supervisor instead of reading as failure-free.
+- `pluk attach --rationguard` stopped with a pid-targeted `kill` (or by any supervisor: pkill, systemd, container stop) now stops its rationguard watcher instead of orphaning it — the orphan kept reading the session log and, with `--rebuttal=send`, kept typing rebuttals into the agent's terminal after pluk was gone.
+- `pluk watch` and `pluk subscribe` stopped with SIGTERM now run their shutdown path (final `stats/watch.json` write and final `--diagnostics` summary) exactly as Ctrl+C does; Node's default SIGTERM disposition used to kill them with a signal death and silently drop the final telemetry.
+- `pluk subscribe --stall-after` now also exits 1 when lines keep arriving for the stall window but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it, previously dropped silently while every stated objective stayed green), and the session-monitoring runbook lists log integrity as an objective.
+- `pluk watch` now counts failed `stats/watch.json` writes as `statsWriteFailures` in its `--diagnostics` snapshot, so a healthy watcher that cannot write its stats file is distinguishable from a dead one.
+- `pluk watch <session>` now also publishes a session-attributed `stats/watch-<session>.json` snapshot (same counters plus a `session` field) alongside the shared `stats/watch.json`, and `pluk subscribe --stall-after` checks that per-session snapshot first, so a live sibling watcher sharing the run dir can no longer mask the subscribed session's dead publisher. With no per-session snapshot (a publisher too old to write one) the check falls back to the shared file and keeps its previous whole-run-dir semantics, except that a shared snapshot attributed to a different session now counts as no evidence. The README and the session-monitoring runbook state the shared-run-dir bound of the fallback.
+- `pluk attach --rationguard` now registers its SIGINT/SIGTERM handlers before spawning the rationguard watcher, so a signal arriving in the instant between spawn and registration no longer kills attach with the default disposition and orphans the watcher.
+
 ## 0.12.0 - 2026-11-09
 
 ### Added
