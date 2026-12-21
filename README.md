@@ -189,7 +189,7 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `watch` | `--patterns-dir=<dir>` | Load pattern files from this directory; a missing or unreadable `<cli>.patterns` is reported once on stderr and the bundled set is used |
 | `patterns` | `--patterns-dir=<dir>` | Show the patterns loaded from this directory (same lookup and stderr warning as `watch`) |
 | `subscribe` | `--from-beginning` | Replay the existing log from the start instead of only new lines |
-| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures` (at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count), `emitErrors`, `classifyErrors` or `inputErrors` rising between reads: a watcher discarding its input, classified events or sink writes); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
+| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures` (at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count), `emitErrors`, `classifyErrors`, `inputErrors` or `outputErrors` rising between reads: a watcher discarding its input, classified events or sink writes, or swallowing output and process faults); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
 | `sessions` | `--json` | Print the session list as JSON instead of a table; exits 1 (with `[]` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
@@ -199,8 +199,8 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 <details>
 <summary>Operator reference: counters and diagnostics intervals</summary>
 
-`pluk watch` and `pluk subscribe` deliberately swallow input errors and
-malformed log lines so the pipe-pane process never dies. `pluk subscribe`
+`pluk watch` and `pluk subscribe` deliberately swallow input errors,
+output-sink write failures, absorbed exceptions and malformed log lines so the pipe-pane process never dies. `pluk subscribe`
 only tails the JSONL log and never runs `capture-pane` itself; with
 `--stall-after` it detects a capture-mode watcher that cannot read its pane.
 `pluk watch --capture` tolerates
@@ -215,7 +215,7 @@ It writes one JSON line per period, plus a final one on exit, to **stderr** —
 stdout stays pure event JSONL:
 
 ```json
-{"pluk_diagnostics":1,"command":"watch","ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"eventsFiltered":4}
+{"pluk_diagnostics":1,"command":"watch","ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4}
 ```
 
 Only fixed counter categories are reported — never the session name, raw

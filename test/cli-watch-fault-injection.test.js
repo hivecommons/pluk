@@ -5,9 +5,9 @@
 // test/cli-pipe-pane-guards.test.js), cli.ts installs three more guards that
 // no other suite ever fires:
 //
-//   process.on('uncaughtException', () => {})   // installPipePaneErrorHandlers
-//   process.on('unhandledRejection', () => {})  // installPipePaneErrorHandlers
-//   process.stdin.on('error', () => {})         // cmdWatch
+//   process.on('uncaughtException', ...)   // installPipePaneErrorHandlers
+//   process.on('unhandledRejection', ...)  // installPipePaneErrorHandlers
+//   process.stdin.on('error', () => {})    // cmdWatch
 //
 // (The stdin guard is doubled by the watcher's own input 'error' handler in
 // watch.ts, so that test pins the contract across both layers rather than the
@@ -16,13 +16,17 @@
 // Each test injects the matching fault from outside via the
 // test/fixtures/inject-fault.mjs preload (no seam in production code), then
 // proves the watcher keeps classifying input afterwards and still exits 0
-// when stdin ends. A control test shows the same injection kills an
-// unguarded Node process, so a regression that drops a handler would turn
-// these tests red rather than silently pass.
+// when stdin ends. The guards now count what they swallow as the watcher's
+// `outputErrors` (#587), so the counting tests below read stats/watch.json
+// after exit and assert the fault landed in the counter — survival without
+// the count would silently lose events while every objective stays green.
+// A control test shows the same injection kills an unguarded Node process,
+// so a regression that drops a handler would turn these tests red rather
+// than silently pass.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -45,10 +49,10 @@ after(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-function spawnWatchWithFault(kind, session) {
+function spawnWatchWithFault(kind, session, extraArgs = []) {
   return spawn(
     process.execPath,
-    ['--import', INJECT_FAULT, CLI, 'watch', session, '--cli=claude', '--include-raw'],
+    ['--import', INJECT_FAULT, CLI, 'watch', session, '--cli=claude', '--include-raw', ...extraArgs],
     {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
@@ -152,6 +156,42 @@ test('watch survives an unhandled promise rejection and keeps emitting events', 
 
 test("watch survives an 'error' event on stdin and keeps emitting events", async () => {
   await assertWatchSurvives('stdin-error');
+});
+
+test("watch survives an 'error' event on stdout and keeps emitting events", async () => {
+  await assertWatchSurvives('stdout-error');
+});
+
+// --- the swallowed faults are counted (#587) ---------------------------------------
+
+test('each survived fault is counted as outputErrors in stats/watch.json', async () => {
+  for (const kind of ['throw', 'reject', 'stdout-error']) {
+    const dir = mkdtempSync(join(scratch, 'run-'));
+    mkdirSync(join(dir, 'logs'), { recursive: true });
+    try {
+      const child = spawnWatchWithFault(kind, `fault-count-${kind}`, [`--run-dir=${dir}`]);
+      const out = collector(child.stdout, 'stdout');
+      const err = collector(child.stderr, 'stderr');
+      const exited = onExit(child);
+
+      child.stdin.write('esc to interrupt\n');
+      await out.waitFor(s => eventCount(s) >= 1);
+      // Wait for the fault to have fired before letting the process exit,
+      // then prove a full post-fault turn still delivers events.
+      await err.waitFor(s => s.includes(`${FAULT_MARKER}:${kind}`));
+      child.stdin.write('esc to interrupt\n');
+      await out.waitFor(s => eventCount(s) >= 2);
+      child.stdin.end();
+
+      const { code } = await exited;
+      assert.equal(code, 0, `${kind}: expected clean exit, stderr: ${err.text}`);
+      const snap = JSON.parse(readFileSync(join(dir, 'stats', 'watch.json'), 'utf8'));
+      assert.equal(typeof snap.outputErrors, 'number', `${kind}: outputErrors missing from stats/watch.json`);
+      assert.ok(snap.outputErrors >= 1, `${kind}: expected outputErrors >= 1, got ${snap.outputErrors}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });
 
 // --- control: the injected faults are lethal without the guards -------------------
