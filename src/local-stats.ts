@@ -1,37 +1,54 @@
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir } from './run-dir.js';
+import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSessionName } from './run-dir.js';
 
 /**
  * Publish the latest process snapshot, never a cross-process aggregate.
  * Fixed filenames and counter keys keep the local scrape surface bounded.
  * Rename a private staging file so readers see complete JSON, and an existing
  * destination symlink is replaced rather than followed or truncated.
- * Returns false when the write failed so callers can count it: a stale file
- * from a failing write is otherwise identical to one left by a dead process.
+ *
+ * A session-attributed watcher also publishes `stats/<command>-<session>.json`
+ * with the same counters plus a dedicated `session` field. The shared
+ * `<command>.json` is replaced by every watcher in the run dir, so its
+ * freshness only proves that *some* watcher is alive; the per-session file is
+ * what lets `subscribe --stall-after` verify the publisher for one session
+ * (#575). The `session` field is an attribution key, not a counter label, and
+ * the session name is already a path segment of `logs/<session>.jsonl` in the
+ * same private run dir, so it adds no new exposure.
  */
 export function writeLocalStats(
   command: 'watch' | 'send' | 'subscribe',
   counters: object,
   runDir?: string,
+  session?: string,
 ): boolean {
+  // The session becomes a snapshot filename segment; reject anything that
+  // could traverse out of the private run dir before touching the filesystem.
+  if (session !== undefined) validateSessionName(session);
   let staging: string | undefined;
   try {
     const root = resolveRunDir(runDir);
     ensurePrivateDirectory(root);
     const dir = join(root, 'stats');
     ensurePrivateDirectory(dir);
-    staging = mkdtempSync(join(dir, '.snapshot-'));
-    const file = join(staging, 'snapshot.json');
-    ensurePrivateLogFile(file);
-    writeFileSync(file, JSON.stringify({
-      pluk_stats: 1,
-      command,
-      pid: process.pid,
-      updated_at: new Date().toISOString(),
-      ...counters,
-    }) + '\n');
-    renameSync(file, join(dir, `${command}.json`));
+    const stage = mkdtempSync(join(dir, '.snapshot-'));
+    staging = stage;
+    const publish = (name: string, attribution: object): void => {
+      const file = join(stage, 'snapshot.json');
+      ensurePrivateLogFile(file);
+      writeFileSync(file, JSON.stringify({
+        pluk_stats: 1,
+        command,
+        pid: process.pid,
+        updated_at: new Date().toISOString(),
+        ...attribution,
+        ...counters,
+      }) + '\n');
+      renameSync(file, join(dir, name));
+    };
+    publish(`${command}.json`, {});
+    if (session !== undefined) publish(`${command}-${session}.json`, { session });
     return true;
   } catch {
     // A read-only or unsafe run dir must never break the event stream or send.

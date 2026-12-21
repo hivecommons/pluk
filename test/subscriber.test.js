@@ -101,6 +101,11 @@ function writeSnapshot(dir, snap) {
   writeFileSync(join(dir, 'stats', 'watch.json'), JSON.stringify(snap));
 }
 
+function writeSessionSnapshot(dir, session, snap) {
+  mkdirSync(join(dir, 'stats'), { recursive: true });
+  writeFileSync(join(dir, 'stats', `watch-${session}.json`), JSON.stringify(snap));
+}
+
 async function stallError(dir, ...rest) {
   // An explicit `undefined` must reach the Subscriber, so don't use a default parameter.
   const stallAfterMs = rest.length ? rest[0] : 50;
@@ -331,6 +336,32 @@ test('stallAfterMs stays quiet when input and matches are both flat (idle agent)
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// #575: the shared stats/watch.json is replaced by every watcher in the run
+// dir, so a live sibling masked a dead publisher. The per-session
+// stats/watch-<session>.json is the evidence the stall check must use.
+test('stallAfterMs reports an error when only a sibling watcher keeps the shared snapshot fresh', async () => {
+  const dir = makeRunDir();
+  try {
+    // The subscribed session's own watcher died after writing its per-session
+    // snapshot; a sibling watcher in the same run dir keeps watch.json fresh.
+    writeSessionSnapshot(dir, 's', { pid: process.pid, updated_at: new Date(Date.now() - 120_000).toISOString() });
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString() });
+    const errors = await stallError(dir);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /publisher for s is not running/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet on a fresh session snapshot even when the shared one is stale', async () => {
+  const dir = makeRunDir();
+  try {
+    // The sibling's shared snapshot went stale; this session's publisher is alive.
+    writeSessionSnapshot(dir, 's', { pid: process.pid, updated_at: new Date().toISOString() });
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date(Date.now() - 120_000).toISOString() });
+    assert.equal((await stallError(dir)).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('stallAfterMs stays quiet when advancing input carries no patternMatches at all (older publisher)', async () => {
   const dir = makeRunDir();
   const snap = (lines) => ({ pid: process.pid, updated_at: new Date().toISOString(), linesSeen: lines });
@@ -422,5 +453,43 @@ test('stallAfterMs stays quiet while malformed lines interleave with well-formed
       }
     }, 500);
     assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs reports an error when the session snapshot pid is not running', async () => {
+  const dir = makeRunDir();
+  try {
+    writeSessionSnapshot(dir, 's', { pid: 2 ** 22 + 12345, updated_at: new Date().toISOString() });
+    assert.equal((await stallError(dir)).length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs reports an error when the session snapshot is not valid JSON', async () => {
+  const dir = makeRunDir();
+  try {
+    mkdirSync(join(dir, 'stats'), { recursive: true });
+    writeFileSync(join(dir, 'stats', 'watch-s.json'), 'not json');
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString() });
+    assert.equal((await stallError(dir)).length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs reports an error when the session snapshot cannot be read', async () => {
+  const dir = makeRunDir();
+  try {
+    // A directory at the snapshot path makes the read fail with EISDIR, not ENOENT.
+    mkdirSync(join(dir, 'stats', 'watch-s.json'), { recursive: true });
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString() });
+    assert.equal((await stallError(dir)).length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs reports an error when the shared fallback snapshot names another session', async () => {
+  const dir = makeRunDir();
+  try {
+    // No per-session snapshot (older publisher), and the shared file is
+    // attributed to a sibling: no evidence for this session's publisher.
+    writeSnapshot(dir, { session: 'sibling', pid: process.pid, updated_at: new Date().toISOString() });
+    assert.equal((await stallError(dir)).length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
