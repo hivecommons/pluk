@@ -2,7 +2,7 @@
 // failures, and the stallAfterMs watchdog.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Subscriber, subscribe } from '../dist/subscriber.js';
@@ -353,6 +353,61 @@ test('stallAfterMs stays quiet when patternMatches is unreadable while input adv
     const bump = setTimeout(() => writeSnapshot(dir, snap(140, { idle: 'many' })), 300);
     const errors = await stallError(dir);
     clearTimeout(bump);
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The malformed-lines breach: the publisher passes every objective (fresh
+// snapshot, live pid) and one good line has already been consumed, so the
+// silence stall above can never fire — any error these tests see comes from
+// the log-integrity signal alone.
+async function corruptLogError(dir, append, stallAfterMs = 50) {
+  writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString() });
+  const log = join(dir, 'logs', 's.jsonl');
+  writeFileSync(log, eventLine('idle'));
+  const sub = new Subscriber({ session: 's', runDir: dir, fromBeginning: true, stallAfterMs });
+  const errors = [];
+  const events = [];
+  sub.on('error', e => errors.push(e));
+  sub.on('event', e => events.push(e));
+  const done = sub.start();
+  try {
+    await waitFor(() => events.length >= 1);
+    await append(log);
+    await new Promise(r => setTimeout(r, 600));
+    return errors;
+  } finally {
+    sub.stop();
+    await done;
+  }
+}
+
+test('stallAfterMs reports an error when lines keep arriving but none are well-formed pluk events', async () => {
+  const dir = makeRunDir();
+  try {
+    const errors = await corruptLogError(dir, log => appendFileSync(log, 'not a pluk event\n{"broken":\n'));
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /malformedLines/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when a stray malformed line is followed by well-formed events', async () => {
+  const dir = makeRunDir();
+  try {
+    const errors = await corruptLogError(dir, log => appendFileSync(log, 'not a pluk event\n' + eventLine('error')));
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet while malformed lines interleave with well-formed events inside the window', async () => {
+  const dir = makeRunDir();
+  try {
+    const errors = await corruptLogError(dir, async log => {
+      for (let i = 0; i < 5; i++) {
+        appendFileSync(log, `garbage ${i}\n` + eventLine('error'));
+        await new Promise(r => setTimeout(r, 100));
+      }
+    }, 500);
     assert.equal(errors.length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

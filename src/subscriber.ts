@@ -55,8 +55,10 @@ export interface SubscriberOptions {
    * `stats/watch.json` is stale or its pid is not running, or the publisher
    * is discarding its input (rising capture/emit/classify/input errors, or
    * input flowing while no pattern matches for a further full stall window,
-   * unlike the error counters, where one rise between reads is enough). Off
-   * by default.
+   * unlike the error counters, where one rise between reads is enough) — or
+   * when lines keep arriving for this long but none are well-formed pluk
+   * events (`malformedLines` rising: a corrupt or interleaved log). Off by
+   * default.
    */
   stallAfterMs?: number;
 }
@@ -101,6 +103,14 @@ export class Subscriber extends EventEmitter {
   private resumePending = false;
   /** First bytes of the log as last seen; a change while tailing means it was rewritten. */
   private head: Buffer = Buffer.alloc(0);
+  /**
+   * Wall-clock of the last well-formed pluk event line consumed (the start of
+   * tailing before the first), together with the `malformedLines` count at
+   * that moment: a rise since then means lines are arriving that are not
+   * pluk events, so any events they carry are silently dropped.
+   */
+  private lastEventAt = 0;
+  private malformedAtLastEvent = 0;
 
   /** Snapshot of the health counters accumulated so far. */
   stats(): SubscriberStats {
@@ -179,9 +189,19 @@ export class Subscriber extends EventEmitter {
       this.head = await readHead(fh);
       if (!fromStart && position > 0) position = await this.seedResumeMarker(fh, position);
       let lastDataAt = Date.now();
+      this.lastEventAt = lastDataAt;
       this.log(`tailing from position ${position}${this.filterSet ? ` (filter: ${[...this.filterSet].join(',')})` : ''}`);
 
       while (!this.aborted) {
+        // A log that keeps receiving lines none of which are pluk events is
+        // the log-content equivalent of a rising publisher health counter:
+        // the publisher stays healthy (its snapshot counters are flat) and
+        // bytes keep flowing (so the silence stall below never fires), yet
+        // no event reaches consumers. Breach it on the same error-exit path.
+        if (this.stallAfterMs !== undefined && this.logCorruptFor(this.stallAfterMs)) {
+          this.reportError(new Error(`No well-formed pluk events for ${Math.round((Date.now() - this.lastEventAt) / 1000)}s while lines kept arriving for ${this.session} (${this.counters.malformedLines} malformed lines skipped — rising malformedLines: the log is corrupt or interleaved by another writer)`));
+          return;
+        }
         // Rotation rewrites the file in place, so a kept tail larger than our
         // offset never shrinks the file below it: a size check alone would
         // read mid-way through the new tail. Detect the rewrite by identity.
@@ -411,6 +431,18 @@ export class Subscriber extends EventEmitter {
     }
   }
 
+  /**
+   * True when `malformedLines` has risen since the last well-formed pluk
+   * event line and the stall window has elapsed since then: lines are
+   * arriving but none of them are pluk events (a corrupt log, or a second
+   * writer interleaving it), so every event they might carry is dropped
+   * with no other signal — the publisher can be perfectly healthy and the
+   * log never goes silent.
+   */
+  private logCorruptFor(ms: number): boolean {
+    return this.counters.malformedLines > this.malformedAtLastEvent && Date.now() - this.lastEventAt >= ms;
+  }
+
   /** True when the log's leading bytes differ from those remembered. */
   private async headChanged(fh: FileHandle): Promise<boolean> {
     const current = await readHead(fh);
@@ -430,6 +462,10 @@ export class Subscriber extends EventEmitter {
       this.counters.malformedLines++;
       return;
     }
+    // A line that parses proves the log's integrity, filtered or not: it
+    // restarts the malformed-lines breach window.
+    this.lastEventAt = Date.now();
+    this.malformedAtLastEvent = this.counters.malformedLines;
     if (this.filterSet && !this.filterSet.has(event.type)) {
       this.counters.eventsFiltered++;
       return;
