@@ -17,8 +17,9 @@ import { COMMAND_FLAGS, parseArgs } from './cli-args.js';
 
 /**
  * How often a running `pluk watch` checks its log file for rotation. The same
- * tick republishes stats/watch.json, so it is tied to the cadence that
- * `pluk sessions` uses for its freshness threshold.
+ * tick republishes stats/watch.json (stats/classify.json for the session-less
+ * pipe), so it is tied to the cadence that `pluk sessions` uses for its
+ * freshness threshold.
  */
 const LOG_ROTATE_CHECK_INTERVAL_MS = LOCAL_STATS_INTERVAL_MS;
 
@@ -285,15 +286,17 @@ function cmdWatch(args: string[]): void {
   // it; the counting rationale is at reportStats below.
   let statsWriteFailures = 0;
 
-  // Two skip reasons, only one of which is silent. Without a session
-  // positional the "stdin" label is only a placeholder: this watch is not
-  // writing to any <run-dir>/logs file, so it must not rotate one and the
-  // skip stays quiet. An unsafe session label is different: this watch is
-  // meant to pair with a log file, so skipping rotation and stats/watch.json
-  // publication is a real degradation — without a warning, `pluk sessions`
-  // reports the watcher as stale forever while events keep flowing, and the
-  // log grows past PLUK_LOG_MAX_BYTES with nothing explaining either. The
-  // skip itself stays: an unsafe label must not become a path segment.
+  // Two no-log paths, only one of which is silent about rotation. Without a
+  // session positional the "stdin" label is only a placeholder: this watch is
+  // not writing to any <run-dir>/logs file, so it must not rotate one and the
+  // skip stays quiet — but it still publishes a snapshot, under the dedicated
+  // stats/classify.json (#643, see the block below). An unsafe session label
+  // is different: this watch is meant to pair with a log file, so skipping
+  // rotation and stats/watch.json publication is a real degradation — without
+  // a warning, `pluk sessions` reports the watcher as stale forever while
+  // events keep flowing, and the log grows past PLUK_LOG_MAX_BYTES with
+  // nothing explaining either. The skip itself stays: an unsafe label must not
+  // become a path segment.
   let logPathArmed = false;
   if (positional[0] !== undefined) {
     try {
@@ -346,6 +349,37 @@ function cmdWatch(args: string[]): void {
       });
     } catch {
       // Skip rotation/stats publication; the event stream keeps flowing.
+    }
+  } else if (positional[0] === undefined) {
+    // The session-less classify pipe (`pluk-classify`, `pluk watch` with no
+    // session positional) writes no log file, so there is nothing to rotate —
+    // but its health counters still need a durable home (#643). A consumer
+    // that reads only stdout, which is exactly how rationguard uses this
+    // pipe, cannot see the stderr warnings for a patterns-dir fallback, a
+    // detector disabled by an invalid regex, or events lost to a closed
+    // output pipe, and the process still exits 0 — so publish the same
+    // counters a session'd watcher publishes, on the same 30 s cadence, under
+    // the dedicated stats/classify.json. Never stats/watch.json: that file is
+    // the freshness fallback for session'd watchers, and a session-less
+    // writer would mask a dead watcher there. Best-effort like the armed
+    // block: an unusable run dir must not kill a pipe that keeps classifying.
+    try {
+      const runDir = resolveRunDir(flags['run-dir']);
+      const reportStats = (): void => {
+        if (!writeLocalStats('classify', {
+          ...watcher.stats(), ...watcher.classificationStats(), statsWriteFailures,
+          patternsSource: provenance.source, detectorsDisabled: provenance.detectorsDisabled,
+        }, runDir)) statsWriteFailures++;
+      };
+      reportStats();
+      const statsInterval = setInterval(reportStats, LOG_ROTATE_CHECK_INTERVAL_MS);
+      statsInterval.unref();
+      process.on('exit', () => {
+        clearInterval(statsInterval);
+        reportStats();
+      });
+    } catch {
+      // Skip stats publication; the event stream keeps flowing.
     }
   }
 

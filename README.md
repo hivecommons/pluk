@@ -260,6 +260,19 @@ checks only idle, working and trust-dialog detectors, as its classifier does.
 Library callers can inspect these additional counters with
 `watch(...).classificationStats()`; `stats()` remains unchanged.
 
+`pluk watch` with no session positional — the `pluk-classify` bin, the form
+`@hivecommons/rationguard` shells out to — publishes the same counters to
+`<run-dir>/stats/classify.json` initially, every 30 seconds, and on normal
+exit, including `patternsSource` and `detectorsDisabled`: a `--patterns-dir`
+fallback to the bundled set, a detector disabled by an invalid regex, and
+events lost to a closed output pipe (`outputErrors`, `emitErrors`) are
+otherwise visible only on stderr, which a stdout-only consumer never sees,
+while the pipe still exits 0. It deliberately does not write the shared
+`stats/watch.json`: that file is the freshness fallback for session'd
+watchers, and a session-less writer would mask a dead watcher there. The
+session-less pipe has no log file, so its snapshot carries no
+`logRotations` / `logRotationFailures`.
+
 `pluk subscribe <session>` likewise publishes `<run-dir>/stats/subscribe.json`
 initially, every 30 seconds, and on exit, without requiring `--diagnostics`.
 A subscriber started with a session additionally publishes the same counters
