@@ -63,7 +63,17 @@ jobs:
     needs: select
     if: needs.select.outputs.files != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # A wall-clock backstop, not a merge gate: this workflow is advisory
+    # (thresholds.break is null) and Tide is told to treat its contexts as
+    # optional. Stryker replays the whole suite per mutant, so a shard's cost
+    # tracks its mutant count and the two big files dominate: observed shards
+    # run 38-56 minutes (src/watch.ts, the src/subscriber.ts halves), and an
+    # unsplit src/cli.ts never finished inside the old 170-minute window. 85
+    # minutes is ~1.5x the slowest shard ever seen to complete, so anything
+    # that still runs past it is pathological; the Summary step already
+    # reports "Not measured" when Stryker is cut off, which is the honest
+    # outcome for a shard that size.
+    timeout-minutes: 90
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -84,7 +94,7 @@ jobs:
 
       - name: Stryker (${{ matrix.file }}, fresh measurement)
         id: stryker
-        timeout-minutes: 170
+        timeout-minutes: 85
         continue-on-error: true
         env:
           FILE: ${{ matrix.file }}
