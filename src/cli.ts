@@ -8,7 +8,7 @@ import { PLUK_EVENT_TYPES, type PlukEventType } from './event.js';
 import { listAvailableCLIs, bundledPatternsDir, getPatterns, getPatternsWithProvenance, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
 import { discoverSessionsWithStatus } from './sessions.js';
 import { pruneEndedSessionLogs, logRetentionDays } from './retention.js';
-import { resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
+import { ensurePrivateDirectory, isRefusalError, resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
 import { attach, splitShellWords } from './attach.js';
 import { send } from './send.js';
 import { ANSI_GREEN, ANSI_CYAN, ANSI_DIM, ANSI_BOLD, ANSI_RESET, paintStdout } from './ansi.js';
@@ -316,6 +316,24 @@ function cmdWatch(args: string[]): void {
     // any setup failure here skips rotation and stats exactly as before.
     try {
       const runDir = resolveRunDir(flags['run-dir']);
+      // A refused run dir (foreign-owned, symlinked, or a non-directory —
+      // e.g. `/tmp/pluk-<uid>` pre-created by root via `sudo`) fails every
+      // stats write inside writeLocalStats, which swallows the reason, so
+      // the only symptoms would be a missing stats/watch-<session>.json and
+      // a `pluk sessions` row that reads stale forever while events keep
+      // flowing. Probe the guard once and say why, mirroring the
+      // unsafe-label warning above; arming itself is unchanged, so
+      // statsWriteFailures keeps counting in --diagnostics and writes
+      // recover if the dir is later fixed. Generic write failures (an
+      // unreadable or read-only run dir that passes the guard) stay silent
+      // as before — those can recover on their own.
+      try {
+        ensurePrivateDirectory(runDir);
+      } catch (err) {
+        if (isRefusalError(err)) {
+          log('warn', `${(err as Error).message}. Stats publication cannot succeed while the guard trips, so "pluk sessions" reports this watcher as stale while events keep flowing (see runbooks/run-dir-refused.md).`);
+        }
+      }
       const logFile = join(runDir, 'logs', `${session}.jsonl`);
       // A failed rotation stays off stderr (pipe-pane must not get noisy), so
       // count it here: an unwritable log would otherwise grow without bound

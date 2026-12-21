@@ -4,13 +4,17 @@
 // rotation (never derive a log path from it) while classification keeps
 // working — and must say so on stderr, because a watcher that silently never
 // writes stats/watch.json reads as a dead one during triage — while the
-// "stdin" placeholder (no session positional) skips quietly. Also pins the
-// npm-test runner propagating the child suite's exit status and refusing an
-// empty test directory. Same spawn harness style as test/cli.test.js.
+// "stdin" placeholder (no session positional) skips quietly. The same
+// explainability rule covers a run dir refused by the ownership/symlink
+// guard (#640): writeLocalStats swallows the refusal, so the watcher must
+// warn once at startup, while a generic (recoverable) write failure stays
+// silent. Also pins the npm-test runner propagating the child suite's exit
+// status and refusing an empty test directory. Same spawn harness style as
+// test/cli.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -92,6 +96,106 @@ test('watch with no session positional stays silent about the skipped rotation',
   // it must not warn like an unsafe label does.
   assert.equal(code, 0);
   assert.doesNotMatch(stderr, /not safe for a log path/);
+});
+
+// --- watch: refused run dir warns while stats publication keeps failing ------------
+
+// writeLocalStats swallows the guard's refusal (a foreign-owned, symlinked,
+// or non-directory run dir), so without a startup warning the only symptoms
+// are a missing stats/watch-<session>.json and a `pluk sessions` row that
+// reads stale forever while events keep flowing (#640). The warning mirrors
+// the unsafe-label one above; the watcher itself must stay alive.
+
+test('watch with a non-directory run dir warns that the run dir was refused (#640)', () => {
+  const base = mkdtempSync(join(tmpdir(), 'pluk-watch-refused-'));
+  try {
+    // A regular file where the run dir should be is one of the guard's
+    // refusals (runbooks/run-dir-refused.md) and needs no second user.
+    const runDir = join(base, 'pluk-run');
+    writeFileSync(runDir, 'not a directory');
+    const { code, stdout, stderr } = run(
+      CLI,
+      ['watch', 'sess', '--cli=claude', '--include-raw', `--run-dir=${runDir}`],
+      { input: 'esc to interrupt\n' },
+    );
+    // The guard must not kill the watcher: classification keeps working.
+    assert.equal(code, 0);
+    const events = stdout.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+    assert.ok(events.length >= 1, `expected events, got: ${stdout}`);
+    assert.ok(events.every(ev => ev.session === 'sess'));
+    // The refusal must be explainable during triage: one warning names the
+    // guard's reason and the runbook.
+    assert.match(stderr, /Warning: Refusing to use non-directory path/);
+    assert.match(stderr, /run-dir-refused\.md/);
+    // The refusal is durable: no stats snapshot can appear, and nothing else
+    // may be derived inside the base dir either.
+    assert.deepEqual(readdirSync(base), ['pluk-run'], 'no stats dir appeared beside the refused path');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('watch with a symlinked run dir warns that the run dir was refused (#640)', () => {
+  const base = mkdtempSync(join(tmpdir(), 'pluk-watch-refused-link-'));
+  try {
+    const real = join(base, 'real');
+    mkdirSync(real);
+    const link = join(base, 'link');
+    symlinkSync(real, link);
+    const { code, stdout, stderr } = run(
+      CLI,
+      ['watch', 'sess', '--cli=claude', '--include-raw', `--run-dir=${link}`],
+      { input: 'esc to interrupt\n' },
+    );
+    assert.equal(code, 0);
+    const events = stdout.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+    assert.ok(events.length >= 1, `expected events, got: ${stdout}`);
+    assert.match(stderr, /Warning: Refusing to use symlinked directory/);
+    assert.match(stderr, /run-dir-refused\.md/);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('watch with a usable run dir does not warn about a refused run dir', () => {
+  const runDir = mkdtempSync(join(tmpdir(), 'pluk-watch-armed-'));
+  try {
+    const { code, stderr } = run(
+      CLI,
+      ['watch', 'sess', '--cli=claude', '--include-raw', `--run-dir=${runDir}`],
+      { input: 'esc to interrupt\n' },
+    );
+    assert.equal(code, 0);
+    assert.doesNotMatch(stderr, /Refusing to use/);
+    assert.doesNotMatch(stderr, /run-dir-refused\.md/);
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+test('watch with an unreachable run dir path stays silent: that is not a guard refusal', (t) => {
+  // A generic failure (EACCES reaching the dir) can recover on its own and
+  // statsWriteFailures already counts it, so unlike a refusal it must not
+  // warn. chmod is advisory for root, so the branch cannot be reached there.
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    t.skip('running as root: chmod 000 does not make the parent dir unsearchable');
+    return;
+  }
+  const base = mkdtempSync(join(tmpdir(), 'pluk-watch-eacces-'));
+  try {
+    const parent = join(base, 'noaccess');
+    mkdirSync(parent);
+    chmodSync(parent, 0o000);
+    const { code, stderr } = run(
+      CLI,
+      ['watch', 'sess', '--cli=claude', '--include-raw', `--run-dir=${join(parent, 'run')}`],
+      { input: 'esc to interrupt\n' },
+    );
+    assert.equal(code, 0);
+    assert.doesNotMatch(stderr, /Refusing to use/);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
 
 // --- run-tests.mjs main(): empty dir refusal and exit-status propagation -----------
