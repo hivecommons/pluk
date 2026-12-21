@@ -5,7 +5,7 @@ import { Subscriber } from './subscriber.js';
 import { watch, CAPTURE_FAILURE_EXIT_COUNT, CAPTURE_FAILURE_EXIT_MS } from './watch.js';
 import { startDiagnostics, log, MAX_INTERVAL_MS } from './diagnostics.js';
 import { PLUK_EVENT_TYPES, type PlukEventType } from './event.js';
-import { listAvailableCLIs, bundledPatternsDir, getPatterns, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
+import { listAvailableCLIs, bundledPatternsDir, getPatterns, getPatternsWithProvenance, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
 import { discoverSessionsWithStatus } from './sessions.js';
 import { resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
 import { attach, splitShellWords } from './attach.js';
@@ -199,7 +199,8 @@ function cmdWatch(args: string[]): void {
   const filter = parseFilter(flags['filter']);
   const diagnosticsFlag = parseDiagnosticsFlag(flags['diagnostics']);
 
-  const noPatternSet = !hasAnyPattern(getPatterns(cli, flags['patterns-dir'], msg => log('info', msg)));
+  const provenance = getPatternsWithProvenance(cli, flags['patterns-dir'], msg => log('info', msg));
+  const noPatternSet = !hasAnyPattern(provenance.patterns);
   if (noPatternSet) {
     log('info', `no pattern set for --cli=${cli} (bundled: ${listAvailableCLIs(bundledPatternsDir()).join(', ') || builtinCLIList()}); only raw_output will be emitted`);
   }
@@ -301,6 +302,7 @@ function cmdWatch(args: string[]): void {
         if (!writeLocalStats('watch', {
           ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
           statsWriteFailures,
+          patternsSource: provenance.source, detectorsDisabled: provenance.detectorsDisabled,
         }, runDir, session)) statsWriteFailures++;
       };
       reportStats();

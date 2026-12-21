@@ -282,3 +282,46 @@ test('watch keeps classifying when the rotation check throws', async t => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// --- watch: pattern provenance in the stats snapshot -------------------------------
+
+async function watchSnapshot(t, extraArgs, patternsDir) {
+  const dir = makeRunDir('pluk-watch-prov-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const child = spawnFast(['watch', 'prov', '--cli=claude', `--run-dir=${dir}`, ...extraArgs]);
+  reapOnFailure(t, child);
+  const statsFile = join(dir, 'stats', 'watch.json');
+  let snapshot;
+  await waitFor(() => {
+    try {
+      snapshot = JSON.parse(readFileSync(statsFile, 'utf-8'));
+      return true;
+    } catch {
+      return false;
+    }
+  }, { label: 'watch.json' });
+  const exit = onExit(child);
+  child.kill('SIGINT');
+  await exit;
+  return snapshot;
+}
+
+test('watch snapshot reports the bundled set when no patterns-dir is given', async t => {
+  const snapshot = await watchSnapshot(t, []);
+  assert.equal(snapshot.patternsSource, 'bundled');
+  assert.equal(snapshot.detectorsDisabled, 0);
+});
+
+test('watch snapshot reports the bundled fallback for a mistyped patterns-dir', async t => {
+  const snapshot = await watchSnapshot(t, [`--patterns-dir=${join(tmpdir(), 'pluk-no-such-dir-621')}`]);
+  assert.equal(snapshot.patternsSource, 'bundled');
+});
+
+test('watch snapshot counts detectors disabled by an invalid regex', async t => {
+  const pdir = mkdtempSync(join(tmpdir(), 'pluk-prov-patterns-'));
+  t.after(() => rmSync(pdir, { recursive: true, force: true }));
+  writeFileSync(join(pdir, 'claude.patterns'), "IDLE_PATTERN='ok'\nRATE_LIMIT_PATTERN='bad[' \n");
+  const snapshot = await watchSnapshot(t, [`--patterns-dir=${pdir}`]);
+  assert.equal(snapshot.patternsSource, 'patterns-dir');
+  assert.equal(snapshot.detectorsDisabled, 1);
+});
