@@ -7,12 +7,14 @@ import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir } from './r
  * Fixed filenames and counter keys keep the local scrape surface bounded.
  * Rename a private staging file so readers see complete JSON, and an existing
  * destination symlink is replaced rather than followed or truncated.
+ * Returns false when the write failed so callers can count it: a stale file
+ * from a failing write is otherwise identical to one left by a dead process.
  */
 export function writeLocalStats(
   command: 'watch' | 'send' | 'subscribe',
   counters: object,
   runDir?: string,
-): void {
+): boolean {
   let staging: string | undefined;
   try {
     const root = resolveRunDir(runDir);
@@ -30,8 +32,10 @@ export function writeLocalStats(
       ...counters,
     }) + '\n');
     renameSync(file, join(dir, `${command}.json`));
+    return true;
   } catch {
     // A read-only or unsafe run dir must never break the event stream or send.
+    return false;
   } finally {
     if (staging) {
       try {
