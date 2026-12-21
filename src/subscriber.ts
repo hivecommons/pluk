@@ -87,8 +87,6 @@ export class Subscriber extends EventEmitter {
   private lastPublisherCounters: Partial<Record<PublisherHealthCounter, number>> = {};
   /** `linesSeen` from the previous publisher snapshot read, to spot input that keeps flowing while nothing classifies. */
   private lastLinesSeen: number | undefined;
-  /** `framesPolled` from the previous publisher snapshot read, same purpose as {@link lastLinesSeen} in capture mode. */
-  private lastFramesPolled: number | undefined;
   /** Total detector matches from the previous publisher snapshot read, to spot a pattern set that no longer fits the CLI. */
   private lastPatternMatches: number | undefined;
   /** When input first advanced against a flat match total; cleared once matches rise. Drift must persist a further stall window before it counts. */
@@ -350,7 +348,6 @@ export class Subscriber extends EventEmitter {
         pid?: unknown;
         updated_at?: unknown;
         linesSeen?: unknown;
-        framesPolled?: unknown;
         patternMatches?: unknown;
       } & Partial<Record<PublisherHealthCounter, unknown>>;
       const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
@@ -384,16 +381,15 @@ export class Subscriber extends EventEmitter {
         const previousMatches = this.lastPatternMatches;
         this.lastPatternMatches = matches;
         const previousLines = this.lastLinesSeen;
-        const previousFrames = this.lastFramesPolled;
         const lines = typeof snap.linesSeen === 'number' ? snap.linesSeen : undefined;
-        const frames = typeof snap.framesPolled === 'number' ? snap.framesPolled : undefined;
         this.lastLinesSeen = lines;
-        this.lastFramesPolled = frames;
         const freshSnapshot = updated !== this.lastSnapshotAt;
         this.lastSnapshotAt = updated;
-        const inputAdvanced =
-          (lines !== undefined && previousLines !== undefined && lines > previousLines) ||
-          (frames !== undefined && previousFrames !== undefined && frames > previousFrames);
+        // Only stream-mode `linesSeen` proves input arrived. Capture-mode
+        // `framesPolled` rises on every poll tick whether or not the pane
+        // changed, so a parked agent on a screen no detector matches would
+        // look like drift; capture mode is therefore never judged for drift.
+        const inputAdvanced = lines !== undefined && previousLines !== undefined && lines > previousLines;
         if (previousMatches !== undefined && matches !== previousMatches) {
           this.driftSince = undefined;
         } else if (previousMatches !== undefined && inputAdvanced) {
@@ -505,8 +501,9 @@ function sleep(ms: number): Promise<void> {
  * Total detector matches in a `stats/watch.json` `patternMatches` record
  * (the watch snapshot stores one counter per detector). Undefined when the
  * field is missing or not a record of numbers — an older publisher that
- * does not write classification stats. Counts come from `JSON.parse`, so
- * any number is finite.
+ * does not write classification stats. A counter that overflows to
+ * `Infinity` (`JSON.parse('1e400')`) passes the number check; a stable
+ * `Infinity` total reads as flat, which is harmless here.
  */
 function sumPatternMatches(value: unknown): number | undefined {
   if (typeof value !== 'object' || value === null) return undefined;

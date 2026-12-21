@@ -255,10 +255,10 @@ test('stallAfterMs stays quiet when a second brief unmatched burst follows a qui
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('stallAfterMs reports an error when a live capture publisher polls frames that match no pattern', async () => {
+test('stallAfterMs stays quiet for a capture publisher polling a static pane that matches no pattern', async () => {
   const dir = makeRunDir();
-  // Capture mode: framesPolled is the input signal (a stream watcher leaves
-  // it out entirely), and a pane no detector recognises is the same drift.
+  // Capture mode: framesPolled rises on every poll tick even when the pane is
+  // unchanged, so it is not evidence of input and must not arm the drift check.
   const snap = (frames) => ({
     pid: process.pid, updated_at: new Date().toISOString(),
     framesPolled: frames, patternMatches: MATCHES,
@@ -269,7 +269,7 @@ test('stallAfterMs reports an error when a live capture publisher polls frames t
     const bump = setInterval(() => { n += 40; writeSnapshot(dir, snap(50 + n)); }, 100);
     const errors = await stallError(dir);
     clearInterval(bump);
-    assert.equal(errors.length, 1);
+    assert.equal(errors.length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
