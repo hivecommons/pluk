@@ -132,3 +132,27 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file release-notes.md
+
+  # Runs dispatched by auto-release.yml are triggered by the Actions bot, so
+  # GitHub's own failure emails have no recipient; open an issue instead.
+  notify:
+    name: Alert maintainers on failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [verify-tag, publish, release]
+    if: failure()
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Release pipeline failed: publish ${GITHUB_REF_NAME}"
+          body="$GITHUB_WORKFLOW failed for ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/publish-failure.md)"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
