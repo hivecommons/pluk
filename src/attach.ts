@@ -559,14 +559,16 @@ export function attach(opts: AttachOptions): void {
     // Register before spawning: the watcher can signal readiness (and a SIGINT
     // can arrive) the instant it starts, and an unhandled SIGINT would kill us
     // with the default disposition instead of reaping the watcher and exiting 0.
-    // The handler only runs on a later tick, after `child` is assigned.
+    // `watcher` is assigned right after the spawn; a signal in the gap has
+    // nothing to reap yet and just exits.
     // A pid-targeted SIGTERM (a bare `kill <pid>`, pkill, systemd, container
     // stop) does not reach the spawned watcher either, and Node's default SIGTERM
     // disposition would orphan a watcher that keeps reading the session log and,
     // with --rebuttal=send, keeps typing rebuttals into the agent's terminal
     // after pluk is gone. Handle both so the watcher dies with attach.
+    let watcher: ReturnType<typeof spawn> | undefined;
     const stopWithWatcher = (): void => {
-      child.kill();
+      watcher?.kill();
       process.exit(0);
     };
     process.on('SIGINT', stopWithWatcher);
@@ -575,6 +577,7 @@ export function attach(opts: AttachOptions): void {
       stdio: 'inherit',
       detached: false,
     });
+    watcher = child;
 
     child.on('error', err => {
       diagnosticLog('error', `Failed to start rationguard (${cmd}): ${err.message}`, '');
