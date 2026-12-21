@@ -1,4 +1,6 @@
-// attach verifies the capture pipeline after wiring pipe-pane (pane_pipe == 1 and a fresh stats/watch.json).
+// attach verifies the capture pipeline after wiring pipe-pane (pane_pipe == 1 and a fresh
+// session-attributed stats/watch-<session>.json — the shared stats/watch.json is rewritten by
+// every watcher in the run dir, so a sibling cannot stand in for this session's watcher, #630).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -13,13 +15,22 @@ after(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-function tmuxStub(stubs, runDir, { pipe, publish }) {
-  // Published a minute ahead: the stub shell clock is second-resolution and would land before the attach start.
+// Fake tmux whose pipe-pane wiring publishes the given snapshots. `publish`
+// selects what a (real or sibling) watcher wrote inside attach's verify
+// window; published a minute ahead of the stub shell's second-resolution
+// clock so the timestamp always postdates the attach start.
+function tmuxStub(stubs, runDir, session, { pipe, own, sibling }) {
   const updatedAt = new Date(Date.now() + 60_000).toISOString();
+  const writes = [
+    own ? `printf '{"updated_at":"%s","session":"%s"}\\n' '${updatedAt}' '${session}' > '${runDir}/stats/watch-${session}.json'` : '',
+    // A sibling watcher sharing the run dir rewrites the shared snapshot on
+    // its 30 s cadence; landing inside the verify window is the #630 defect.
+    sibling ? `printf '{"updated_at":"%s"}\\n' '${updatedAt}' > '${runDir}/stats/watch.json'` : '',
+  ].filter(Boolean).join('\n  ');
   writeStub(stubs.dir, 'tmux', `#!/bin/sh
 [ "$1" = "has-session" ] && exit 1
 if [ "$1" = "pipe-pane" ]; then
-  ${publish ? `mkdir -p '${runDir}/stats'; printf '{"updated_at":"%s"}\\n' '${updatedAt}' > '${runDir}/stats/watch.json'` : ':'}
+  ${writes ? `mkdir -p '${runDir}/stats'\n  ${writes}` : ':'}
 fi
 [ "$1" = "list-panes" ] && echo ${pipe}
 exit 0
@@ -29,20 +40,33 @@ exit 0
 test('attach warns and keeps exit code when the capture pipeline did not come up', () => {
   const stubs = makeStubs({ which: ['tmux', 'pluk'] });
   const runDir = makeRunDir();
-  tmuxStub(stubs, runDir, { pipe: 0, publish: false });
+  tmuxStub(stubs, runDir, 'verify-fail', { pipe: 0, own: false, sibling: false });
   const { code, stderr } = runAttach(['verify-fail', `--run-dir=${runDir}`, '--no-open'], stubs);
   assert.equal(code, 0);
   assert.match(stderr, /capture for verify-fail was not confirmed/);
+  assert.match(stderr, /stats\/watch-verify-fail\.json/);
   assert.match(stderr, /runbooks\/attach-failure\.md/);
   assert.doesNotMatch(stderr, /Session ready/);
 });
 
-test('attach prints the success hint when pane_pipe is 1 and watch.json appeared', () => {
+test('attach prints the success hint when pane_pipe is 1 and the session snapshot appeared', () => {
   const stubs = makeStubs({ which: ['tmux', 'pluk'] });
   const runDir = makeRunDir();
-  tmuxStub(stubs, runDir, { pipe: 1, publish: true });
+  tmuxStub(stubs, runDir, 'verify-ok', { pipe: 1, own: true, sibling: true });
   const { code, stderr } = runAttach(['verify-ok', `--run-dir=${runDir}`, '--no-open'], stubs);
   assert.equal(code, 0);
   assert.doesNotMatch(stderr, /was not confirmed/);
   assert.match(stderr, /Session ready/);
+});
+
+test('a sibling watcher rewriting the shared watch.json does not confirm this session (#630)', () => {
+  const stubs = makeStubs({ which: ['tmux', 'pluk'] });
+  const runDir = makeRunDir();
+  // Session B's own watcher never starts (no stats/watch-verify-sibling.json),
+  // but a sibling keeps the shared stats/watch.json fresh inside the window.
+  tmuxStub(stubs, runDir, 'verify-sibling', { pipe: 1, own: false, sibling: true });
+  const { code, stderr } = runAttach(['verify-sibling', `--run-dir=${runDir}`, '--no-open'], stubs);
+  assert.equal(code, 0);
+  assert.match(stderr, /capture for verify-sibling was not confirmed/);
+  assert.doesNotMatch(stderr, /Session ready/);
 });
