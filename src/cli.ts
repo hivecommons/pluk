@@ -152,8 +152,11 @@ function cmdSubscribe(args: string[]): void {
   // wrapper, a service manager) whose stderr the operator cannot see, so its
   // counters must be inspectable without restarting it with --diagnostics.
   // Mirror watch: an initial snapshot, one every 30 s, and a final one on exit.
+  // The session attributes the per-session twin (stats/subscribe-<session>.json)
+  // so a live sibling subscriber sharing the run dir cannot mask this one's
+  // death in the shared file (#638), exactly as watch's session does (#575).
   const reportStats = (): void => {
-    if (!writeLocalStats('subscribe', { ...sub.stats(), statsWriteFailures }, runDir)) statsWriteFailures++;
+    if (!writeLocalStats('subscribe', { ...sub.stats(), statsWriteFailures }, runDir, session)) statsWriteFailures++;
   };
   reportStats();
   const statsInterval = setInterval(reportStats, LOG_ROTATE_CHECK_INTERVAL_MS);

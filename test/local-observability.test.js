@@ -252,6 +252,17 @@ test('readLocalStatsUpdatedAt reads the per-session snapshot and null on missing
   assert.equal(readLocalStatsUpdatedAt('watch', join(dir, 'missing')), null);
 });
 
+// #638: supervision tooling must be able to read a subscriber's per-session
+// snapshot the same way, so 'subscribe' is a readable command like 'watch'.
+test('readLocalStatsUpdatedAt reads the per-session subscribe snapshot', t => {
+  const dir = scratch(t);
+  writeLocalStats('subscribe', { linesRead: 1 }, dir, 's');
+  assert.ok(Number.isFinite(readLocalStatsUpdatedAt('subscribe', dir, 's')));
+  // A different session (or the shared file) is not this session's evidence.
+  assert.equal(readLocalStatsUpdatedAt('subscribe', dir, 'other'), null);
+  assert.ok(Number.isFinite(readLocalStatsUpdatedAt('subscribe', dir)));
+});
+
 test('snapshot failures are silent, preserve existing data and clean staging files', t => {
   const dir = scratch(t);
   mkdirSync(join(dir, 'stats'));
@@ -371,6 +382,8 @@ test('writeLocalStats reports whether the snapshot was written', t => {
 // tests: a healthy subscriber publishes statsWriteFailures = 0, and a subscriber
 // whose stats writes fail surfaces the count through --diagnostics on stderr
 // (the file itself can never appear, so stderr is the only witness).
+// #638: the session also attributes a per-session twin, so a live sibling
+// subscriber sharing the run dir cannot mask this one's death.
 test('a subscriber snapshot carries statsWriteFailures and counts failed writes', async t => {
   const dir = scratch(t);
   const child = spawn(process.execPath, [CLI, 'subscribe', 's', `--run-dir=${dir}`], { stdio: 'ignore' });
@@ -386,6 +399,12 @@ test('a subscriber snapshot carries statsWriteFailures and counts failed writes'
   }
   assert.ok(snapshot, 'pluk subscribe did not write stats/subscribe.json');
   assert.equal(snapshot.statsWriteFailures, 0);
+  const attributed = JSON.parse(readFileSync(join(dir, 'stats', 'subscribe-s.json'), 'utf8'));
+  assert.equal(attributed.session, 's');
+  assert.equal(attributed.command, 'subscribe');
+  assert.equal(attributed.pid, child.pid);
+  assert.equal(attributed.statsWriteFailures, 0);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).sort(), ['subscribe-s.json', 'subscribe.json']);
 
   const blocked = join(dir, 'blocked');
   writeFileSync(blocked, 'not a directory');

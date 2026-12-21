@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -91,9 +91,10 @@ test('subscribe publishes stats/subscribe.json periodically and on exit without 
   child.stdout.on('data', d => { stdout += d; });
 
   const statsFile = join(dir, 'stats', 'subscribe.json');
-  const readSnapshot = () => {
+  const sessionStatsFile = join(dir, 'stats', 'subscribe-secret-sub.json');
+  const readSnapshot = (file = statsFile) => {
     try {
-      return JSON.parse(readFileSync(statsFile, 'utf-8'));
+      return JSON.parse(readFileSync(file, 'utf-8'));
     } catch {
       return null;
     }
@@ -109,6 +110,19 @@ test('subscribe publishes stats/subscribe.json periodically and on exit without 
   assert.equal(snapshot.rotationGaps, 0);
   assert.ok(!JSON.stringify(snapshot).includes('secret-sub'), 'the snapshot must not carry the session name');
 
+  // The session also attributes a per-session twin (#638): the shared file is
+  // replaced by every subscriber in the run dir, so only the twin proves this
+  // subscriber is the one alive — mirroring the watch side (#575).
+  let attributed = null;
+  await waitFor(() => (attributed = readSnapshot(sessionStatsFile))?.linesRead === 3, { label: 'linesRead in subscribe-secret-sub.json' });
+  assert.equal(attributed.session, 'secret-sub');
+  assert.equal(attributed.command, 'subscribe');
+  assert.equal(attributed.pid, child.pid);
+  assert.equal(attributed.linesRead, 3);
+  assert.equal(attributed.malformedLines, 0);
+  assert.equal(statSync(sessionStatsFile).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).sort(), ['subscribe-secret-sub.json', 'subscribe.json']);
+
   // A line appended after the last periodic write must still be counted in
   // the final snapshot written on exit.
   writeFileSync(logFile, 'not json\n', { flag: 'a' });
@@ -123,6 +137,10 @@ test('subscribe publishes stats/subscribe.json periodically and on exit without 
   const final = readSnapshot();
   assert.equal(final.linesRead, 4);
   assert.equal(final.malformedLines, 1);
+  const finalAttributed = readSnapshot(sessionStatsFile);
+  assert.equal(finalAttributed.session, 'secret-sub');
+  assert.equal(finalAttributed.linesRead, 4);
+  assert.equal(finalAttributed.malformedLines, 1);
 });
 
 // --- watch: the rotation interval actually rotates the session log ---------------
