@@ -385,9 +385,22 @@ async function corruptLogError(dir, append, stallAfterMs = 50) {
 test('stallAfterMs reports an error when lines keep arriving but none are well-formed pluk events', async () => {
   const dir = makeRunDir();
   try {
-    const errors = await corruptLogError(dir, log => appendFileSync(log, 'not a pluk event\n{"broken":\n'));
+    const errors = await corruptLogError(dir, async log => {
+      for (let i = 0; i < 20; i++) {
+        appendFileSync(log, `garbage ${i}\n`);
+        await new Promise(r => setTimeout(r, 20));
+      }
+    });
     assert.equal(errors.length, 1);
     assert.match(errors[0].message, /malformedLines/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when one stray malformed line is followed by silence from a healthy publisher', async () => {
+  const dir = makeRunDir();
+  try {
+    const errors = await corruptLogError(dir, log => appendFileSync(log, 'not a pluk event\n'));
+    assert.equal(errors.length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

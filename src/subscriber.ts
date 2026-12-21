@@ -104,13 +104,13 @@ export class Subscriber extends EventEmitter {
   /** First bytes of the log as last seen; a change while tailing means it was rewritten. */
   private head: Buffer = Buffer.alloc(0);
   /**
-   * Wall-clock of the last well-formed pluk event line consumed (the start of
-   * tailing before the first), together with the `malformedLines` count at
-   * that moment: a rise since then means lines are arriving that are not
-   * pluk events, so any events they carry are silently dropped.
+   * Wall-clock of the first and the most recent malformed (non-pluk-event)
+   * line consumed since the last well-formed event line, 0 when there is none.
+   * Lines that keep arriving without ever being pluk events silently drop any
+   * events they carry; a single stray line followed by silence is not that.
    */
-  private lastEventAt = 0;
-  private malformedAtLastEvent = 0;
+  private malformedFirstAt = 0;
+  private malformedLastAt = 0;
 
   /** Snapshot of the health counters accumulated so far. */
   stats(): SubscriberStats {
@@ -189,7 +189,6 @@ export class Subscriber extends EventEmitter {
       this.head = await readHead(fh);
       if (!fromStart && position > 0) position = await this.seedResumeMarker(fh, position);
       let lastDataAt = Date.now();
-      this.lastEventAt = lastDataAt;
       this.log(`tailing from position ${position}${this.filterSet ? ` (filter: ${[...this.filterSet].join(',')})` : ''}`);
 
       while (!this.aborted) {
@@ -199,7 +198,7 @@ export class Subscriber extends EventEmitter {
         // bytes keep flowing (so the silence stall below never fires), yet
         // no event reaches consumers. Breach it on the same error-exit path.
         if (this.stallAfterMs !== undefined && this.logCorruptFor(this.stallAfterMs)) {
-          this.reportError(new Error(`No well-formed pluk events for ${Math.round((Date.now() - this.lastEventAt) / 1000)}s while lines kept arriving for ${this.session} (${this.counters.malformedLines} malformed lines skipped — rising malformedLines: the log is corrupt or interleaved by another writer)`));
+          this.reportError(new Error(`No well-formed pluk events for ${Math.round((Date.now() - this.malformedFirstAt) / 1000)}s while lines kept arriving for ${this.session} (${this.counters.malformedLines} malformed lines skipped — rising malformedLines: the log is corrupt or interleaved by another writer)`));
           return;
         }
         // Rotation rewrites the file in place, so a kept tail larger than our
@@ -432,15 +431,19 @@ export class Subscriber extends EventEmitter {
   }
 
   /**
-   * True when `malformedLines` has risen since the last well-formed pluk
-   * event line and the stall window has elapsed since then: lines are
-   * arriving but none of them are pluk events (a corrupt log, or a second
-   * writer interleaving it), so every event they might carry is dropped
-   * with no other signal — the publisher can be perfectly healthy and the
-   * log never goes silent.
+   * True when malformed lines have been arriving, with no well-formed pluk
+   * event line between them, for the whole stall window and one arrived
+   * within the last window: lines keep arriving but none of them are pluk
+   * events (a corrupt log, or a second writer interleaving it), so every event
+   * they might carry is dropped with no other signal — the publisher can be
+   * perfectly healthy and the log never goes silent. A stray malformed line
+   * followed by silence is not a breach (the silence stall covers a dead
+   * publisher; a healthy quiet one must not trip it).
    */
   private logCorruptFor(ms: number): boolean {
-    return this.counters.malformedLines > this.malformedAtLastEvent && Date.now() - this.lastEventAt >= ms;
+    if (this.malformedFirstAt === 0) return false;
+    const now = Date.now();
+    return now - this.malformedFirstAt >= ms && now - this.malformedLastAt < ms;
   }
 
   /** True when the log's leading bytes differ from those remembered. */
@@ -460,12 +463,14 @@ export class Subscriber extends EventEmitter {
     const event = parseEvent(line);
     if (!event) {
       this.counters.malformedLines++;
+      this.malformedLastAt = Date.now();
+      if (this.malformedFirstAt === 0) this.malformedFirstAt = this.malformedLastAt;
       return;
     }
     // A line that parses proves the log's integrity, filtered or not: it
     // restarts the malformed-lines breach window.
-    this.lastEventAt = Date.now();
-    this.malformedAtLastEvent = this.counters.malformedLines;
+    this.malformedFirstAt = 0;
+    this.malformedLastAt = 0;
     if (this.filterSet && !this.filterSet.has(event.type)) {
       this.counters.eventsFiltered++;
       return;
