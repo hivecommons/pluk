@@ -26,7 +26,7 @@ signals pluk already emits. A breach means open this runbook.
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
 | Log writability | `logRotationFailures` (watch) | 0 |
-| Stats writability | `statsWriteFailures` (watch `--diagnostics`, and `stats/watch.json` once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher died |
+| Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died |
 
 The table above covers detection and delivery of events to consumers. The
 other half of the rationguard rebuttal path — transporting the rebuttal to the
@@ -130,7 +130,11 @@ not check delivery completeness (`rotationGaps`) or log writability
    stuck or reads another run dir; no `stats/subscribe.json` in the expected
    run dir means it reads a different one. A rising `rotationGaps` means it fell
    behind a rotation. Concurrent subscribers on one run dir overwrite the same
-   file.
+   file. A present-but-stale `stats/subscribe.json` (or one whose counters sit
+   flat) can also mean the subscriber's own stats writes are failing, not that
+   it is stuck: `statsWriteFailures` above 0 in `--diagnostics` output, or in
+   the file once writes recover, means the run dir is not writable for it —
+   check that before restarting the subscriber.
    For a `--capture` watcher, a `captureFailures` count that climbed through the
    last snapshots (about 60 more than a healthy run, whatever `framesPolled`
    says — both are cumulative) together with the stderr error `tmux
