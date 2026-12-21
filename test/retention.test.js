@@ -241,6 +241,7 @@ test('without an alive set the sweep queries tmux for live sessions', () => {
   chmodSync(stub, 0o755);
   const dir = makeRunDir();
   const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}:${previousPath}`;
   try {
     const aliveLog = writeLog(dir, 'pluk-ret-alive.jsonl', 10);
     const deadLog = writeLog(dir, 'pluk-ret-dead.jsonl', 10);
