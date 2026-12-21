@@ -1,7 +1,8 @@
-// Covers the two long-timer paths in src/cli.ts that no other test reaches
+// Covers the long-timer paths in src/cli.ts that no other test reaches
 // because they only fire after 60 s (Subscriber file-wait timeout -> the
 // cmdSubscribe `sub.on('error')` handler) or every 30 s (cmdWatch's
-// log-rotation interval and its never-crash catch). The CLI is spawned with
+// log-rotation interval and its never-crash catch, and the session-less
+// classify stats publication). The CLI is spawned with
 // test/fixtures/fast-timers.mjs preloaded, which clamps those delays to
 // milliseconds without touching the production source.
 import { test } from 'node:test';
@@ -121,7 +122,7 @@ test('subscribe publishes stats/subscribe.json periodically and on exit without 
   assert.equal(attributed.linesRead, 3);
   assert.equal(attributed.malformedLines, 0);
   assert.equal(statSync(sessionStatsFile).mode & 0o777, 0o600);
-  assert.deepEqual(readdirSync(join(dir, 'stats')).sort(), ['subscribe-secret-sub.json', 'subscribe.json']);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')).sort(), ['subscribe-secret-sub.json', 'subscribe.json']);
 
   // A line appended after the last periodic write must still be counted in
   // the final snapshot written on exit.
@@ -192,10 +193,9 @@ test('watch rotates an oversized session log on its periodic check', async t => 
   }
 });
 
-test('session-less watch does not rotate the placeholder logs/stdin.jsonl', async t => {
+test('session-less watch publishes stats/classify.json but never rotates the placeholder logs/stdin.jsonl', async t => {
   const dir = makeRunDir('pluk-watch-no-session-');
   const logFile = join(dir, 'logs', 'stdin.jsonl');
-  const traceFile = join(dir, 'timer-trace.log');
   try {
     const original = [0, 1, 2].map(sampleLine).join('\n') + '\n';
     writeFileSync(logFile, original);
@@ -203,7 +203,6 @@ test('session-less watch does not rotate the placeholder logs/stdin.jsonl', asyn
     const child = spawnFast(['watch', '--cli=claude', `--run-dir=${dir}`], {
       PLUK_LOG_MAX_BYTES: '1',
       PLUK_LOG_KEEP_LINES: '1',
-      PLUK_TEST_TIMER_TRACE: traceFile,
     });
     reapOnFailure(t, child);
     let stdout = '';
@@ -213,9 +212,25 @@ test('session-less watch does not rotate the placeholder logs/stdin.jsonl', asyn
 
     child.stdin.write('esc to interrupt\n');
     await waitFor(() => stdout.includes('"type":"state_change"'), { label: 'state_change event' });
-    // Clamped ticks fire every ~20 ms; a rotation interval would have
-    // recorded its 30 s delay in the trace well within this window.
+    // Without a session the only 30 s interval armed is the classify stats
+    // publication (#643): wait for its clamped ticks to republish
+    // stats/classify.json. A rotation interval would rewrite the log on its
+    // very first tick (PLUK_LOG_MAX_BYTES is 1), so an untouched log after
+    // the classify snapshots have been republished is the proof no rotation
+    // interval is armed.
+    const statsFile = join(dir, 'stats', 'classify.json');
+    let snapshot;
+    await waitFor(() => {
+      try {
+        snapshot = JSON.parse(readFileSync(statsFile, 'utf-8'));
+      } catch {
+        return false;
+      }
+      return snapshot.linesSeen === 1;
+    }, { label: 'classify.json snapshot' });
     await new Promise(resolve => setTimeout(resolve, 500));
+    assert.equal(snapshot.command, 'classify');
+    assert.ok(!('logRotations' in snapshot) && !('logRotationFailures' in snapshot), 'no rotation counters without a log file');
 
     const exit = onExit(child);
     child.kill('SIGINT');
@@ -223,12 +238,8 @@ test('session-less watch does not rotate the placeholder logs/stdin.jsonl', asyn
     assert.equal(signal, null);
     assert.equal(code, 0);
     assert.equal(stderr, '');
-    let trace = '';
-    try {
-      trace = readFileSync(traceFile, 'utf-8');
-    } catch {}
-    assert.ok(!trace.split('\n').includes('30000'), 'no rotation interval is armed without a session');
     assert.equal(readFileSync(logFile, 'utf-8'), original, 'the placeholder log is left untouched');
+    assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')), ['classify.json'], 'the session-less pipe writes no shared watch file');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

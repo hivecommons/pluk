@@ -135,6 +135,27 @@ test('every stats/subscribe.json key is named in the session-monitoring runbook'
   assert.ok(doc.includes('stats/subscribe-<session>.json'), 'runbooks/session-monitoring-failure.md does not name stats/subscribe-<session>.json');
 });
 
+// #643: the session-less classify pipe (`pluk watch` with no session
+// positional, the `pluk-classify` bin) publishes its own stats/classify.json —
+// never the shared stats/watch.json, which is the freshness fallback for
+// session'd watchers — so every key it writes must be named in the monitoring
+// runbook, which states the pipe's objectives in a dedicated section.
+test('every stats/classify.json key is named in the session-monitoring runbook', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pluk-runbook-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, [join(ROOT, 'dist', 'cli.js'), 'watch', `--run-dir=${dir}`], {
+    encoding: 'utf8', input: '', timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const snapshot = JSON.parse(readFileSync(join(dir, 'stats', 'classify.json'), 'utf8'));
+  const doc = read('session-monitoring-failure.md');
+  const missing = Object.keys(snapshot)
+    .filter((key) => key !== 'pluk_stats' && key !== 'command')
+    .filter((key) => !doc.includes(`\`${key}\``));
+  assert.deepEqual(missing, [], `runbooks/session-monitoring-failure.md does not name stats/classify.json keys: ${missing.join(', ')}`);
+  assert.ok(doc.includes('stats/classify.json'), 'runbooks/session-monitoring-failure.md does not name stats/classify.json');
+});
+
 // Trusted Publishing only covers `npm publish`, and publish.yml marks every new
 // GitHub release Latest: the rollback runbook must say who can run the npm
 // containment steps and how to move the GitHub Latest badge back.

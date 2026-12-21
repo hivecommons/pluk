@@ -11,7 +11,8 @@ to an idle agent, so rate limits, errors and stalls go unnoticed.
 ## Objectives
 
 Targets for the pipeline (attach, watch, JSONL log, subscribe, and the rationguard
-watcher that consumes it), expressed in
+watcher that consumes it; the session-less classify pipe has its own section
+below), expressed in
 signals pluk already emits. A breach means open this runbook.
 
 | Objective | Signal | Target |
@@ -35,6 +36,28 @@ The table above covers detection and delivery of events to consumers. The
 other half of the rationguard rebuttal path — transporting the rebuttal to the
 agent over `pluk send` — has its own objectives in
 [send-failure.md](send-failure.md).
+
+### Session-less classify pipe
+
+`pluk watch` with no session positional — the `pluk-classify` bin, the form
+`@hivecommons/rationguard` shells out to — writes no JSONL log, so it
+publishes no `stats/watch.json` (a session-less writer would keep that file
+fresh while a session'd watcher is dead). It publishes its own snapshot at
+`<run-dir>/stats/classify.json` — initially, every 30 s, and on exit — with
+the same health counters a session'd watcher publishes. A consumer that reads
+only the pipe's stdout cannot see its stderr, so the snapshot is the only
+durable signal for a degraded classify run that still exits 0:
+
+| Objective | Signal | Target |
+| --- | --- | --- |
+| Classify freshness | Age of `updated_at` in `<run-dir>/stats/classify.json` | Under 60 s while the pipe runs; the file is rewritten every 30 s, so 60 s is two missed writes. The file outlives the process, so a stale file means the pipe exited or hung unless `statsWriteFailures` is above 0 |
+| Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/classify.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which a stdout-only consumer never sees, so this is the only durable signal |
+| Input, classification, sink and output health | `classifyErrors`, `inputErrors`, `emitErrors`, `outputErrors` in `stats/classify.json` | 0 over any period; a rising `outputErrors` means events are classified but not delivered (for example a closed consumer pipe) |
+| Stats writability | `statsWriteFailures` in `stats/classify.json` | 0; above 0, a stale snapshot does not prove the pipe died |
+
+Concurrent session-less pipes sharing a run dir replace the same
+`stats/classify.json`, so its freshness only proves that *some* classify pipe
+is alive — use a run dir per pipe when each needs to be scraped independently.
 
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
