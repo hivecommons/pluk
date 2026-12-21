@@ -76,7 +76,10 @@ test('attach to a host whose pipe cannot be confirmed warns', async () => {
   chmodSync(join(bin, 'pluk'), 0o755);
   writeFileSync(join(bin, 'rationguard'), '#!/bin/sh\necho "rg run dir: $PLUK_RUN_DIR"\n');
   chmodSync(join(bin, 'rationguard'), 0o755);
-  // With rationguard and no known terminal, attach prints how to connect.
+  // macOS would open a real terminal window.
+  writeFileSync(join(bin, 'osascript'), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(bin, 'osascript'), 0o755);
+  // With rationguard and no window to open, attach prints how to connect.
   const r = pluk(['attach', 'mute', '--rationguard', `--run-dir=${dir}`], bin, { TERM_PROGRAM: '' });
   assert.match(r.stderr, /capture for mute was not confirmed/);
   assert.match(r.stderr, new RegExp(`To interact with the agent: pluk open mute --run-dir=${dir}`));
