@@ -227,3 +227,39 @@ test('subscribe --diagnostics=<seconds> emits periodic ticks and a final summary
   assert.equal(outLines.length, 1);
   assert.equal(outLines[0].type, 'state_change');
 });
+
+test('subscribe --diagnostics emits a final summary on SIGTERM', async () => {
+  // The standard operator stop signal (`kill <pid>`, systemd, container
+  // stop): without a SIGTERM handler Node's default disposition kills the
+  // process with a signal death and the final summary is silently lost.
+  const dir = makeRunDir();
+  writeFileSync(
+    join(dir, 'logs', 'diag-sub-term.jsonl'),
+    eventLine({ ts: '2026-01-01T00:00:00.000Z', type: 'state_change', data: { to: 'idle' } }) + '\n',
+  );
+  const child = spawnCli([
+    'subscribe', 'diag-sub-term', `--run-dir=${dir}`, '--from-beginning',
+    '--diagnostics=1',
+  ]);
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', d => { stdout += d; });
+  child.stderr.on('data', d => { stderr += d; });
+  // The replayed event proves the tail loop is live and the signal handlers
+  // are installed before the signal is delivered.
+  await waitFor(child.stdout, out => out.includes('"type":"state_change"'), 'replayed event');
+  const exit = onExit(child);
+  child.kill('SIGTERM');
+  const { code, signal } = await exit;
+  assert.equal(signal, null, 'handler must catch SIGTERM, not die from it');
+  assert.equal(code, 0);
+
+  const final = diagnosticsLines(stderr).find(d => d.final === true);
+  assert.ok(final, `no final summary in: ${stderr}`);
+  assert.equal(final.command, 'subscribe');
+  assert.equal(final.linesRead, 1, 'sub.stats() must be the live snapshot');
+  // Diagnostics never reach stdout, which carries only the replayed event.
+  const outLines = stdout.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+  assert.equal(outLines.length, 1);
+  assert.equal(outLines[0].type, 'state_change');
+});
