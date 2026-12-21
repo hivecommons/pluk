@@ -15,14 +15,16 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { createAttachHarness } from './helpers/attach-stubs.js';
-import { splitShellWords } from '../dist/attach.js';
+import { resolvePlukBin, splitShellWords } from '../dist/attach.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 const pkgVersion = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf-8')).version;
@@ -65,7 +67,7 @@ for (const flags of [
     ], stubs);
     assert.equal(code, 0);
     assert.deepEqual(
-      stderr.split('\n').filter(line => line.startsWith('Warning:')),
+      stderr.split('\n').filter(line => line.startsWith('Warning:') && !line.startsWith('Warning: capture for ')),
       flags.map(flag => `Warning: ${flag.split('=')[0]} is ignored without --rationguard`),
     );
     assert.match(stubs.log('tmux'), /^new-session /m);
@@ -117,6 +119,20 @@ test('fresh session wires pipe-pane before send-keys so start-up output is captu
   assert.ok(newSession >= 0 && pipePane >= 0 && startCli >= 0, `missing tmux calls: ${lines.join('\n')}`);
   assert.ok(newSession < pipePane, 'new-session must precede pipe-pane');
   assert.ok(pipePane < startCli, 'pipe-pane must precede the send-keys that starts the CLI');
+});
+
+// Guards the production default (5 s) end-to-end: attach's first wiring call
+// is bounded at the seam's default, so a wedged tmux server — one that accepts
+// the socket but never answers — fails the attach with ETIMEDOUT instead of
+// hanging it forever and leaving a half-wired session (#576). runAttach caps
+// the child at 15 s, so a dropped bound surfaces here as a timeout kill, not
+// a green run.
+test('a wedged tmux server fails attach with ETIMEDOUT instead of hanging it', () => {
+  const stubs = makeStubs({ which: ['tmux', 'pluk'], tmuxHangs: true });
+  const { code, stderr } = runAttach(['agent-w', `--run-dir=${makeRunDir()}`, '--no-open'], stubs);
+  assert.equal(code, 1);
+  assert.match(stderr, /ETIMEDOUT/);
+  assert.doesNotMatch(stubs.log('tmux'), /^new-session /m, 'the wedged server must fail attach before any session is created');
 });
 
 test('attach fails the pipe-pane size guard before creating the tmux session', () => {
@@ -318,6 +334,24 @@ test('when pluk and the npx fallback are both unavailable, pipe-pane is skipped 
   assert.match(stderr, /pluk binary not found, skipping pipe-pane/);
   assert.match(stderr, /npm install -g @hivecommons\/pluk/);
   assert.ok(!stubs.log('tmux').includes('pipe-pane'), 'pipe-pane should not run');
+});
+
+// The probe runs during attach whenever pluk is not on PATH; a stalled
+// registry or network must not hang the attach indefinitely (#576).
+test('resolvePlukBin abandons a stalled npx probe instead of hanging attach', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pluk-hung-npx-'));
+  const savedPath = process.env.PATH;
+  try {
+    writeFileSync(join(dir, 'npx'), '#!/bin/sh\nexec sleep 30\n');
+    chmodSync(join(dir, 'npx'), 0o755);
+    process.env.PATH = `${dir}:${savedPath}`;
+    const started = Date.now();
+    assert.equal(resolvePlukBin(50, () => ''), '');
+    assert.ok(Date.now() - started < 10_000, 'the stalled probe must be abandoned, not waited out');
+  } finally {
+    process.env.PATH = savedPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // --- rationguard branch ------------------------------------------------------------

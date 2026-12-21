@@ -1,4 +1,4 @@
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir } from './run-dir.js';
 
@@ -40,5 +40,26 @@ export function writeLocalStats(
         // Best-effort cleanup, including when the run dir disappears mid-write.
       }
     }
+  }
+}
+
+/**
+ * Cadence at which `pluk watch` republishes stats/watch.json (its rotation
+ * check tick in cli.ts reuses this constant, so the two cannot drift).
+ */
+export const LOCAL_STATS_INTERVAL_MS = 30_000;
+
+/**
+ * Epoch ms of the `updated_at` in `<run-dir>/stats/<command>.json`, or null
+ * when the file is missing, unreadable, or carries no parseable timestamp.
+ */
+export function readLocalStatsUpdatedAt(command: 'watch' | 'send', runDir?: string): number | null {
+  try {
+    const raw = readFileSync(join(resolveRunDir(runDir), 'stats', `${command}.json`), 'utf-8');
+    const parsed = JSON.parse(raw) as { updated_at?: unknown };
+    const ms = typeof parsed.updated_at === 'string' ? Date.parse(parsed.updated_at) : NaN;
+    return Number.isNaN(ms) ? null : ms;
+  } catch {
+    return null;
   }
 }
