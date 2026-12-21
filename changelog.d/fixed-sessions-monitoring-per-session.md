@@ -1,0 +1,1 @@
+- `pluk sessions` now judges each row's `MONITORING` freshness on the session's own `stats/watch-<session>.json` (falling back to the shared `stats/watch.json` only when no per-session snapshot exists), so a hung watcher reads `stale` instead of `ok` while any sibling watcher in the same run dir keeps the shared snapshot fresh (#634).
