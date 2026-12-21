@@ -1,0 +1,1 @@
+- `pluk subscribe` now counts failed `stats/subscribe.json` writes as `statsWriteFailures` (in `--diagnostics` and in the next successful snapshot), and `pluk send` warns on stderr and counts `statsWriteFailures` when `stats/send.json` cannot be written, so neither health snapshot can freeze silently and read green.

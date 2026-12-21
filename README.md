@@ -260,6 +260,10 @@ initially, every 30 seconds, and on exit, without requiring `--diagnostics`.
 It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
 `logRotations`, `rotationGaps`), so a subscriber started by another process
 can be inspected without restarting it or finding where its stderr goes.
+`statsWriteFailures` counts failed writes of this file itself (for example an
+unwritable run dir), also shown in `subscribe --diagnostics`: when it is above
+0, a stale `updated_at` means the subscriber cannot write its stats, not that
+it is stuck.
 
 The shared tmux send seam publishes `<run-dir>/stats/send.json` after each
 send-keys attempt, including attach's CLI launch. `tmuxSendFailures` counts
@@ -269,6 +273,10 @@ previous snapshot under a short-lived lock in `stats/`, so concurrent senders
 (a rebuttal racing a manual send) cannot silently drop an attempt or a
 failure; a snapshot written after an unreadable predecessor carries
 `sendTotalsReset` to mark that the totals restarted from zero.
+`statsWriteFailures` counts writes of this file that failed in that process,
+and a failed write also prints a `could not write stats/send.json` warning to
+the sending process's stderr, so a supervisor capturing it can tell a stale
+snapshot from transport health.
 `pluk send` resolves the directory from `PLUK_RUN_DIR` or the default, while
 attach uses its selected run directory. A watcher does not send tmux keys.
 
