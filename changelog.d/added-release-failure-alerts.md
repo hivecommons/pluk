@@ -1,0 +1,1 @@
+- `publish.yml` and `auto-release.yml` now open (or comment on) a GitHub issue when the release pipeline fails, and `auto-release.yml` does the same when a version bump has no nonempty `CHANGELOG.md` section and so silently does not tag, so a stopped npm release train reaches a maintainer (#611).

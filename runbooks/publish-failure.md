@@ -6,6 +6,10 @@ then `publish` (npm), then `release` (GitHub release). Which job failed decides 
 recovery. For a version that already reached npm and is bad, use
 `release-rollback.md` instead.
 
+## Detect
+
+A failed publish or auto-release run, or a version bump with no CHANGELOG section, opens an issue titled `Release pipeline failed: ...` or `Release stalled: ...`. Start triage from that issue's run link.
+
 ## Triage
 
 ```sh

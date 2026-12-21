@@ -9,6 +9,7 @@ on:
 permissions:
   contents: write
   actions: write
+  issues: write
 
 concurrency:
   group: auto-release
@@ -49,6 +50,7 @@ jobs:
           awk -v h="## $ver" 'index($0, h " ")==1 || $0==h {f=1; next} f && /^## /{exit} f' CHANGELOG.md > /tmp/auto-release-notes.md
           if ! grep -q '[^[:space:]]' /tmp/auto-release-notes.md; then
             echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "stalled=true" >> "$GITHUB_OUTPUT"
             echo "::notice::No nonempty CHANGELOG section for $ver; not tagging"
             exit 0
           fi
@@ -70,3 +72,34 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "refs/tags/$TAG"
+
+      # A bump without a rolled CHANGELOG section exits green above, so leave a
+      # repo-visible artifact for maintainers instead of only a log notice.
+      - name: Alert that the release is stalled
+        if: steps.version.outputs.stalled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          title="Release stalled: $TAG has no CHANGELOG section"
+          body="package.json is at ${TAG#v} but CHANGELOG.md has no nonempty '## ${TAG#v}' section, so $GITHUB_WORKFLOW did not tag or publish. Roll the changelog.d fragments and bump: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/publish-failure.md)"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
+      - name: Alert that the release pipeline failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="Release pipeline failed: auto-release on main"
+          body="$GITHUB_WORKFLOW failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/publish-failure.md)"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

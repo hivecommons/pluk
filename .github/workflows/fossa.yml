@@ -49,11 +49,42 @@ jobs:
           team: Hive Commons
           branch: ${{ github.head_ref || github.ref_name }}
 
+      # `fossa analyze` above returns as soon as FOSSA accepts the upload; the
+      # revision is then built asynchronously on FOSSA's side. A PR whose CI
+      # starts inside that window fails `fossa test --diff <base>` with
+      # "Revision for locator ... was not found" even though the diff is clean
+      # (#615), so this step retries only that error while the base analysis
+      # settles (~6 min observed between a main push and green PR runs). Any
+      # other failure — a real policy violation — exits 1 immediately. The
+      # action run above installs the fossa CLI and leaves it on PATH, and
+      # FOSSA_API_KEY is already in the job environment, so the step can call
+      # the CLI directly instead of going through the action (which has no
+      # retry support).
       - name: Run FOSSA policy test
         if: env.FOSSA_API_KEY != '' && github.event_name == 'pull_request'
-        uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0
-        with:
-          api-key: ${{ secrets.FOSSA_API_KEY }}
-          project: hivecommons/pluk
-          run-tests: true
-          test-diff-revision: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        env:
+          FOSSA_DIFF_REVISION: ${{ github.event.pull_request.base.sha }}
+        run: |
+          log="$(mktemp)"
+          attempt=1
+          while [ "$attempt" -le 10 ]; do
+            if fossa test --project hivecommons/pluk --diff "$FOSSA_DIFF_REVISION" 2>&1 | tee "$log"; then
+              # fossa can exit 0 on a failed policy test; the action treated
+              # these output markers as failure, and so does this step.
+              if grep -Eq 'A fatal error occurred|Test failed\. Number of issues found' "$log"; then
+                exit 1
+              fi
+              exit 0
+            fi
+            if ! grep -q 'was not found' "$log"; then
+              exit 1
+            fi
+            if [ "$attempt" -ge 10 ]; then
+              echo "::error::FOSSA published no analysis for base revision $FOSSA_DIFF_REVISION after $attempt attempts"
+              exit 1
+            fi
+            echo "::notice::FOSSA has not finished analyzing base revision $FOSSA_DIFF_REVISION (attempt $attempt of 10); retrying in 45s"
+            sleep 45
+            attempt=$((attempt + 1))
+          done
