@@ -1,1 +1,0 @@
-- The `pluk send` runbook now states delivery objectives (exit 0 per invocation, `tmuxSendFailures` = 0 in `stats/send.json`), bounded to the latest-invocation snapshot the counter actually supports, and the monitoring runbook's Objectives section cross-links them so both halves of the rationguard rebuttal path have stated expectations.

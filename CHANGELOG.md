@@ -2,6 +2,35 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.13.0 - 2026-12-21
+
+### Added
+
+- `Subscriber#stats()` and `pluk subscribe --diagnostics` now report `logRotations` (resumes after an in-place log rotation) and `rotationGaps` (resumes where the last delivered line had already been rotated away, so lines in between were lost).
+- `pluk subscribe --stall-after=<secs>` exits 1 when the log goes silent and the publisher's `stats/watch.json` is stale or its pid is not running. The monitoring runbook now states freshness and delivery objectives.
+- `pluk watch <session>` now reports `logRotations` and `logRotationFailures` in `<run-dir>/stats/watch.json`, so a session log that can no longer be rotated (and grows without bound) is visible without stderr noise.
+
+### Changed
+
+- `test/cli-support-matrix.test.js` now fails when the ROADMAP "Recently shipped" or README pattern-files prose list omits a bundled CLI; the ROADMAP line now names IBM Bob (`bob`) (#521).
+- The release rollback runbook now says the npm deprecate and dist-tag steps need an npm maintainer login (Trusted Publishing only covers `npm publish`) and moves the GitHub release `Latest` badge back to the last good version.
+- The release rollback runbook now contains the running fleet, not just the registry: it enumerates attached sessions (`pluk sessions`), re-runs `pluk attach <session>` to replace each session's pipe-pane watcher with one launched from the pinned good binary, verifies events flow again, and warns that on hosts without a global `pluk` the watcher is `npx`-pinned to the attaching release and `npm deprecate` does not stop `npx`, so the good version must be on `PATH` before re-attaching there.
+- The `pluk send` runbook now states delivery objectives (exit 0 per invocation, `tmuxSendFailures` = 0 in `stats/send.json`), bounded to the latest-invocation snapshot the counter actually supports, and the monitoring runbook's Objectives section cross-links them so both halves of the rationguard rebuttal path have stated expectations.
+- `pluk subscribe --verbose` now logs each poll that finds the log file missing while it waits for the file to appear.
+
+### Fixed
+
+- attach: a relative `--run-dir` or `PLUK_RUN_DIR` is now resolved against the current working directory, so the `tmux pipe-pane` watcher (which runs in the tmux server's directory) writes to the same log instead of silently losing events.
+- `publish.yml` now queues same-tag runs in a per-ref concurrency group and skips `npm publish` with a notice when the version is already on the npm registry, so the publish-failure runbook's manual re-dispatch recovery finishes green instead of failing red against a release that actually shipped.
+- `stats/send.json` now carries cumulative `sendFailuresTotal` and `sendAttemptsTotal` so failed sends can be counted over a period.
+- `pluk send` now fails with `ETIMEDOUT` after 5 s instead of hanging when the tmux server is wedged, and `pluk subscribe --stall-after` now treats a capture-mode publisher whose `captureFailures` keeps rising as dead.
+- `pluk subscribe --stall-after` now treats a rising `classifyErrors` or `inputErrors` in `stats/watch.json` (a publisher whose classifier keeps throwing, or whose input stream keeps erroring, so lines are dropped before becoming events) as a dead publisher, and the session-monitoring runbook lists input and classification health as an objective.
+- `pluk subscribe --stall-after` now treats a rising `emitErrors` in `stats/watch.json` (a publisher whose event sink keeps throwing) as a dead publisher, and the session-monitoring runbook lists sink delivery as an objective.
+- `pluk subscribe` now reads a log that did not exist when it started from the first line, so events written before it noticed the file are no longer dropped.
+- `pluk subscribe` now exits cleanly (status 0) when its stdout reader goes away, for example `pluk subscribe s | head -n1`, instead of crashing with an unhandled `write EPIPE` stack trace.
+- `subscribe()` no longer crashes the host process when the log file never appears and no `'error'` listener is attached; the error is logged instead.
+- `pluk send` and `pluk attach` now persist their own send stats; the tmux transport module no longer writes to the run directory. Stats files are unchanged.
+
 ## 0.12.0 - 2026-11-09
 
 ### Added
