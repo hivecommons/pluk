@@ -2,9 +2,11 @@
 // path, which test/cli.test.js and test/run-tests-runner.test.js leave
 // unexercised: a session name that fails validateSessionName must skip log
 // rotation (never derive a log path from it) while classification keeps
-// working, and the npm-test runner must propagate the child suite's exit
-// status and refuse an empty test directory. Same spawn harness style as
-// test/cli.test.js.
+// working — and must say so on stderr, because a watcher that silently never
+// writes stats/watch.json reads as a dead one during triage — while the
+// "stdin" placeholder (no session positional) skips quietly. Also pins the
+// npm-test runner propagating the child suite's exit status and refusing an
+// empty test directory. Same spawn harness style as test/cli.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -49,6 +51,47 @@ test('watch with a traversal session name skips rotation but still emits events'
   } finally {
     rmSync(runDir, { recursive: true, force: true });
   }
+});
+
+// --- watch: unsafe session label warns while skipping rotation --------------------
+
+test('watch with a space in the session name warns that rotation and stats publication are skipped (#625)', () => {
+  const runDir = mkdtempSync(join(tmpdir(), 'pluk-watch-warn-'));
+  try {
+    // tmux allows session names containing spaces; pluk's safe-name check
+    // does not, so this is the shape a hand-wired pipe-pane can really hit.
+    const { code, stdout, stderr } = run(
+      CLI,
+      ['watch', 'has space', '--cli=claude', '--include-raw', `--run-dir=${runDir}`],
+      { input: 'esc to interrupt\n' },
+    );
+    assert.equal(code, 0);
+    // Classification keeps working on the unsafe label.
+    const events = stdout.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+    assert.ok(events.length >= 1, `expected events, got: ${stdout}`);
+    assert.ok(events.every(ev => ev.session === 'has space'));
+    // The skip must be explainable during triage: one warning names why
+    // stats/watch.json and rotation are missing for this watcher.
+    assert.match(stderr, /Warning: session label is not safe for a log path/);
+    assert.match(stderr, /Unsafe session name "has space"/);
+    assert.match(stderr, /Log rotation and stats\/watch\.json publication are skipped/);
+    // And no log path may be derived from the unsafe name.
+    assert.deepEqual(readdirSync(runDir), [], 'no log path derived inside the run dir');
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+test('watch with no session positional stays silent about the skipped rotation', () => {
+  const { code, stderr } = run(
+    CLI,
+    ['watch', '--cli=claude', '--include-raw'],
+    { input: 'esc to interrupt\n' },
+  );
+  // The "stdin" placeholder writes to no log file, so the skip is intended:
+  // it must not warn like an unsafe label does.
+  assert.equal(code, 0);
+  assert.doesNotMatch(stderr, /not safe for a log path/);
 });
 
 // --- run-tests.mjs main(): empty dir refusal and exit-status propagation -----------

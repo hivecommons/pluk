@@ -43,18 +43,18 @@ On Node 22 or newer, `npm test` also enforces the project coverage thresholds (l
 
 ## CI checks and branch protection
 
-The [Test workflow](.github/workflows/test.yml) runs on every pull request as a matrix over `os` × `node-version`, and each leg reports one check run named `test (<os>, <node-version>)`:
+The [Test workflow](.github/workflows/test.yml) runs on every pull request as a matrix over `os` × `node-version`, and each leg reports one check run named by the matrix job's explicit `name:` line, `test (<os>, <node-version>)`:
 
 - `test (ubuntu-latest, 22)`
 - `test (ubuntu-latest, 24)`
 - `test (ubuntu-latest, 26)`
 - `test (macos-latest, 24)`
 
-Branch protection on `main` requires these checks **by name**, and the names are derived from the matrix. Any change to the matrix — a new `os` or `node-version` value, a renamed runner label, a new axis — renames the checks while branch protection keeps requiring the old names, so every PR reports *merge blocked* even with all legs green and only merges that bypass the gate can land. That is exactly what adding the `os` axis in #555 did on 2026-12-21; see #619.
+Branch protection on `main` requires these checks **by name**, and the names interpolate the matrix values into the job's `name:` line. The job pins its names explicitly — the template reproduces byte-for-byte what GitHub would otherwise derive from the job id plus the matrix values, so pinning it changed nothing when it was introduced, but renaming the job can no longer rename the checks. Any change to the matrix — a new `os` or `node-version` value, a renamed runner label, a new axis — or to the `name:` template renames the checks while branch protection keeps requiring the old names, so every PR reports *merge blocked* even with all legs green and only merges that bypass the gate can land. That is exactly what adding the `os` axis in #555 did on 2026-12-21; see #619.
 
-If your PR changes the Test workflow matrix:
+If your PR changes the Test workflow matrix or its `name:` template:
 
-1. Update the check-name list above to the new legs. `test/required-checks.test.js` fails `npm test` if this list drifts from the matrix, so the rename cannot land silently.
+1. Update the check-name list above to the new legs. `test/required-checks.test.js` fails `npm test` if this list drifts from the matrix, or if the `name:` template stops reproducing the names, so the rename cannot land silently.
 2. List the new check names in the PR body and have a repository admin update the required status checks of the `main` branch protection rule (repository Settings → Branches → the `main` rule) to match, in the same change. Branch protection is repository settings, so it cannot travel with the PR — call the admin step out in the PR body so it is not forgotten.
 3. Do not work around a mismatch by unrequiring the checks or merging with a bypass. The required matrix is the only pre-merge gate that runs every leg: `auto-release.yml` tags and dispatches `publish.yml` on every push to `main`, and `publish.yml` re-tests a single leg only (Node 22, ubuntu-latest), so a regression visible only on Node 24/26 or macOS would otherwise ship to npm as `latest`.
 
