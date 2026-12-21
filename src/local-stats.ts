@@ -43,7 +43,10 @@ export function writeLocalStats(
   }
 }
 
-/** Cadence at which `pluk watch` republishes stats/watch.json. */
+/**
+ * Cadence at which `pluk watch` republishes stats/watch.json (its rotation
+ * check tick in cli.ts reuses this constant, so the two cannot drift).
+ */
 export const LOCAL_STATS_INTERVAL_MS = 30_000;
 
 /**

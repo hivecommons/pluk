@@ -11,12 +11,16 @@ import { resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run
 import { attach, splitShellWords } from './attach.js';
 import { send } from './send.js';
 import { ANSI_GREEN, ANSI_CYAN, ANSI_DIM, ANSI_BOLD, ANSI_RESET, paintStdout } from './ansi.js';
-import { writeLocalStats } from './local-stats.js';
+import { LOCAL_STATS_INTERVAL_MS, writeLocalStats } from './local-stats.js';
 import { packageVersion } from './version.js';
 import { COMMAND_FLAGS, parseArgs } from './cli-args.js';
 
-/** How often a running `pluk watch` checks its log file for rotation. */
-const LOG_ROTATE_CHECK_INTERVAL_MS = 30_000;
+/**
+ * How often a running `pluk watch` checks its log file for rotation. The same
+ * tick republishes stats/watch.json, so it is tied to the cadence that
+ * `pluk sessions` uses for its freshness threshold.
+ */
+const LOG_ROTATE_CHECK_INTERVAL_MS = LOCAL_STATS_INTERVAL_MS;
 
 function usage(): void {
   console.log(`${paintStdout(ANSI_BOLD, 'pluk')} — structured events from AI agent terminal output

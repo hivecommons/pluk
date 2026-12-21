@@ -316,6 +316,8 @@ function openTmuxInNewWindow(session: string): void {
 const VERIFY_TIMEOUT_MS = 3000;
 const VERIFY_POLL_MS = 100;
 
+// attach is fully synchronous (execFileSync); Atomics.wait is Node's only
+// synchronous sleep, so do not swap it for setTimeout.
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }

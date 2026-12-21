@@ -4,8 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAttachHarness } from './helpers/attach-stubs.js';
-import { writeStub } from './helpers/attach-stubs.js';
+import { createAttachHarness, writeStub } from './helpers/attach-stubs.js';
 
 const scratch = mkdtempSync(join(tmpdir(), 'pluk-attach-verify-'));
 const { makeStubs, runAttach, makeRunDir } = createAttachHarness(scratch);
