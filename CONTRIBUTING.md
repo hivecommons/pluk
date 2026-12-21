@@ -58,6 +58,8 @@ If your PR changes the Test workflow matrix:
 2. List the new check names in the PR body and have a repository admin update the required status checks of the `main` branch protection rule (repository Settings → Branches → the `main` rule) to match, in the same change. Branch protection is repository settings, so it cannot travel with the PR — call the admin step out in the PR body so it is not forgotten.
 3. Do not work around a mismatch by unrequiring the checks or merging with a bypass. The required matrix is the only pre-merge gate that runs every leg: `auto-release.yml` tags and dispatches `publish.yml` on every push to `main`, and `publish.yml` re-tests a single leg only (Node 22, ubuntu-latest), so a regression visible only on Node 24/26 or macOS would otherwise ship to npm as `latest`.
 
+The [Mutation workflow](.github/workflows/mutation.yml) is deliberately **not** part of that gate. It is advisory (`stryker` `thresholds.break` is null, and every Stryker job is `continue-on-error`) and runs only on a nightly schedule and on manual dispatch. Its shards take 40-60 minutes, so as a pull-request trigger it held merge admission for up to an hour under a required-check policy that treats every reported context as required. Do not add a `pull_request` trigger back: `test/mutation-workflow.test.js` fails `npm test` if one appears.
+
 ## Adding or fixing a pattern set
 
 Pattern sets are the easiest way to start contributing to pluk. To report a misclassification or ask for a new CLI without writing the patterns yourself, use the [pattern request form](https://github.com/hivecommons/pluk/issues/new?template=pattern_request.yml).

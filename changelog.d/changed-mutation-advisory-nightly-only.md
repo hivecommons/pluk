@@ -1,0 +1,1 @@
+- The advisory mutation-testing workflow now runs only on its nightly schedule and on manual dispatch, never on a pull request. Individual Stryker shards take 40-60 minutes and a Prow/Tide status treats every reported context as required, so the pull-request run held merge admission for up to an hour on a report-only check; the nightly run still mutates every file from scratch.

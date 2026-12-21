@@ -1,20 +1,22 @@
 # Advisory mutation-testing report (#405, #420). Report-only: stryker
-# thresholds.break is null, every Stryker job is continue-on-error and none is
-# a required check. Each source file is mutated in its own matrix job because
-# the command runner replays the whole suite (30-50 s) per mutant, so a single
-# job for the whole tree (or even for one large file) never finished inside
-# its timeout and no report was ever written. Pull requests mutate only the
-# changed src files; the nightly run mutates every file from scratch (no
-# incremental restore, so a result is always a fresh measurement). A ratchet
-# is a separate decision.
+# thresholds.break is null and every Stryker job is continue-on-error, so no
+# score can fail a build. It runs only on its nightly schedule and on manual
+# dispatch, never on a pull request: individual shards take 40-60 minutes
+# (the unsplit cli.ts has never finished at all), and a Prow/Tide status that
+# treats every context on the head as required until it is declared optional
+# held merge admission for up to an hour on a check this file itself calls
+# advisory. Each source file is mutated in its own matrix job because the
+# command runner replays the whole suite (30-50 s) per mutant, so a single job
+# for the whole tree (or even for one large file) never finished inside its
+# timeout and no report was ever written. The nightly run mutates every file
+# from scratch (no incremental restore, so a result is always a fresh
+# measurement). A ratchet is a separate decision.
 name: Mutation (advisory)
 
 on:
   schedule:
     - cron: "0 5 * * *"
   workflow_dispatch:
-  pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -31,20 +33,11 @@ jobs:
       files: ${{ steps.files.outputs.files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
 
       - name: Select files to mutate (one matrix entry per file)
         id: files
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            list=$(git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- 'src/*.ts' 'src/**/*.ts' | { grep -v '\.test\.ts$' || true; })
-          else
-            list=$(git ls-files 'src/*.ts' 'src/**/*.ts' | { grep -v '\.test\.ts$' || true; })
-          fi
+          list=$(git ls-files 'src/*.ts' 'src/**/*.ts' | { grep -v '\.test\.ts$' || true; })
           # subscriber.ts is the one shard that has never finished; mutate it as two
           # line ranges so each job stays well inside the window a runner survives.
           # The cut is the line of the `mutation-shard-cut` comment in the source, so
@@ -57,7 +50,7 @@ jobs:
           files=$(printf '%s\n' "$list" | sed '/^$/d' | sort -u | jq -R . | jq -sc .)
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "Mutating: $files"
-          [ "$files" != "[]" ] || echo "No changed src files; skipping mutation run."
+          [ "$files" != "[]" ] || echo "No tracked src files; skipping mutation run."
 
   mutation:
     needs: select
