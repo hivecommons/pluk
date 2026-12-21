@@ -20,7 +20,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   sessions: new Set(['run-dir', 'json', 'active']),
   subscribe: new Set(['run-dir', 'filter', 'from-beginning', 'verbose', 'diagnostics', 'stall-after', 'exit-on-gap']),
   watch: new Set(['cli', 'patterns-dir', 'filter', 'include-raw', 'capture', 'pane', 'diagnostics', 'run-dir']),
-  send: new Set(['session', 'text', 'enter', 'literal']),
+  send: new Set(['session', 'text', 'enter', 'literal', 'run-dir']),
   clean: new Set(['run-dir', 'older-than', 'dry-run', 'json']),
   patterns: new Set(['cli', 'patterns-dir']),
   version: new Set(),

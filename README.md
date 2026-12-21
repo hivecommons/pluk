@@ -204,7 +204,7 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures` (at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count), `emitErrors`, `classifyErrors`, `inputErrors`, `outputErrors` or `logRotationFailures` rising between reads: a watcher discarding its input, classified events or sink writes, swallowing output and process faults, or a session log that can no longer be rotated and grows without bound); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
 | `subscribe` | `--exit-on-gap` | Exit 1 with an error the moment a log rotation gets ahead of the subscriber (`rotationGaps` rises: its last delivered line was rotated away, so the lines in between were never delivered). The kept tail is still delivered first; restart with `--from-beginning` to replay the whole log. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
-| `sessions`, `subscribe`, `watch`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
+| `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
 | `sessions` | `--json` | Print the session list as JSON instead of a table; exits 1 (with `[]` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
 | `sessions` | `--active` | List only sessions whose tmux session still exists; ended sessions' logs are skipped without being read, so the listing stays cheap on a run dir that has accumulated stale logs |
 | `clean` | `--older-than=<days>` | Positive integer retention age: a session log is pruned only when its session no longer exists in tmux **and** the log's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
@@ -302,8 +302,9 @@ failure; a snapshot written after an unreadable predecessor carries
 and a failed write also prints a `could not write stats/send.json` warning to
 the sending process's stderr, so a supervisor capturing it can tell a stale
 snapshot from transport health.
-`pluk send` resolves the directory from `PLUK_RUN_DIR` or the default, while
-attach uses its selected run directory. A watcher does not send tmux keys.
+`pluk send` resolves the directory from `--run-dir`, else `PLUK_RUN_DIR`, else
+the default, while attach uses its selected run directory. A watcher does not
+send tmux keys.
 
 Each file is a **latest process snapshot**, not an aggregate across processes
 or sessions. Concurrent writers replace the same fixed file; use a separate
