@@ -36,8 +36,8 @@ agent over `pluk send` — has its own objectives in
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness, liveness,
-capture-health, sink delivery, input and classification, or classification coverage
-objectives above (a capture-mode publisher whose `captureFailures` has risen by
+capture-health, sink delivery, input and classification, output survival guard, or
+classification coverage objectives above (a capture-mode publisher whose `captureFailures` has risen by
 at least 10 since the stall began and is still rising between reads is treated
 as dead even while its process runs), or when lines keep arriving that long but none are
 well-formed pluk events (the log integrity objective — a corrupt log or a

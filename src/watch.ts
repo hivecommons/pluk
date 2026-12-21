@@ -78,6 +78,11 @@ export interface ClassificationStats {
   classifierMisses: number;
 }
 
+/** Shared counter box for swallowed output faults (#587). */
+export interface OutputErrorBox {
+  count: number;
+}
+
 export interface WatchOptions {
   session: string;
   cli?: string;
@@ -117,7 +122,7 @@ export interface WatchOptions {
    * guards are installed before the watcher exists; every stats() snapshot
    * reports its live value as {@link WatchStats.outputErrors} (#587).
    */
-  outputErrors?: { count: number };
+  outputErrors?: OutputErrorBox;
   onEvent: (event: PlukEvent) => void;
 }
 

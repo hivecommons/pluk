@@ -2,7 +2,7 @@
 
 import { basename, join } from 'node:path';
 import { Subscriber } from './subscriber.js';
-import { watch, CAPTURE_FAILURE_EXIT_COUNT, CAPTURE_FAILURE_EXIT_MS } from './watch.js';
+import { watch, CAPTURE_FAILURE_EXIT_COUNT, CAPTURE_FAILURE_EXIT_MS, type OutputErrorBox } from './watch.js';
 import { startDiagnostics, log, MAX_INTERVAL_MS } from './diagnostics.js';
 import { PLUK_EVENT_TYPES, type PlukEventType } from './event.js';
 import { listAvailableCLIs, bundledPatternsDir, getPatterns, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
@@ -65,7 +65,7 @@ ${paintStdout(ANSI_CYAN, 'Examples:')}
 `);
 }
 
-function installPipePaneErrorHandlers(outputErrors: { count: number }): void {
+function installPipePaneErrorHandlers(outputErrors: OutputErrorBox): void {
   // Survival stays the point — pipe-pane must not lose its watcher over a
   // swallowed exception — but the fault is counted (#587): an absorbed
   // uncaughtException or unhandledRejection otherwise leaves the watcher
