@@ -92,7 +92,7 @@ test('auto-release alerts maintainers on a stalled or failed release', () => {
   assert.match(step(workflow, 'Decide whether this version needs a release'), /stalled=true/);
   assert.match(workflow, /issues: write/);
   assert.match(workflow, /name: Alert that the release is stalled\n\s+if: steps\.version\.outputs\.stalled == 'true'/);
-  assert.match(workflow, /name: Alert that the release pipeline failed\n\s+if: failure\(\)/);
+  assert.match(workflow, /name: Alert that the release pipeline failed\n\s+if: cancelled\(\) \|\| failure\(\)/);
   const env = { ...process.env, TAG: 'v0.10.0', GITHUB_REPOSITORY: 'hivecommons/pluk', GITHUB_RUN_ID: '7', GITHUB_WORKFLOW: 'Auto Release', GITHUB_SERVER_URL: 'https://github.com' };
   for (const [existing, verb] of [['', 'create'], ['42', 'comment']]) {
     const r = spawnSync('bash', ['-e', '-c', `gh() { if [ "$2" = list ]; then echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }\n${step(workflow, 'Alert that the release is stalled')}`], { env, encoding: 'utf8' });

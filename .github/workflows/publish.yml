@@ -140,7 +140,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [verify-tag, publish, release]
-    if: failure()
+    if: cancelled() || failure()
     permissions:
       issues: write
     steps:
