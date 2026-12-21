@@ -11,6 +11,8 @@ export interface SendOptions {
   text: string;
   enter?: boolean;
   literal?: boolean;
+  /** Run dir for the `stats/send.json` snapshot; resolved as `--run-dir` > `PLUK_RUN_DIR` > default. */
+  runDir?: string;
 }
 
 /**
@@ -145,6 +147,6 @@ export function send(opts: SendOptions): void {
   // corruption of characters like `!`, `$`, backslash, or quotes, and a
   // session name with spaces or metacharacters cannot break the command.
   for (const args of buildSendCommands(opts)) {
-    runWithSendStats(args, tmuxSendKeys);
+    runWithSendStats(args, tmuxSendKeys, opts.runDir);
   }
 }

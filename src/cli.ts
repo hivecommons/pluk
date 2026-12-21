@@ -31,7 +31,7 @@ ${paintStdout(ANSI_CYAN, 'Usage:')}
   pluk sessions [--run-dir=<path>] [--json] [--active]
   pluk subscribe <session> [--run-dir=<path>] [--filter=type1,type2] [--from-beginning] [--verbose] [--diagnostics[=secs]] [--stall-after=<secs>] [--exit-on-gap]
   pluk watch <session> [--cli=claude] [--filter=type1,type2] [--include-raw] [--capture[=ms]] [--diagnostics[=secs]] [--patterns-dir=<dir>] [--pane=<pane>] [--run-dir=<path>]
-  pluk send <session> [--session=<session>] --text="<text>" [--enter] [--literal]
+  pluk send <session> [--session=<session>] --text="<text>" [--enter] [--literal] [--run-dir=<path>]
   pluk clean [--older-than=<days>] [--dry-run] [--run-dir=<path>] [--json]
   pluk patterns [--cli=claude] [--patterns-dir=<dir>]
   pluk version
@@ -553,6 +553,7 @@ function cmdSend(args: string[]): void {
       text,
       enter: flags['enter'] === 'true',
       literal: flags['literal'] === 'true',
+      runDir: flags['run-dir'],
     });
   } catch (err) {
     log('error', `failed to send to session "${session}": ${(err as Error).message}`);
