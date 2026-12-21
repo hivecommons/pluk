@@ -91,7 +91,7 @@ jobs:
           fi
 
       - name: Alert that the release pipeline failed
-        if: failure()
+        if: cancelled() || failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
