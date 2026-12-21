@@ -146,6 +146,14 @@ not check delivery completeness (`rotationGaps`) or log writability
    - A row with state `no events` means the log exists but no parseable event
      has been written — a dead capture or a failed start (continue with step
      5's watcher snapshot), or an attached session that is simply quiet.
+   - The `MONITORING` column judges each row on the session's own
+     `<run-dir>/stats/watch-<session>.json` freshness (under 60 s, falling
+     back to the shared `<run-dir>/stats/watch.json` only when no per-session
+     snapshot exists — the Publisher freshness objective above), so a hung
+     watcher reads `stale` even while a sibling watcher in the same run dir
+     keeps the shared file fresh. On the fallback the column can only prove
+     that *some* watcher in the run dir is alive (see the Publisher
+     attribution row).
    - A missing row means the session was never attached under this run dir;
      check for a different `--run-dir` / `PLUK_RUN_DIR` on either side.
    - Exit 1 with a `cannot read logs dir` warning means the run dir itself is
