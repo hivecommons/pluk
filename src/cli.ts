@@ -171,11 +171,17 @@ function cmdSubscribe(args: string[]): void {
     process.exit(1);
   });
 
-  process.on('SIGINT', () => {
+  // SIGTERM is the signal an operator or supervisor actually stops pluk with
+  // (a bare `kill`, pkill, systemd, container stop). Node's default SIGTERM
+  // disposition terminates the process without running 'exit' handlers, so
+  // without a handler the final --diagnostics summary is silently lost.
+  const shutdown = (): void => {
     sub.stop();
     stopDiagnostics();
     process.exit(0);
-  });
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 
   sub.start().catch(err => {
     log('error', `${(err as Error).message}`);
@@ -268,11 +274,14 @@ function cmdWatch(args: string[]): void {
     let logRotationFailures = 0;
     // A failed stats write is swallowed too, so count it: otherwise a healthy
     // watcher with an unwritable run dir looks like a dead one (stale file).
+    // The session attributes the per-session snapshot (stats/watch-<session>.json)
+    // that `subscribe --stall-after` checks, so a sibling watcher sharing the
+    // run dir cannot mask this watcher's death (#575).
     const reportStats = (): void => {
       if (!writeLocalStats('watch', {
         ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
         statsWriteFailures,
-      }, runDir)) statsWriteFailures++;
+      }, runDir, session)) statsWriteFailures++;
     };
     reportStats();
     const rotateInterval = setInterval(() => {
@@ -298,11 +307,16 @@ function cmdWatch(args: string[]): void {
   const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats(), statsWriteFailures }), diagnosticsFlag);
   process.on('exit', stopDiagnostics);
 
-  process.on('SIGINT', () => {
+  // Same as subscribe: a SIGTERM from an operator or supervisor must run the
+  // final stats write and --diagnostics summary, which Node's default
+  // disposition would skip (death by signal, no 'exit' handlers).
+  const shutdown = (): void => {
     watcher.stop();
     stopDiagnostics();
     process.exit(0);
-  });
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
 
 function cmdAttach(args: string[]): void {

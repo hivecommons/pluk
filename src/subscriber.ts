@@ -15,11 +15,12 @@ const FILE_WAIT_POLL_MS = 1_000;
 const ROTATION_RETRY_LIMIT = 3;
 /** Leading bytes of the log remembered to recognise an in-place rewrite. */
 const HEAD_FINGERPRINT_BYTES = 256;
-/** `stats/watch.json` is rewritten every 30 s; two missed writes mean the publisher is gone. */
+/** `stats/watch-<session>.json` (or the shared `stats/watch.json`) is rewritten every 30 s; two missed writes mean the publisher is gone. */
 const PUBLISHER_STALE_MS = 60_000;
-const SNAPSHOT_STALE_REASON = 'stale or missing stats/watch.json';
+const SNAPSHOT_STALE_REASON = 'stale or missing publisher snapshot (stats/watch-<session>.json or stats/watch.json)';
+const SNAPSHOT_OTHER_SESSION_REASON = 'the publisher snapshot is attributed to another session';
 const PATTERN_DRIFT_REASON = 'input is flowing but no pattern matches — the monitored CLI output format may have drifted';
-const SNAPSHOT_NO_PID_REASON = 'stats/watch.json has no pid';
+const SNAPSHOT_NO_PID_REASON = 'the publisher snapshot has no pid';
 /**
  * Failed capture polls in an unbroken run before `captureFailures` counts as a
  * dead publisher. The run only grows across snapshot reads in which nearly
@@ -72,7 +73,8 @@ export interface SubscriberOptions {
   fileWaitTimeoutMs?: number;
   /**
    * Report an error when no bytes arrive for this long and the publisher's
-   * `stats/watch.json` is stale or its pid is not running, or the publisher
+   * `stats/watch-<session>.json` (falling back to the shared
+   * `stats/watch.json`) is stale or its pid is not running, or the publisher
    * is discarding its input (rising capture/emit/classify/input errors, or
    * input flowing while no pattern matches for a further full stall window,
    * unlike the error counters, where one rise between reads is enough) — or
@@ -107,6 +109,10 @@ export class Subscriber extends EventEmitter {
    * stage of its pipeline.
    */
   private lastPublisherCounters: Partial<Record<PublisherHealthCounter, number>> = {};
+  /** Failed polls in the current unbroken run of all-failing snapshot intervals; reset by a healthy interval or by data arriving. */
+  private captureFailureRun = 0;
+  /** `framesPolled` from the previous snapshot read, to turn the `captureFailures` delta into a failure rate. */
+  private lastFramesPolled: number | undefined;
   /** `linesSeen` from the previous publisher snapshot read, to spot input that keeps flowing while nothing classifies. */
   private lastLinesSeen: number | undefined;
   /** Total detector matches from the previous publisher snapshot read, to spot a pattern set that no longer fits the CLI. */
@@ -115,10 +121,6 @@ export class Subscriber extends EventEmitter {
   private driftSince: number | undefined;
   /** `updated_at` of the last snapshot the drift check judged, so a re-read of the same snapshot is not mistaken for idle input. */
   private lastSnapshotAt: number | undefined;
-  /** Failed polls in the current unbroken run of all-failing snapshot intervals; reset by a healthy interval or by data arriving. */
-  private captureFailureRun = 0;
-  /** `framesPolled` from the previous snapshot read, to turn the `captureFailures` delta into a failure rate. */
-  private lastFramesPolled: number | undefined;
   /**
    * Set when a rotation re-read found no complete line yet: the next bytes
    * that show up must go through the resume path again so the kept tail is
@@ -381,107 +383,122 @@ export class Subscriber extends EventEmitter {
   }
 
   /**
-   * Why the publisher looks dead, or `null` when it looks healthy. Returns a
-   * human-readable reason when `stats/watch.json` is missing, stale, names a
-   * pid that is not running, or shows a watcher whose {@link PUBLISHER_HEALTH_COUNTERS} keep
-   * rising: a capture watcher that can no longer see its pane
-   * (`captureFailures`), an event sink that throws (`emitErrors`), a
-   * classifier that throws (`classifyErrors`), or a broken input stream
-   * (`inputErrors`) — in every case no events will flow. It also fails when
-   * input keeps flowing while the total detector match count stays flat
-   * across snapshots for a further stall window (a monitored CLI changed its output format, so the
-   * bundled patterns match nothing and the log goes silent while the
-   * publisher stays fresh, live and error-free). Anything unreadable counts
-   * as dead: the caller only asks after the log has already been silent for
-   * the stall window.
+   * True when the publisher snapshot for this session is missing, stale, names
+   * a pid that is not running, or shows a watcher whose
+   * {@link PUBLISHER_HEALTH_COUNTERS} keep rising: a capture watcher that can no
+   * longer see its pane (`captureFailures`), an event sink that throws
+   * (`emitErrors`), a classifier that throws (`classifyErrors`), or a broken
+   * input stream (`inputErrors`); in every case no events will flow. It also
+   * fails when input keeps flowing while the total detector match count stays
+   * flat across snapshots for a further stall window (a monitored CLI changed
+   * its output format, so the bundled patterns match nothing and the log goes
+   * silent while the publisher stays fresh, live and error-free). Anything
+   * unreadable counts as dead: the caller only asks after the log has already
+   * been silent for the stall window.
+   *
+   * The session's own `stats/watch-<session>.json` is preferred: the shared
+   * `stats/watch.json` is replaced by every watcher in the run dir, so a live
+   * sibling watcher would otherwise mask a dead publisher (#575). A snapshot
+   * attributed to a different session is no evidence for this one. With no
+   * per-session snapshot (a publisher too old to write one) the shared file
+   * keeps today's whole-run-dir semantics.
    */
   private async publisherDeadReason(): Promise<string | null> {
+    let raw: string;
     try {
-      const snap = JSON.parse(await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8')) as {
-        pid?: unknown;
-        updated_at?: unknown;
-        linesSeen?: unknown;
-        framesPolled?: unknown;
-        patternMatches?: unknown;
-      } & Partial<Record<PublisherHealthCounter, unknown>>;
-      const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
-      if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return SNAPSHOT_STALE_REASON;
-      if (typeof snap.pid !== 'number') return SNAPSHOT_NO_PID_REASON;
+      raw = await readFile(join(this.runDir, 'stats', `watch-${this.session}.json`), 'utf8');
+    } catch (err) {
+      // An unreadable per-session snapshot counts as dead, like the shared one.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return SNAPSHOT_STALE_REASON;
+      // No per-session snapshot: an older publisher only writes the shared file.
       try {
-        process.kill(snap.pid, 0);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EPERM') return `pid ${snap.pid} is not running`;
+        raw = await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8');
+      } catch {
+        return SNAPSHOT_STALE_REASON;
       }
-      let rising: string | null = null;
-      for (const key of PUBLISHER_HEALTH_COUNTERS) {
-        const value = snap[key];
-        if (typeof value !== 'number') continue;
-        const previous = this.lastPublisherCounters[key];
-        this.lastPublisherCounters[key] = value;
-        if (key === 'captureFailures') {
-          // Judge the failure rate per interval, not a running total: only an
-          // unbroken run of (nearly) all-failing intervals is a dead pane.
-          const frames = typeof snap.framesPolled === 'number' ? snap.framesPolled : undefined;
-          const previousFrames = this.lastFramesPolled;
-          this.lastFramesPolled = frames;
-          if (previous !== undefined) {
-            const failed = value - previous;
-            const polled = frames !== undefined && previousFrames !== undefined ? frames - previousFrames : undefined;
-            if (failed > 0) {
-              if (polled === undefined || failed >= polled * CAPTURE_FAILURE_RATIO) this.captureFailureRun += failed;
-              else this.captureFailureRun = 0;
-            } else if (polled !== undefined && polled > 0) {
-              this.captureFailureRun = 0;
-            }
-          }
-          if (this.captureFailureRun < CAPTURE_FAILURE_RISE_MIN) continue;
-        }
-        if (previous === undefined || value <= previous || rising !== null) continue;
-        rising = `${key} still rising in stats/watch.json — ${RISING_REASONS[key]}`;
-      }
-      // Pattern drift: input advances between two snapshots while the total
-      // match count does not — the classifier runs fine but no pattern fits
-      // this CLI any more, so no event will ever flow. The match total, not
-      // the miss count, carries the check: arbitrary tool output legitimately
-      // matches no detector, so only a flat total *with* advancing input is
-      // a breach. Missing counters (an older publisher) leave the previous
-      // values in place and never fire. The breach must also be sustained for
-      // a stall window, so a brief burst of unmatched output stays green. A
-      // new snapshot showing input standing still ends the burst and clears
-      // the clock, so two bursts separated by a quiet gap never add up.
-      const matches = sumPatternMatches(snap.patternMatches);
-      if (matches !== undefined) {
-        const previousMatches = this.lastPatternMatches;
-        this.lastPatternMatches = matches;
-        const previousLines = this.lastLinesSeen;
-        const lines = typeof snap.linesSeen === 'number' ? snap.linesSeen : undefined;
-        this.lastLinesSeen = lines;
-        const freshSnapshot = updated !== this.lastSnapshotAt;
-        this.lastSnapshotAt = updated;
-        // Only stream-mode `linesSeen` proves input arrived. Capture-mode
-        // `framesPolled` rises on every poll tick whether or not the pane
-        // changed, so a parked agent on a screen no detector matches would
-        // look like drift; capture mode is therefore never judged for drift.
-        const inputAdvanced = lines !== undefined && previousLines !== undefined && lines > previousLines;
-        if (previousMatches !== undefined && matches !== previousMatches) {
-          this.driftSince = undefined;
-        } else if (previousMatches !== undefined && inputAdvanced) {
-          // A long tool run can emit plenty of output that matches no detector
-          // while the publisher is healthy, so a single flat interval is not
-          // proof: input must still be advancing against the flat total a
-          // full stall window after the drift was first seen (on top of the
-          // silence that got us here) before it counts.
-          const now = Date.now();
-          this.driftSince ??= now;
-          if (now - this.driftSince >= (this.stallAfterMs ?? 0)) rising ??= PATTERN_DRIFT_REASON;
-        } else if (freshSnapshot) {
-          this.driftSince = undefined;
-        }
-      }
-      return rising;
+    }
+    let snap: { pid?: unknown; updated_at?: unknown; session?: unknown; linesSeen?: unknown; framesPolled?: unknown; patternMatches?: unknown } & Partial<Record<PublisherHealthCounter, unknown>>;
+    try {
+      snap = JSON.parse(raw);
     } catch {
       return SNAPSHOT_STALE_REASON;
     }
+    if (typeof snap.session === 'string' && snap.session !== this.session) return SNAPSHOT_OTHER_SESSION_REASON;
+    const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
+    if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return SNAPSHOT_STALE_REASON;
+    if (typeof snap.pid !== 'number') return SNAPSHOT_NO_PID_REASON;
+    try {
+      process.kill(snap.pid, 0);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EPERM') return `pid ${snap.pid} is not running`;
+    }
+    let rising: string | null = null;
+    for (const key of PUBLISHER_HEALTH_COUNTERS) {
+      const value = snap[key];
+      if (typeof value !== 'number') continue;
+      const previous = this.lastPublisherCounters[key];
+      this.lastPublisherCounters[key] = value;
+      if (key === 'captureFailures') {
+        // Judge the failure rate per interval, not a running total: only an
+        // unbroken run of (nearly) all-failing intervals is a dead pane.
+        const frames = typeof snap.framesPolled === 'number' ? snap.framesPolled : undefined;
+        const previousFrames = this.lastFramesPolled;
+        this.lastFramesPolled = frames;
+        if (previous !== undefined) {
+          const failed = value - previous;
+          const polled = frames !== undefined && previousFrames !== undefined ? frames - previousFrames : undefined;
+          if (failed > 0) {
+            if (polled === undefined || failed >= polled * CAPTURE_FAILURE_RATIO) this.captureFailureRun += failed;
+            else this.captureFailureRun = 0;
+          } else if (polled !== undefined && polled > 0) {
+            this.captureFailureRun = 0;
+          }
+        }
+        if (this.captureFailureRun < CAPTURE_FAILURE_RISE_MIN) continue;
+      }
+      if (previous === undefined || value <= previous || rising !== null) continue;
+      rising = `${key} still rising in the publisher snapshot — ${RISING_REASONS[key]}`;
+    }
+    // Pattern drift: input advances between two snapshots while the total
+    // match count does not: the classifier runs fine but no pattern fits
+    // this CLI any more, so no event will ever flow. The match total, not
+    // the miss count, carries the check: arbitrary tool output legitimately
+    // matches no detector, so only a flat total *with* advancing input is
+    // a breach. Missing counters (an older publisher) leave the previous
+    // values in place and never fire. The breach must also be sustained for
+    // a stall window, so a brief burst of unmatched output stays green. A
+    // new snapshot showing input standing still ends the burst and clears
+    // the clock, so two bursts separated by a quiet gap never add up.
+    const matches = sumPatternMatches(snap.patternMatches);
+    if (matches !== undefined) {
+      const previousMatches = this.lastPatternMatches;
+      this.lastPatternMatches = matches;
+      const previousLines = this.lastLinesSeen;
+      const lines = typeof snap.linesSeen === 'number' ? snap.linesSeen : undefined;
+      this.lastLinesSeen = lines;
+      const freshSnapshot = updated !== this.lastSnapshotAt;
+      this.lastSnapshotAt = updated;
+      // Only stream-mode `linesSeen` proves input arrived. Capture-mode
+      // `framesPolled` rises on every poll tick whether or not the pane
+      // changed, so a parked agent on a screen no detector matches would
+      // look like drift; capture mode is therefore never judged for drift.
+      const inputAdvanced = lines !== undefined && previousLines !== undefined && lines > previousLines;
+      if (previousMatches !== undefined && matches !== previousMatches) {
+        this.driftSince = undefined;
+      } else if (previousMatches !== undefined && inputAdvanced) {
+        // A long tool run can emit plenty of output that matches no detector
+        // while the publisher is healthy, so a single flat interval is not
+        // proof: input must still be advancing against the flat total a
+        // full stall window after the drift was first seen (on top of the
+        // silence that got us here) before it counts.
+        const now = Date.now();
+        this.driftSince ??= now;
+        if (now - this.driftSince >= (this.stallAfterMs ?? 0)) rising ??= PATTERN_DRIFT_REASON;
+      } else if (freshSnapshot) {
+        this.driftSince = undefined;
+      }
+    }
+    return rising;
   }
 
   /**

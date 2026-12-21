@@ -81,6 +81,8 @@ test('the session-monitoring runbook names only counters pluk reports', () => {
 // The watch snapshot carries keys that --diagnostics does not (pattern
 // matches, classifier misses, log rotation counts), so the counter table
 // alone does not cover it: ask a real `pluk watch` which keys it writes.
+// The per-session twin (watch-<session>.json) carries the same keys plus the
+// `session` attribution field, so it is checked too.
 test('every stats/watch.json key is named in the session-monitoring runbook', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pluk-runbook-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -89,10 +91,11 @@ test('every stats/watch.json key is named in the session-monitoring runbook', (t
   });
   assert.equal(result.status, 0, result.stderr);
   const snapshot = JSON.parse(readFileSync(join(dir, 'stats', 'watch.json'), 'utf8'));
+  const attributed = JSON.parse(readFileSync(join(dir, 'stats', 'watch-runbook-check.json'), 'utf8'));
   const doc = read('session-monitoring-failure.md');
   // `pluk_stats` and `command` only identify the file; `pid` and `updated_at`
   // are the liveness check, so they stay in scope.
-  const missing = Object.keys(snapshot)
+  const missing = [...Object.keys(snapshot), ...Object.keys(attributed)]
     .filter((key) => key !== 'pluk_stats' && key !== 'command')
     .filter((key) => !doc.includes(`\`${key}\``));
   assert.deepEqual(missing, [], `runbooks/session-monitoring-failure.md does not name stats/watch.json keys: ${missing.join(', ')}`);
