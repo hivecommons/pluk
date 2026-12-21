@@ -197,6 +197,31 @@ test('capture mode emits no raw_output without includeRaw', async () => {
   }
 });
 
+// #587: the CLI's process-level survival guards count the faults they swallow
+// into a shared box handed to watch() — it exists before the watcher does —
+// and every stats() snapshot must report its live value as outputErrors.
+test('survival faults counted into the shared box are reported as outputErrors', async () => {
+  const outputErrors = { count: 0 };
+  const { input, handle } = collect({ outputErrors });
+  assert.equal(handle.stats().outputErrors, 0);
+
+  outputErrors.count = 1;
+  assert.equal(handle.stats().outputErrors, 1, 'the live box value must reach the snapshot');
+
+  input.write('Error: classification is unaffected\n');
+  await settle();
+  handle.stop();
+  assert.equal(handle.stats().outputErrors, 1);
+});
+
+test('stats() reports outputErrors without a shared box', async () => {
+  const { input, handle } = collect();
+  input.write('Error: something exploded\n');
+  await settle();
+  handle.stop();
+  assert.equal(handle.stats().outputErrors, 0);
+});
+
 test('an onEvent callback that throws does not kill the line loop', async () => {
   const input = new PassThrough();
   const seen = [];
