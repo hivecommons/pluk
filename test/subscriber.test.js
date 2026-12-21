@@ -227,6 +227,31 @@ test('stallAfterMs stays quiet when unmatched input is only seen briefly (long t
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('stallAfterMs stays quiet when a second brief unmatched burst follows a quiet gap', async () => {
+  const dir = makeRunDir();
+  // burst -> quiet (fresh snapshots, input standing still) -> burst: the quiet
+  // gap ends the first burst, so the two never add up to a sustained window.
+  const snap = (lines) => ({
+    pid: process.pid, updated_at: new Date().toISOString(),
+    linesSeen: lines, patternMatches: MATCHES,
+  });
+  try {
+    let tick = 0;
+    let lines = 100;
+    writeSnapshot(dir, snap(lines));
+    const bump = setInterval(() => {
+      tick += 1;
+      // publisherDead only runs once the log has been silent for the stall
+      // window (200ms), so the bursts sit after it: ticks 3-4 and 9-10.
+      if (tick === 3 || tick === 4 || tick === 9 || tick === 10) lines += 40;
+      writeSnapshot(dir, snap(lines));
+    }, 100);
+    const errors = await stallError(dir, 200);
+    clearInterval(bump);
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('stallAfterMs reports an error when a live capture publisher polls frames that match no pattern', async () => {
   const dir = makeRunDir();
   // Capture mode: framesPolled is the input signal (a stream watcher leaves

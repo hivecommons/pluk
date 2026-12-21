@@ -53,8 +53,10 @@ export interface SubscriberOptions {
   /**
    * Report an error when no bytes arrive for this long and the publisher's
    * `stats/watch.json` is stale or its pid is not running, or the publisher
-   * is discarding its input (rising capture/emit errors, or input flowing
-   * while no pattern matches). Off by default.
+   * is discarding its input (rising capture/emit/classify/input errors, or
+   * input flowing while no pattern matches for a further full stall window,
+   * unlike the error counters, where one rise between reads is enough). Off
+   * by default.
    */
   stallAfterMs?: number;
 }
@@ -91,6 +93,8 @@ export class Subscriber extends EventEmitter {
   private lastPatternMatches: number | undefined;
   /** When input first advanced against a flat match total; cleared once matches rise. Drift must persist a further stall window before it counts. */
   private driftSince: number | undefined;
+  /** `updated_at` of the last snapshot the drift check judged, so a re-read of the same snapshot is not mistaken for idle input. */
+  private lastSnapshotAt: number | undefined;
   /**
    * Set when a rotation re-read found no complete line yet: the next bytes
    * that show up must go through the resume path again so the kept tail is
@@ -332,7 +336,7 @@ export class Subscriber extends EventEmitter {
    * rising: a capture watcher that can no longer see its pane
    * (`captureFailures`), an event sink that throws (`emitErrors`), a
    * classifier that throws (`classifyErrors`), or a broken input stream
-   * (`inputErrors`) - in every case no events will flow. It also fails when
+   * (`inputErrors`) — in every case no events will flow. It also fails when
    * input keeps flowing while the total detector match count stays flat
    * across snapshots for a further stall window (a monitored CLI changed its output format, so the
    * bundled patterns match nothing and the log goes silent while the
@@ -366,13 +370,15 @@ export class Subscriber extends EventEmitter {
         if (previous !== undefined && value > previous) rising = true;
       }
       // Pattern drift: input advances between two snapshots while the total
-      // match count does not - the classifier runs fine but no pattern fits
+      // match count does not — the classifier runs fine but no pattern fits
       // this CLI any more, so no event will ever flow. The match total, not
       // the miss count, carries the check: arbitrary tool output legitimately
       // matches no detector, so only a flat total *with* advancing input is
       // a breach. Missing counters (an older publisher) leave the previous
       // values in place and never fire. The breach must also be sustained for
-      // a stall window, so a long tool run with unmatched output stays green.
+      // a stall window, so a brief burst of unmatched output stays green. A
+      // new snapshot showing input standing still ends the burst and clears
+      // the clock, so two bursts separated by a quiet gap never add up.
       const matches = sumPatternMatches(snap.patternMatches);
       if (matches !== undefined) {
         const previousMatches = this.lastPatternMatches;
@@ -383,6 +389,8 @@ export class Subscriber extends EventEmitter {
         const frames = typeof snap.framesPolled === 'number' ? snap.framesPolled : undefined;
         this.lastLinesSeen = lines;
         this.lastFramesPolled = frames;
+        const freshSnapshot = updated !== this.lastSnapshotAt;
+        this.lastSnapshotAt = updated;
         const inputAdvanced =
           (lines !== undefined && previousLines !== undefined && lines > previousLines) ||
           (frames !== undefined && previousFrames !== undefined && frames > previousFrames);
@@ -397,6 +405,8 @@ export class Subscriber extends EventEmitter {
           const now = Date.now();
           this.driftSince ??= now;
           if (now - this.driftSince >= (this.stallAfterMs ?? 0)) rising = true;
+        } else if (freshSnapshot) {
+          this.driftSince = undefined;
         }
       }
       return rising;
@@ -494,7 +504,7 @@ function sleep(ms: number): Promise<void> {
 /**
  * Total detector matches in a `stats/watch.json` `patternMatches` record
  * (the watch snapshot stores one counter per detector). Undefined when the
- * field is missing or not a record of numbers - an older publisher that
+ * field is missing or not a record of numbers — an older publisher that
  * does not write classification stats. Counts come from `JSON.parse`, so
  * any number is finite.
  */
