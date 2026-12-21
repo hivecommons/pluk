@@ -9,7 +9,7 @@ import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir } from './r
  * destination symlink is replaced rather than followed or truncated.
  */
 export function writeLocalStats(
-  command: 'watch' | 'send',
+  command: 'watch' | 'send' | 'subscribe',
   counters: object,
   runDir?: string,
 ): void {

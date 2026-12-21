@@ -176,7 +176,7 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `watch` | `--patterns-dir=<dir>` | Load pattern files from this directory; a missing or unreadable `<cli>.patterns` is reported once on stderr and the bundled set is used |
 | `patterns` | `--patterns-dir=<dir>` | Show the patterns loaded from this directory (same lookup and stderr warning as `watch`) |
 | `subscribe` | `--from-beginning` | Replay the existing log from the start instead of only new lines |
-| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy (`stats/watch.json` older than 60 s, missing, its `pid` not running, or its `captureFailures`, `emitErrors`, `classifyErrors` or `inputErrors` rising between reads — a watcher discarding its input, classified events or sink writes). A quiet but healthy publisher never triggers it. Off by default |
+| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy (`stats/watch.json` older than 60 s, missing, its `pid` not running, its `captureFailures`, `emitErrors`, `classifyErrors` or `inputErrors` rising between reads — a watcher discarding its input, classified events or sink writes — or input that matches no pattern — a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted; stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it). A quiet but healthy publisher never triggers it. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
 | `sessions` | `--json` | Print the session list as JSON instead of a table |
@@ -228,6 +228,12 @@ matches do not. Capture mode counts each polled frame's nonblank lines and
 checks only idle, working and trust-dialog detectors, as its classifier does.
 Library callers can inspect these additional counters with
 `watch(...).classificationStats()`; `stats()` remains unchanged.
+
+`pluk subscribe <session>` likewise publishes `<run-dir>/stats/subscribe.json`
+initially, every 30 seconds, and on exit, without requiring `--diagnostics`.
+It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
+`logRotations`, `rotationGaps`), so a subscriber started by another process
+can be inspected without restarting it or finding where its stderr goes.
 
 The shared tmux send seam publishes `<run-dir>/stats/send.json` after each
 send-keys attempt, including attach's CLI launch. `tmuxSendFailures` counts
