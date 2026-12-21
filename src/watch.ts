@@ -47,6 +47,12 @@ export interface WatchStats {
   eventsEmitted: number;
   /** onEvent sink callbacks that threw; the event was classified but not delivered. */
   emitErrors: number;
+  /**
+   * Process-level faults the survival guards swallowed: stdout write failures
+   * (EPIPE, ENOSPC) and absorbed uncaught exceptions or unhandled rejections.
+   * While it rises, events can be lost with every other counter flat (#587).
+   */
+  outputErrors: number;
   /** Classified events dropped by the --filter set. */
   eventsFiltered: number;
 }
@@ -60,6 +66,7 @@ export function emptyWatchStats(): WatchStats {
     inputErrors: 0,
     eventsEmitted: 0,
     emitErrors: 0,
+    outputErrors: 0,
     eventsFiltered: 0,
   };
 }
@@ -103,6 +110,14 @@ export interface WatchOptions {
    * watcher stops polling, mirroring how stream mode ends at EOF.
    */
   onCaptureFailureExit?: () => void;
+  /**
+   * Shared counter the CLI's process-level survival guards increment when
+   * they swallow a fault (a stdout write failure, an uncaught exception, an
+   * unhandled rejection). It is a box rather than a number because those
+   * guards are installed before the watcher exists; every stats() snapshot
+   * reports its live value as {@link WatchStats.outputErrors} (#587).
+   */
+  outputErrors?: { count: number };
   onEvent: (event: PlukEvent) => void;
 }
 
@@ -119,7 +134,11 @@ export function watch(opts: WatchOptions): WatchHandle {
   const patterns: PatternSet = getPatterns(cli, opts.patternsDir, opts.onWarn);
   const filterSet = opts.filter ? new Set(opts.filter) : null;
   const stats = emptyWatchStats();
-  const snapshot = (): WatchStats => ({ ...stats });
+  // #587: the process-level survival guards live in the CLI and are installed
+  // before this watcher exists, so they count into a shared box; snapshots
+  // report its live value in place of the placeholder zero above.
+  const outputErrors = opts.outputErrors ?? { count: 0 };
+  const snapshot = (): WatchStats => ({ ...stats, outputErrors: outputErrors.count });
   const classification: ClassificationStats = {
     patternMatches: Object.fromEntries(Object.keys(PATTERN_KEYS).map(id => [id, 0])) as Record<PatternId, number>,
     classifierMisses: 0,

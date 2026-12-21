@@ -562,3 +562,27 @@ test('stallAfterMs reports an error when the shared fallback snapshot names anot
     assert.equal((await stallError(dir)).length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// #587: a watcher whose survival guards keep swallowing output faults (broken
+// stdout sink, absorbed exception) stays fresh with a live pid and flat
+// emitErrors — only a rising outputErrors tells a silent delivery outage apart
+// from a quiet session, so --stall-after must treat it as a dead publisher.
+test('stallAfterMs reports an error when a live publisher keeps swallowing output faults', async () => {
+  const dir = makeRunDir();
+  const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), eventsEmitted: 50, outputErrors: n });
+  try {
+    writeSnapshot(dir, snap(1));
+    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    const errors = await stallError(dir);
+    clearTimeout(bump);
+    assert.equal(errors.length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when outputErrors is not rising', async () => {
+  const dir = makeRunDir();
+  try {
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), eventsEmitted: 50, outputErrors: 3 });
+    assert.equal((await stallError(dir)).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

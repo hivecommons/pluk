@@ -65,9 +65,13 @@ ${paintStdout(ANSI_CYAN, 'Examples:')}
 `);
 }
 
-function installPipePaneErrorHandlers(): void {
-  process.on('uncaughtException', () => {});
-  process.on('unhandledRejection', () => {});
+function installPipePaneErrorHandlers(outputErrors: { count: number }): void {
+  // Survival stays the point — pipe-pane must not lose its watcher over a
+  // swallowed exception — but the fault is counted (#587): an absorbed
+  // uncaughtException or unhandledRejection otherwise leaves the watcher
+  // running in an undefined state with no signal in any counter.
+  process.on('uncaughtException', () => { outputErrors.count++; });
+  process.on('unhandledRejection', () => { outputErrors.count++; });
 }
 
 function parseFilter(raw: string | undefined): PlukEventType[] | undefined {
@@ -190,7 +194,12 @@ function cmdSubscribe(args: string[]): void {
 }
 
 function cmdWatch(args: string[]): void {
-  installPipePaneErrorHandlers();
+  // Faults the survival guards swallow are counted into the watcher's
+  // outputErrors (#587): a broken output sink (full disk, closed pipe) or an
+  // absorbed exception otherwise drops every event while stats/watch.json
+  // stays fresh with a live pid and flat failure counters.
+  const outputErrors = { count: 0 };
+  installPipePaneErrorHandlers(outputErrors);
 
   const { positional, flags } = parseArgs(args, COMMAND_FLAGS['watch']!, 'watch');
   const session = positional[0] ?? 'stdin';
@@ -204,8 +213,12 @@ function cmdWatch(args: string[]): void {
     log('info', `no pattern set for --cli=${cli} (bundled: ${listAvailableCLIs(bundledPatternsDir()).join(', ') || builtinCLIList()}); only raw_output will be emitted`);
   }
 
-  // Prevent crash on stdout write errors (EPIPE when pipe-pane closes)
-  process.stdout.on('error', () => {});
+  // Prevent crash on stdout write errors (EPIPE when pipe-pane closes) and
+  // count them (#587): the try/catch around console.log in the onEvent
+  // callback below cannot see asynchronous stream write failures, which
+  // surface here as 'error' events instead.
+  process.stdout.on('error', () => { outputErrors.count++; });
+  // stdin errors are already counted as inputErrors by the watcher itself.
   process.stdin.on('error', () => {});
 
   const capture = flags['capture'];
@@ -242,6 +255,7 @@ function cmdWatch(args: string[]): void {
       log('error', `tmux capture-pane has failed continuously (${CAPTURE_FAILURE_EXIT_COUNT} polls in a row or ${Math.round(CAPTURE_FAILURE_EXIT_MS / 1000)}s, whichever comes first) — the pane or tmux server is gone, so no events can flow; exiting (see runbooks/session-monitoring-failure.md)`);
       process.exit(1);
     },
+    outputErrors,
     onEvent(event) {
       try {
         console.log(JSON.stringify(event));
