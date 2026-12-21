@@ -41,6 +41,28 @@ function isPanePiped(session: string): boolean {
   }
 }
 
+/**
+ * Result of session discovery, distinguishing "nothing is monitored" from
+ * "the run dir cannot be read" — the two states `pluk sessions` used to
+ * report identically as an empty list with exit 0.
+ */
+export interface SessionDiscovery {
+  sessions: SessionInfo[];
+  /** The resolved `<runDir>/logs` directory that was listed. */
+  logsDir: string;
+  /**
+   * The logs dir exists but could not be read (permissions, a foreign-owned
+   * path, ...). A missing dir is NOT an error: it is the normal state of a
+   * run dir nothing has attached under yet.
+   */
+  logsDirError?: string;
+  /**
+   * `tmux list-sessions` failed (tmux missing or the server down), so every
+   * session reads as not tmux-alive. The session list itself is still valid.
+   */
+  tmuxError?: string;
+}
+
 function readLastEvents(filePath: string, maxEvents: number): PlukEvent[] {
   const events: PlukEvent[] = [];
   try {
@@ -86,16 +108,14 @@ function formatAgo(isoTimestamp: string): string {
   return `${Math.floor(diff / SECONDS_PER_DAY)}d ago`;
 }
 
-function getTmuxSessions(): Set<string> {
-  const sessions = new Set<string>();
+function getTmuxSessions(): { sessions: Set<string>; error?: string } {
   try {
-    for (const name of tmuxListSessionNames()) {
-      sessions.add(name);
-    }
-  } catch {
-    // tmux not running or not installed
+    return { sessions: new Set(tmuxListSessionNames()) };
+  } catch (err) {
+    // tmux not running or not installed: every session reads as not
+    // tmux-alive, but the caller can now say so instead of implying it.
+    return { sessions: new Set<string>(), error: (err as Error).message };
   }
-  return sessions;
 }
 
 function countEvents(filePath: string): number {
@@ -107,18 +127,37 @@ function countEvents(filePath: string): number {
   }
 }
 
-export function discoverSessions(runDir?: string): SessionInfo[] {
+/**
+ * Discovers sessions plus the status of the reads behind them.
+ *
+ * A log file that exists but contains no parseable events is listed with
+ * state `no events` rather than omitted: during a dead-capture or failed-start
+ * incident — and for an attached-but-quiet session — an absent row would read
+ * as "never attached", which is a different answer than "present but
+ * eventless".
+ */
+export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
   const dir = resolveRunDir(runDir);
   const logsDir = join(dir, 'logs');
 
   let files: string[];
   try {
     files = readdirSync(logsDir).filter(f => f.endsWith('.jsonl'));
-  } catch {
-    return [];
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    // A missing logs dir is the "nothing has attached under this run dir yet"
+    // state, not a read failure.
+    if (code === 'ENOENT') {
+      return { sessions: [], logsDir };
+    }
+    return {
+      sessions: [],
+      logsDir,
+      logsDirError: `cannot read logs dir ${logsDir}: ${(err as Error).message}`,
+    };
   }
 
-  const tmuxSessions = getTmuxSessions();
+  const { sessions: tmuxSessions, error: tmuxError } = getTmuxSessions();
   const results: SessionInfo[] = [];
   const watchUpdatedAt = readLocalStatsUpdatedAt('watch', runDir);
   const watchFresh = watchUpdatedAt !== null && Date.now() - watchUpdatedAt <= 2 * LOCAL_STATS_INTERVAL_MS;
@@ -128,8 +167,28 @@ export function discoverSessions(runDir?: string): SessionInfo[] {
     const session = sanitizeField(file.replace('.jsonl', ''));
     const filePath = join(logsDir, file);
     const events = readLastEvents(filePath, MAX_TAIL_EVENTS);
+    const tmuxAlive = tmuxSessions.has(session);
+    const panePiped = tmuxAlive && isPanePiped(session);
+    const monitoring = !tmuxAlive ? 'dead' : !panePiped ? 'no-pipe' : watchFresh ? 'ok' : 'stale';
 
-    if (events.length === 0) continue;
+    if (events.length === 0) {
+      // Zero parseable events in the tail window means zero in the whole
+      // file (the scan walks every line), so eventCount is 0 without a
+      // second read.
+      results.push({
+        session,
+        cli: 'unknown',
+        state: 'no events',
+        lastActivity: '',
+        lastActivityAgo: 'unknown',
+        eventCount: 0,
+        logFile: filePath,
+        tmuxAlive,
+        panePiped,
+        monitoring,
+      });
+      continue;
+    }
 
     let cli = 'unknown';
     let state = 'unknown';
@@ -148,9 +207,6 @@ export function discoverSessions(runDir?: string): SessionInfo[] {
       }
     }
 
-    const tmuxAlive = tmuxSessions.has(session);
-    const panePiped = tmuxAlive && isPanePiped(session);
-
     results.push({
       session,
       cli,
@@ -161,10 +217,24 @@ export function discoverSessions(runDir?: string): SessionInfo[] {
       logFile: filePath,
       tmuxAlive,
       panePiped,
-      monitoring: !tmuxAlive ? 'dead' : !panePiped ? 'no-pipe' : watchFresh ? 'ok' : 'stale',
+      monitoring,
     });
   }
 
   results.sort((a, b) => b.lastActivity.localeCompare(a.lastActivity));
-  return results;
+  return {
+    sessions: results,
+    logsDir,
+    ...(tmuxError ? { tmuxError } : {}),
+  };
+}
+
+/**
+ * Discovers monitored sessions. Read failures of the logs dir are swallowed
+ * here (an empty list is returned) to keep the library contract stable; use
+ * {@link discoverSessionsWithStatus} to tell "nothing monitored" from "cannot
+ * read the run dir".
+ */
+export function discoverSessions(runDir?: string): SessionInfo[] {
+  return discoverSessionsWithStatus(runDir).sessions;
 }

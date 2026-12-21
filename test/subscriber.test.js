@@ -160,22 +160,91 @@ test('without stallAfterMs a silent log never errors', async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('stallAfterMs reports an error when a live publisher keeps failing capture polls', async () => {
+// A capture-mode publisher can be alive with a fresh snapshot yet unable to
+// poll its pane: only a rising captureFailures discriminates that state from
+// an idle agent (#570), so the stall exit must treat it as dead.
+test('stallAfterMs reports an error when the publisher\'s captureFailures is still rising', async () => {
   const dir = makeRunDir();
-  const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), framesPolled: 50, captureFailures: n });
+  // Rewrite the snapshot with a higher captureFailures every 200 ms, so any
+  // two stall checks (200 ms apart) eventually observe a rise regardless of
+  // how the first read races the first rewrite.
+  let count = 0;
+  const bump = setInterval(() => {
+    count += 5;
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), captureFailures: count });
+  }, 200);
   try {
-    writeSnapshot(dir, snap(1));
-    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), captureFailures: 0 });
     const errors = await stallError(dir);
-    clearTimeout(bump);
     assert.equal(errors.length, 1);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+    assert.match(errors[0].message, /captureFailures still rising/);
+  } finally {
+    clearInterval(bump);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
-test('stallAfterMs stays quiet when captureFailures is not rising', async () => {
+test('stallAfterMs ignores a single transient capture failure', async () => {
+  const dir = makeRunDir();
+  let count = 0;
+  const snap = () => writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), captureFailures: count });
+  // Refresh the snapshot so it stays fresh; bump the count exactly once.
+  const tick = setInterval(snap, 200);
+  setTimeout(() => { count = 1; snap(); }, 300);
+  try {
+    snap();
+    assert.equal((await stallError(dir)).length, 0);
+  } finally {
+    clearInterval(tick);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Scattered failures between many successful polls are a healthy watcher: the
+// total drifts past the run threshold over a long idle window but no interval
+// is mostly-failing, so the subscription must survive (#574 review).
+test('stallAfterMs ignores slow scattered capture failures that add up over a long idle window', async () => {
+  const dir = makeRunDir();
+  let failures = 0;
+  let frames = 0;
+  const snap = () => writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), captureFailures: failures, framesPolled: frames });
+  // Every 100 ms: 20 polls, 1 of them failed. 30 ticks would be +30 failures.
+  const tick = setInterval(() => { frames += 20; failures += 1; snap(); }, 100);
+  try {
+    snap();
+    assert.equal((await stallError(dir)).length, 0);
+    assert.ok(failures >= 10, `the cumulative total must pass the run threshold, got ${failures}`);
+  } finally {
+    clearInterval(tick);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stallAfterMs reports an error when nearly every polled frame fails', async () => {
+  const dir = makeRunDir();
+  let failures = 0;
+  let frames = 0;
+  const tick = setInterval(() => {
+    frames += 5; failures += 5;
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), captureFailures: failures, framesPolled: frames });
+  }, 200);
+  try {
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), captureFailures: 0, framesPolled: 0 });
+    const errors = await stallError(dir);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /captureFailures still rising/);
+  } finally {
+    clearInterval(tick);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stallAfterMs stays quiet while a healthy publisher\'s captureFailures is flat', async () => {
   const dir = makeRunDir();
   try {
-    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), framesPolled: 50, captureFailures: 3 });
+    // A nonzero but stable count (failures happened, then the pane recovered)
+    // must not read as dead: only a rise between two reads does.
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), captureFailures: 7 });
     assert.equal((await stallError(dir)).length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

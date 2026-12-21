@@ -1,0 +1,3 @@
+- `pluk watch --capture` exits 1 (with an error on stderr) once `tmux capture-pane` has failed 60 polls in a row or for 60 s continuously, instead of polling quietly forever while its tmux dependency is gone and every monitoring objective stays green
+- `pluk subscribe --stall-after=<secs>` also exits 1 when the publisher's `captureFailures` is still rising between reads of `stats/watch.json` and has risen by at least 10 since the stall began, so a live-but-blind capture-mode publisher gets the same verdict as a dead process
+- The session-monitoring runbook states capture health as an objective (`captureFailures` 0 over any period) and documents the watcher exit
