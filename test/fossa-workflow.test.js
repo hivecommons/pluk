@@ -1,8 +1,13 @@
-// Guards the FOSSA policy-test step's retry behavior. `fossa analyze`
+// Guards the FOSSA workflow's event-conditional behavior around a missing
+// FOSSA_API_KEY, and the policy-test step's retry behavior. `fossa analyze`
 // returns before FOSSA has finished building the revision server-side, so a
 // PR whose CI starts right after a merge to main used to fail red with
 // "Revision for locator ... was not found" (#615). The step must retry that
 // specific error (and only that error) while the base analysis settles.
+// Separately, a missing key used to skip green on every event (#636), so a
+// rotated or lost secret stopped license scanning on main with no failed
+// run and no alert; the skip must now stay PR-only, and every other event
+// must open/comment on a tracking issue and fail the run.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -90,4 +95,44 @@ test('a base revision FOSSA never analyses fails the step after the retry budget
   assert.match(result.stdout, /published no analysis for base revision/);
   assert.equal(args.length, 10);
   assert.equal(sleeps, 9);
+});
+
+// A fork PR cannot see repository secrets, so a missing key there is by
+// design and must keep skipping green; the gate must be PR-only (#636).
+test('a missing FOSSA_API_KEY skips green only on pull_request events', () => {
+  assert.match(
+    workflow,
+    /name: Skip when FOSSA_API_KEY is not configured\n\s+if: env\.FOSSA_API_KEY == '' && github\.event_name == 'pull_request'/,
+  );
+});
+
+// Off pull_request (push to main, workflow_dispatch) a missing key means
+// scanning has silently stopped: the alert step must leave a durable issue
+// (commenting on an open one instead of duplicating it, per the
+// auto-release.yml convention) and exit 1 so the run goes red (#636).
+test('a missing FOSSA_API_KEY off pull_request alerts on an issue and fails the run', () => {
+  assert.match(workflow, /issues: write/);
+  assert.match(
+    workflow,
+    /name: Alert when FOSSA_API_KEY is not configured\n\s+if: env\.FOSSA_API_KEY == '' && github\.event_name != 'pull_request'/,
+  );
+  const alertScript = step(workflow, 'Alert when FOSSA_API_KEY is not configured');
+  const env = {
+    ...process.env,
+    GITHUB_REPOSITORY: 'hivecommons/pluk',
+    GITHUB_RUN_ID: '7',
+    GITHUB_WORKFLOW: 'FOSSA license scan',
+    GITHUB_REF_NAME: 'main',
+    GITHUB_SERVER_URL: 'https://github.com',
+  };
+  for (const [existing, verb] of [['', 'create'], ['42', 'comment']]) {
+    const result = spawnSync('bash', ['-e', '-c', `
+      gh() { if [ "$2" = list ]; then echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }
+      ${alertScript}
+    `], { env, encoding: 'utf8' });
+    assert.notEqual(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`^gh issue ${verb} `));
+    assert.match(result.stdout, /hivecommons\/pluk/);
+    assert.match(result.stdout, /actions\/runs\/7/);
+  }
 });
