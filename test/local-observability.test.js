@@ -106,7 +106,15 @@ test('CLI JSON warnings preserve stdout events and structured health summaries',
   assert.equal(snapshot.patternMatches.ERROR_PATTERN, 1);
   assert.equal(snapshot.classifierMisses, 0);
   assert.ok(!JSON.stringify(snapshot).includes('secret-session'));
-  assert.deepEqual(readdirSync(join(dir, 'stats')), ['watch.json']);
+  // The session-attributed twin carries the same counters plus `session`, so
+  // `subscribe --stall-after` can tell this watcher from a sibling (#575).
+  const attributed = JSON.parse(readFileSync(join(dir, 'stats', 'watch-secret-session.json'), 'utf8'));
+  assert.equal(attributed.session, 'secret-session');
+  assert.equal(attributed.linesSeen, 1);
+  assert.equal(attributed.patternMatches.ERROR_PATTERN, 1);
+  assert.equal(attributed.classifierMisses, 0);
+  assert.equal(statSync(join(dir, 'stats', 'watch-secret-session.json')).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).sort(), ['watch-secret-session.json', 'watch.json']);
 });
 
 test('Subscriber verbose diagnostics use JSON through the shared helper', async t => {
@@ -193,6 +201,39 @@ test('local snapshots atomically replace destination symlinks and use private fi
   assert.equal(snapshot.classifierMisses, 2);
   assert.ok(Number.isFinite(Date.parse(snapshot.updated_at)));
   assert.deepEqual(readdirSync(join(dir, 'stats')), ['watch.json']);
+});
+
+// #575: an attributed watcher publishes a per-session twin of the shared
+// snapshot so `subscribe --stall-after` checks its own publisher, not whichever
+// sibling last replaced the shared file.
+test('session-attributed snapshots publish a per-session twin and keep the shared file unattributed', t => {
+  const dir = scratch(t);
+  writeLocalStats('watch', { classifierMisses: 1 }, dir, 's');
+  const shared = JSON.parse(readFileSync(join(dir, 'stats', 'watch.json'), 'utf8'));
+  const own = JSON.parse(readFileSync(join(dir, 'stats', 'watch-s.json'), 'utf8'));
+  assert.equal(shared.pluk_stats, 1);
+  assert.equal(shared.session, undefined);
+  assert.equal(own.session, 's');
+  assert.equal(own.command, 'watch');
+  assert.equal(own.pid, process.pid);
+  assert.equal(own.classifierMisses, 1);
+  assert.ok(Number.isFinite(Date.parse(own.updated_at)));
+  assert.equal(statSync(join(dir, 'stats', 'watch-s.json')).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(join(dir, 'stats')).sort(), ['watch-s.json', 'watch.json']);
+  // The per-session destination is atomically replaced like the shared one.
+  const victim = join(dir, 'victim');
+  writeFileSync(victim, 'untouched');
+  rmSync(join(dir, 'stats', 'watch-s.json'));
+  symlinkSync(victim, join(dir, 'stats', 'watch-s.json'));
+  writeLocalStats('watch', { classifierMisses: 2 }, dir, 's');
+  assert.equal(readFileSync(victim, 'utf8'), 'untouched');
+  assert.equal(JSON.parse(readFileSync(join(dir, 'stats', 'watch-s.json'), 'utf8')).classifierMisses, 2);
+});
+
+test('an unsafe session name is rejected before any snapshot is written', t => {
+  const dir = scratch(t);
+  assert.throws(() => writeLocalStats('watch', { linesSeen: 1 }, dir, 'bad/session'), /Unsafe session name/);
+  assert.ok(!existsSync(join(dir, 'stats')));
 });
 
 test('snapshot failures are silent, preserve existing data and clean staging files', t => {
