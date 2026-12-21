@@ -1,0 +1,1 @@
+- `pluk watch` now counts failed `stats/watch.json` writes as `statsWriteFailures` in its `--diagnostics` snapshot, so a healthy watcher that cannot write its stats file is distinguishable from a dead one.

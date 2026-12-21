@@ -142,7 +142,9 @@ function cmdSubscribe(args: string[]): void {
   // wrapper, a service manager) whose stderr the operator cannot see, so its
   // counters must be inspectable without restarting it with --diagnostics.
   // Mirror watch: an initial snapshot, one every 30 s, and a final one on exit.
-  const reportStats = (): void => writeLocalStats('subscribe', { ...sub.stats() }, runDir);
+  const reportStats = (): void => {
+    writeLocalStats('subscribe', { ...sub.stats() }, runDir);
+  };
   reportStats();
   const statsInterval = setInterval(reportStats, LOG_ROTATE_CHECK_INTERVAL_MS);
   statsInterval.unref();
@@ -250,6 +252,10 @@ function cmdWatch(args: string[]): void {
   // does before deriving a log path from it. Without a session positional
   // the "stdin" label is only a placeholder: this watch is not writing to
   // any <run-dir>/logs file, so it must not rotate one.
+
+  // Declared outside the try so the diagnostics closure can read it; the
+  // counting rationale is at reportStats below.
+  let statsWriteFailures = 0;
   try {
     if (positional[0] === undefined) throw new Error('no session');
     validateSessionName(session);
@@ -260,9 +266,14 @@ function cmdWatch(args: string[]): void {
     // with nothing in the snapshot to show it.
     let logRotations = 0;
     let logRotationFailures = 0;
-    const reportStats = (): void => writeLocalStats('watch', {
-      ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
-    }, runDir);
+    // A failed stats write is swallowed too, so count it: otherwise a healthy
+    // watcher with an unwritable run dir looks like a dead one (stale file).
+    const reportStats = (): void => {
+      if (!writeLocalStats('watch', {
+        ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
+        statsWriteFailures,
+      }, runDir)) statsWriteFailures++;
+    };
     reportStats();
     const rotateInterval = setInterval(() => {
       try {
@@ -284,7 +295,7 @@ function cmdWatch(args: string[]): void {
     // skip rotation rather than derive a log path from it.
   }
 
-  const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats() }), diagnosticsFlag);
+  const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats(), statsWriteFailures }), diagnosticsFlag);
   process.on('exit', stopDiagnostics);
 
   process.on('SIGINT', () => {
