@@ -89,7 +89,12 @@ not check delivery completeness (`rotationGaps`) or log writability
    that every watcher in the run dir replaces. Check the per-session file's
    `updated_at` is within the last 60 s (see Objectives) and `pid` is running;
    a stale file means the watcher exited or hung (the file outlives the process)
-   unless `statsWriteFailures` is above 0 (see below).
+   unless `statsWriteFailures` is above 0 (see below). No file at all, while
+   events keep flowing, means the session label failed pluk's safe-name check
+   (letters, numbers, `_`, `-` only — a tmux name containing a space counts):
+   the watcher warned on its stderr at startup and skipped rotation and stats
+   publication rather than derive a log path from the unsafe label; rename the
+   session and re-wire the pipe-pane.
    ```sh
    cat "<run-dir>/stats/watch-<session>.json"; kill -0 "$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "<run-dir>/stats/watch-<session>.json")" && echo alive
    ```
@@ -152,6 +157,7 @@ not check delivery completeness (`rotationGaps`) or log writability
 | Filtered out | `--filter` lists the wrong event types | Fix the list or drop the flag |
 | Subscriber resumes after a gap | Log rotated at `PLUK_LOG_MAX_BYTES`, keeping `PLUK_LOG_KEEP_LINES` lines | Expected; if history is needed, raise the limits in your shell and re-run `pluk attach`, which forwards them to a fresh pipe-pane watcher (a hand-wired `pipe-pane` must prefix them onto its command) |
 | `Refusing to use ...` | Run-dir ownership or symlink check | See [run-dir-refused.md](run-dir-refused.md) |
+| No `stats/watch.json`, `pluk sessions` says stale, events still flow | Session label failed pluk's safe-name check, so the watcher skipped rotation and stats publication (it warned on stderr at startup) | Rename the session to letters/numbers/`_`/`-` and re-wire the pipe-pane |
 
 ## Recovery
 
