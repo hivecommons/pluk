@@ -514,10 +514,18 @@ export function attach(opts: AttachOptions): void {
       process.exit(code ?? (signal ? 1 : 0));
     });
 
-    process.on('SIGINT', () => {
+    // A pid-targeted SIGTERM (a bare `kill <pid>`, pkill, systemd, container
+    // stop) does not reach the spawned watcher, and Node's default SIGTERM
+    // disposition kills this process without running any handler — orphaning
+    // a watcher that keeps reading the session log and, with
+    // --rebuttal=send, keeps typing rebuttals into the agent's terminal after
+    // pluk is gone. Mirror the SIGINT path so the watcher dies with attach.
+    const stopWithWatcher = (): void => {
       child.kill();
       process.exit(0);
-    });
+    };
+    process.on('SIGINT', stopWithWatcher);
+    process.on('SIGTERM', stopWithWatcher);
   } else {
     if (!opts.noOpen) {
       diagnosticLog('info', `\nAttaching to tmux session...`, '');

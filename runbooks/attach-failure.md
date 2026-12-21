@@ -46,6 +46,7 @@ with no excuse detection and no rebuttals.
 | Session exists but the CLI was not started with the expected flags | Attached to an existing session; `--dangerous` only applies to new sessions | Restart the CLI using the command in the printed warning |
 | No events although the pipe-pane is active | Wrong `--cli` classifier for the agent | Re-attach with the right `--cli`; see [session-monitoring-failure.md](session-monitoring-failure.md) |
 | Rationguard watcher stops when the terminal closes | The watcher runs in the attaching terminal, not in the background | Re-run `pluk attach <session> --rationguard`; keep that terminal open (or run it in its own tmux window) |
+| Rationguard watcher keeps running after the attach process was killed | The watcher runs as a separate process; attach stops it on SIGINT and SIGTERM, but an attach from an older pluk (no SIGTERM handling) orphaned it | Re-run `pluk attach <session> --rationguard` — it reaps stale watchers for the session before starting a new one |
 | Two watchers answer one session | Watcher started by hand alongside `attach` | Re-run `pluk attach`; it stops existing watchers for the exact session name before starting a new one |
 
 ## Recovery
