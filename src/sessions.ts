@@ -67,7 +67,12 @@ const runPgrep: PgrepRunner = args =>
  * default `rationguard` command and a `PLUK_RATIONGUARD_BIN` override, as
  * attach does when it reaps stale watchers. pgrep exits 1 for "no match";
  * any other failure (pgrep missing, timeout) returns null so an unknown
- * state is never reported as 0.
+ * state is never reported as 0. A watcher started with a custom
+ * `--rationguard-bin` (or an env var only the attaching shell had) matches
+ * neither pattern, and its binary is unknowable here. When no pattern matches
+ * but a process still shows attach's `watch <session> --run-dir=` signature,
+ * the answer is unknown (null), not 0: that signature cannot be told apart
+ * from `pluk watch`, so it is never counted, only used to veto a false 0.
  */
 export function countRationguardWatchers(
   session: string,
@@ -88,6 +93,14 @@ export function countRationguardWatchers(
     }
     for (const pid of output.split('\n')) {
       if (pid.trim()) pids.add(pid.trim());
+    }
+  }
+  if (pids.size === 0) {
+    const signature = `watch ${session.replace(/\./g, '\\.')} --run-dir=`;
+    try {
+      if (pgrep([...pgrepUserScope(), '-f', signature]).trim()) return null;
+    } catch (err) {
+      if ((err as { status?: unknown }).status !== 1) return null;
     }
   }
   return pids.size;

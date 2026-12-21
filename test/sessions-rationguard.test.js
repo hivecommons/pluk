@@ -20,7 +20,28 @@ test('countRationguardWatchers returns 0 when pgrep finds no match (exit 1)', ()
     throw exitError(1);
   });
   assert.equal(count, 0);
-  assert.deepEqual(calls, [[...pgrepUserScope(), '-f', rationguardWatcherPattern('agent')]]);
+  assert.deepEqual(calls, [
+    [...pgrepUserScope(), '-f', rationguardWatcherPattern('agent')],
+    [...pgrepUserScope(), '-f', 'watch agent --run-dir='],
+  ]);
+});
+
+test('countRationguardWatchers reports unknown, not 0, when only a custom-bin watcher signature matches', () => {
+  const count = countRationguardWatchers('agent', {}, args => {
+    if (args.at(-1) === 'watch agent --run-dir=') return '303\n';
+    throw exitError(1);
+  });
+  assert.equal(count, null);
+});
+
+test('countRationguardWatchers escapes dots in the fallback signature and returns null if it cannot run', () => {
+  const seen = [];
+  countRationguardWatchers('a.b', {}, args => { seen.push(args.at(-1)); throw exitError(1); });
+  assert.equal(seen.at(-1), 'watch a\\.b --run-dir=');
+  assert.equal(countRationguardWatchers('agent', {}, args => {
+    if (args.at(-1).endsWith('--run-dir=')) throw exitError(2);
+    throw exitError(1);
+  }), null);
 });
 
 test('countRationguardWatchers counts the pids pgrep prints, ignoring blank lines', () => {
@@ -43,7 +64,7 @@ test('countRationguardWatchers checks once when the override is the default comm
   let calls = 0;
   countRationguardWatchers('agent', { PLUK_RATIONGUARD_BIN: 'rationguard' }, () => {
     calls++;
-    return '';
+    return '101\n';
   });
   assert.equal(calls, 1);
 });

@@ -27,7 +27,7 @@ signals pluk already emits. A breach means open this runbook.
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Log writability | `logRotationFailures` (watch) | 0 |
 | Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died |
-| Detection/rebuttal liveness | `rationguardWatchers` in `pluk sessions --json` (`RATIONGUARD` column): this user's processes matching `rationguard watch <session>` | Exactly 1 for every session attached with `--rationguard`, always while attached. 0 means the session runs with no excuse detection and no rebuttals; see [attach-failure.md](attach-failure.md) |
+| Detection/rebuttal liveness | `rationguardWatchers` in `pluk sessions --json` (`RATIONGUARD` column): this user's processes matching `rationguard watch <session>` | Exactly 1 for every session attached with `--rationguard`, always while attached. `?` can also mean a watcher is running under a bin pluk cannot identify (custom `--rationguard-bin` not set in `PLUK_RATIONGUARD_BIN` for this shell): check `pgrep -af 'watch <session>'`. 0 means the session runs with no excuse detection and no rebuttals; see [attach-failure.md](attach-failure.md) |
 
 The table above covers detection and delivery of events to consumers. The
 other half of the rationguard rebuttal path — transporting the rebuttal to the
