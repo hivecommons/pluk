@@ -23,6 +23,7 @@ signals pluk already emits. A breach means open this runbook.
 | Sink delivery | `emitErrors` in `stats/watch.json` | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Input and classification health | `classifyErrors` and `inputErrors` in `stats/watch.json` (watch; `inputErrors` is stream mode only) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Log integrity | `malformedLines` (subscribe `--diagnostics`) | 0 over any period; `--stall-after` treats a count that keeps rising, with no well-formed event in between, for the whole stall window as a corrupt or interleaved log (one stray line followed by silence does not breach) |
+| Output survival guards | `outputErrors` in `stats/watch.json` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period |
 | Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
 | Log writability | `logRotationFailures` (watch) | 0 |
@@ -36,8 +37,8 @@ agent over `pluk send` — has its own objectives in
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness, liveness,
-capture-health, sink delivery, input and classification, or classification coverage
-objectives above (a capture-mode publisher whose `captureFailures` has risen by
+capture-health, sink delivery, input and classification, output survival guard, or
+classification coverage objectives above (a capture-mode publisher whose `captureFailures` has risen by
 at least 10 since the stall began and is still rising between reads is treated
 as dead even while its process runs), or when lines keep arriving that long but none are
 well-formed pluk events (the log integrity objective — a corrupt log or a
@@ -79,6 +80,7 @@ not check delivery completeness (`rotationGaps`) or log writability
    | `eventsEmitted` = 0 while `linesSeen` / `framesPolled` rises | Input arrives but nothing classifies, or all events are filtered; if `eventsFiltered` also rises, review `--filter`, else no pattern matches this CLI (`pluk patterns --cli=<cli>`) — a flat `patternMatches` total while input advances is the classification coverage objective (see Objectives) |
    | `classifyErrors`, `inputErrors` (watch) | Malformed input or a broken input stream |
    | `emitErrors` (watch) | The event sink threw; events were classified but not delivered |
+   | `outputErrors` (watch) | The watcher's survival guards swallowed a stdout write failure (full disk, closed pipe) or an absorbed exception; the watcher stays alive but its events are not being delivered — fix the sink and restart the watcher |
    | `eventsFiltered` | `--filter` is dropping the types you expect |
    | `malformedLines` (subscribe) | The log contains lines that are not pluk events — a log-integrity objective breach, often two watchers answering one session or a foreign process appending to the same log; `--stall-after` exits 1 while it keeps rising |
    | `rotationGaps` (subscribe) | The subscriber fell more than the kept lines behind a log rotation, so lines between its last delivered event and the kept tail were never delivered; consume events faster or raise the rotation size. `logRotations` alone rising is normal |

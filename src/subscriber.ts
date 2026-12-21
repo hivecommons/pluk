@@ -36,16 +36,18 @@ const CAPTURE_FAILURE_RATIO = 0.9;
  * Watcher health counters whose steady rise means no events can flow even
  * though the watcher process itself stays alive: its tmux capture keeps
  * throwing (`captureFailures`), its event sink keeps throwing (`emitErrors`),
- * its classifier keeps throwing (`classifyErrors`), or its input stream keeps
- * erroring (`inputErrors`).
+ * its classifier keeps throwing (`classifyErrors`), its input stream keeps
+ * erroring (`inputErrors`), or its output survival guards keep swallowing
+ * faults (`outputErrors`, #587).
  */
-const PUBLISHER_HEALTH_COUNTERS = ['captureFailures', 'emitErrors', 'classifyErrors', 'inputErrors'] as const;
+const PUBLISHER_HEALTH_COUNTERS = ['captureFailures', 'emitErrors', 'classifyErrors', 'inputErrors', 'outputErrors'] as const;
 type PublisherHealthCounter = (typeof PUBLISHER_HEALTH_COUNTERS)[number];
 const RISING_REASONS: Record<PublisherHealthCounter, string> = {
   captureFailures: 'its capture-mode watcher cannot read the tmux pane',
   emitErrors: 'its event sink keeps throwing',
   classifyErrors: 'its classifier keeps throwing',
   inputErrors: 'its input stream keeps erroring',
+  outputErrors: 'its output survival guards keep swallowing faults',
 };
 
 /**
@@ -387,8 +389,9 @@ export class Subscriber extends EventEmitter {
    * a pid that is not running, or shows a watcher whose
    * {@link PUBLISHER_HEALTH_COUNTERS} keep rising: a capture watcher that can no
    * longer see its pane (`captureFailures`), an event sink that throws
-   * (`emitErrors`), a classifier that throws (`classifyErrors`), or a broken
-   * input stream (`inputErrors`); in every case no events will flow. It also
+   * (`emitErrors`), a classifier that throws (`classifyErrors`), a broken
+   * input stream (`inputErrors`), or output survival guards that swallow faults
+   * (`outputErrors`, #587); in every case no events will flow. It also
    * fails when input keeps flowing while the total detector match count stays
    * flat across snapshots for a further stall window (a monitored CLI changed
    * its output format, so the bundled patterns match nothing and the log goes
