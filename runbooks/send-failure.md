@@ -20,14 +20,21 @@ emits. A breach means open this runbook.
 | Delivery success | Exit code of each `pluk send` invocation | 0; exit 1 means the text was not delivered and pluk does not retry |
 | Transport health | `tmuxSendFailures` in `<run-dir>/stats/send.json`, read at the time of a suspected failure | 0 |
 | Transport health over time | `sendFailuresTotal` in `<run-dir>/stats/send.json` | Flat over any period |
+| Totals continuity | `sendTotalsReset` in `<run-dir>/stats/send.json` | Absent; when present, the totals restarted from 0 because the previous snapshot existed but could not be read |
 
 `tmuxSendFailures` is latest-invocation only: it is process-local, rewritten
 after each `send-keys` call, and a later successful `pluk send` resets it to 0
 (triage step 6). `sendFailuresTotal` (with `sendAttemptsTotal`) is cumulative
 per run dir: each `send-keys` call adds to the totals read from the previous
-snapshot, so a supervisor can alert on recurring failures over a period.
-Deleting `stats/send.json` restarts the totals, and concurrent sends can race
-on the read-modify-write, so treat the totals as a lower bound.
+snapshot, so a supervisor can alert on recurring failures over a period. The
+read-modify-write is serialized by a short-lived lock in `stats/`, so
+concurrent sends (a rationguard rebuttal racing a manual `pluk send`, or
+attach typing its launch keys) each add to the totals and none is lost; a
+holder that crashed mid-update can delay the next snapshot by at most a few
+seconds before the lock is reclaimed. Deleting `stats/send.json` restarts the
+totals; a snapshot that existed but could not be read or parsed restarts them
+too, and marks that restart with `sendTotalsReset` so a flat `sendFailuresTotal`
+across a reset is not mistaken for transport health.
 
 ## Triage
 
@@ -52,7 +59,8 @@ on the read-modify-write, so treat the totals as a lower bound.
    failing command): `tmuxSendFailures` > 0 with a fresh `updated_at` confirms
    tmux rejected the send-keys attempt rather than the agent ignoring the text.
    It is the latest process only, so a later successful `pluk send` resets it to 0;
-   `sendFailuresTotal` does not reset.
+   `sendFailuresTotal` does not reset (a `sendTotalsReset` marker in the snapshot
+   means the totals restarted because the previous snapshot was unreadable).
 
 ## Common causes
 
