@@ -27,7 +27,7 @@ signals pluk already emits. A breach means open this runbook.
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period; `pluk subscribe --exit-on-gap` exits 1 the moment it rises, so a supervisor can restart the consumer, with `--from-beginning` to replay the lost lines |
 | Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
 | Log writability | `logRotationFailures` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
-| Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died |
+| Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` — or their per-session twins — once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died |
 
 The table above covers detection and delivery of events to consumers. The
 other half of the rationguard rebuttal path — transporting the rebuttal to the
@@ -124,17 +124,24 @@ rises.
    per-session files, or use a run dir per watcher (also needed for watchers too
    old to write per-session snapshots).
    For the subscriber side, `pluk subscribe <session>` keeps the same kind of
-   snapshot at `<run-dir>/stats/subscribe.json` with its `--diagnostics`
-   counters, so a subscriber started by another process can be checked
+   snapshot with its `--diagnostics` counters: a session-attributed
+   `<run-dir>/stats/subscribe-<session>.json` plus the shared
+   `<run-dir>/stats/subscribe.json` that every subscriber in the run dir
+   replaces, so a subscriber started by another process can be checked
    without restarting it (which would reset its counters and log position):
    ```sh
-   cat "<run-dir>/stats/subscribe.json"
+   cat "<run-dir>/stats/subscribe-<session>.json"
    ```
-   `linesRead` flat while `logs/<session>.jsonl` grows means the subscriber is
-   stuck or reads another run dir; no `stats/subscribe.json` in the expected
-   run dir means it reads a different one. A rising `rotationGaps` means it fell
-   behind a rotation. Concurrent subscribers on one run dir overwrite the same
-   file. A present-but-stale `stats/subscribe.json` (or one whose counters sit
+   Check the per-session file's `updated_at` is recent and its `pid` is
+   running, like the watcher snapshot above. `linesRead` flat while
+   `logs/<session>.jsonl` grows means the subscriber is stuck or reads another
+   run dir; no `stats/subscribe.json` in the expected run dir means it reads a
+   different one. A rising `rotationGaps` means it fell behind a rotation.
+   Concurrent subscribers on one run dir overwrite the shared file — the
+   shared file's freshness only proves that *some* subscriber in the run dir
+   is alive, so exact checks need the per-session files (or a run dir per
+   subscriber, also needed for subscribers too old to write per-session
+   snapshots). A present-but-stale snapshot (or one whose counters sit
    flat) can also mean the subscriber's own stats writes are failing, not that
    it is stuck: `statsWriteFailures` above 0 in `--diagnostics` output, or in
    the file once writes recover, means the run dir is not writable for it —

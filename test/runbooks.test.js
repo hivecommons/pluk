@@ -103,6 +103,8 @@ test('every stats/watch.json key is named in the session-monitoring runbook', (t
 
 // The subscribe snapshot must stay covered too: ask a real `pluk subscribe`
 // (which writes its initial snapshot before the log even exists) for its keys.
+// The per-session twin (subscribe-<session>.json) carries the same keys plus
+// the `session` attribution field, so it is checked too.
 test('every stats/subscribe.json key is named in the session-monitoring runbook', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pluk-runbook-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -111,7 +113,9 @@ test('every stats/subscribe.json key is named in the session-monitoring runbook'
   });
   t.after(() => child.kill('SIGKILL'));
   const file = join(dir, 'stats', 'subscribe.json');
+  const attributedFile = join(dir, 'stats', 'subscribe-runbook-check.json');
   let snapshot;
+  let attributed;
   for (let i = 0; i < 400 && !snapshot; i++) {
     try {
       snapshot = JSON.parse(readFileSync(file, 'utf8'));
@@ -120,12 +124,15 @@ test('every stats/subscribe.json key is named in the session-monitoring runbook'
     }
   }
   assert.ok(snapshot, 'pluk subscribe did not write stats/subscribe.json');
+  attributed = JSON.parse(readFileSync(attributedFile, 'utf8'));
+  assert.equal(attributed.session, 'runbook-check');
   const doc = read('session-monitoring-failure.md');
-  const missing = Object.keys(snapshot)
+  const missing = [...Object.keys(snapshot), ...Object.keys(attributed)]
     .filter((key) => key !== 'pluk_stats' && key !== 'command')
     .filter((key) => !doc.includes(`\`${key}\``));
   assert.deepEqual(missing, [], `runbooks/session-monitoring-failure.md does not name stats/subscribe.json keys: ${missing.join(', ')}`);
   assert.ok(doc.includes('stats/subscribe.json'), 'runbooks/session-monitoring-failure.md does not name stats/subscribe.json');
+  assert.ok(doc.includes('stats/subscribe-<session>.json'), 'runbooks/session-monitoring-failure.md does not name stats/subscribe-<session>.json');
 });
 
 // Trusted Publishing only covers `npm publish`, and publish.yml marks every new
