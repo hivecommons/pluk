@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { log } from './diagnostics.js';
 import { writeLocalStats } from './local-stats.js';
 import { resolveRunDir } from './run-dir.js';
 import { acquireStatsLock } from './stats-lock.js';
@@ -40,6 +41,15 @@ export function buildSendCommands(opts: SendOptions): string[][] {
 }
 
 let tmuxSendFailures = 0;
+
+/**
+ * Failed writes of `stats/send.json` in this process. A one-shot `pluk send`
+ * cannot count the failure in the snapshot it just failed to write, so the
+ * failure is also announced on stderr (#628); the next successful write in
+ * the same process (attach's launch keys, the Enter keypress of `--enter`)
+ * carries the count, like `tmuxSendFailures` does.
+ */
+let statsWriteFailures = 0;
 
 interface PriorTotals {
   sendAttemptsTotal: number;
@@ -109,12 +119,20 @@ export function runWithSendStats(
         // carry over via the previous snapshot so a period's failures stay countable.
         const prior = priorTotals(runDir);
         onPriorRead?.();
-        writeLocalStats('send', {
+        const written = writeLocalStats('send', {
           tmuxSendFailures,
           sendAttemptsTotal: prior.sendAttemptsTotal + 1,
           sendFailuresTotal: prior.sendFailuresTotal + (failed ? 1 : 0),
+          statsWriteFailures,
           ...(prior.unreadable ? { sendTotalsReset: true } : {}),
         }, runDir);
+        if (!written) {
+          // The send's own status is unaffected (the snapshot is best-effort),
+          // but a supervisor capturing this process's stderr must be able to
+          // tell a stale snapshot from transport health (#628).
+          statsWriteFailures++;
+          log('warn', 'could not write stats/send.json; the send snapshot is stale (check the run dir is writable)');
+        }
       } finally {
         lock.release();
       }
