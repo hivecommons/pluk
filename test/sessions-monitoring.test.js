@@ -113,7 +113,7 @@ test('a session with no per-session snapshot falls back to a fresh shared one', 
   // Two sessions, only agent1's watcher writes per-session snapshots (agent2's
   // watcher is too old to); the shared file agent1 rewrites must keep agent2
   // readable as ok, not silently demote it to stale.
-  const rows = discoverAll({ panePipe: 1, watchAgeMs: 5_000, perSession: { agent1: 5_000 } });
+  const rows = discoverAll({ panePipe: 1, watchAgeMs: 5_000, perSession: { agent1: 5_000, agent2: null } });
   assert.equal(rows.find((r) => r.session === 'agent1').monitoring, 'ok');
   assert.equal(rows.find((r) => r.session === 'agent2').monitoring, 'ok');
 });
