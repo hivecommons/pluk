@@ -26,9 +26,12 @@ export interface SessionInfo {
   /** Whether a pipe-pane is open on the session (false when tmux is not alive or cannot answer). */
   panePiped: boolean;
   /**
-   * ok: pipe open and stats/watch.json fresh; no-pipe: tmux alive without a pipe;
-   * stale: pipe open but stats/watch.json missing or older than 2x the 30s cadence;
-   * dead: no tmux session.
+   * ok: pipe open and the session's own stats/watch-<session>.json fresh
+   * (falling back to the shared stats/watch.json when no per-session snapshot
+   * exists, for watchers too old to write one); no-pipe: tmux alive without a
+   * pipe; stale: pipe open but the snapshot that applies (the session's own,
+   * else the shared fallback) missing or older than 2x the 30s cadence; dead:
+   * no tmux session.
    */
   monitoring: 'ok' | 'no-pipe' | 'stale' | 'dead';
 }
@@ -159,8 +162,15 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
 
   const { sessions: tmuxSessions, error: tmuxError } = getTmuxSessions();
   const results: SessionInfo[] = [];
-  const watchUpdatedAt = readLocalStatsUpdatedAt('watch', runDir);
-  const watchFresh = watchUpdatedAt !== null && Date.now() - watchUpdatedAt <= 2 * LOCAL_STATS_INTERVAL_MS;
+  // The shared snapshot is rewritten by every watcher in the run dir, so its
+  // freshness only proves some watcher is alive; each row is judged on the
+  // session's own snapshot when one exists, and only falls back to the shared
+  // file for a watcher too old to write per-session snapshots (#634).
+  const sharedWatchUpdatedAt = readLocalStatsUpdatedAt('watch', runDir);
+  const watchFreshFor = (session: string): boolean => {
+    const updatedAt = readLocalStatsUpdatedAt('watch', runDir, session) ?? sharedWatchUpdatedAt;
+    return updatedAt !== null && Date.now() - updatedAt <= 2 * LOCAL_STATS_INTERVAL_MS;
+  };
   const MAX_TAIL_EVENTS = 50;
 
   for (const file of files) {
@@ -169,7 +179,7 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
     const events = readLastEvents(filePath, MAX_TAIL_EVENTS);
     const tmuxAlive = tmuxSessions.has(session);
     const panePiped = tmuxAlive && isPanePiped(session);
-    const monitoring = !tmuxAlive ? 'dead' : !panePiped ? 'no-pipe' : watchFresh ? 'ok' : 'stale';
+    const monitoring = !tmuxAlive ? 'dead' : !panePiped ? 'no-pipe' : watchFreshFor(session) ? 'ok' : 'stale';
 
     if (events.length === 0) {
       // Zero parseable events in the tail window means zero in the whole
