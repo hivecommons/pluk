@@ -74,6 +74,57 @@ test('subscribe exits 1 with a timeout error when the log file never appears', (
   }
 });
 
+// --- subscribe: always-on stats/subscribe.json snapshot ---------------------------
+
+test('subscribe publishes stats/subscribe.json periodically and on exit without --diagnostics', async t => {
+  const dir = makeRunDir('pluk-sub-stats-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const logFile = join(dir, 'logs', 'secret-sub.jsonl');
+  // parseEvent requires string data values; sampleLine's numeric data would
+  // count as malformed.
+  const eventLine = i => JSON.stringify({ v: 1, ts: '2026-01-01T00:00:00.000Z', type: 'raw_output', data: { text: `line ${i}` } });
+  writeFileSync(logFile, [0, 1, 2].map(eventLine).join('\n') + '\n');
+
+  const child = spawnFast(['subscribe', 'secret-sub', '--from-beginning', `--run-dir=${dir}`]);
+  reapOnFailure(t, child);
+  let stdout = '';
+  child.stdout.on('data', d => { stdout += d; });
+
+  const statsFile = join(dir, 'stats', 'subscribe.json');
+  const readSnapshot = () => {
+    try {
+      return JSON.parse(readFileSync(statsFile, 'utf-8'));
+    } catch {
+      return null;
+    }
+  };
+  // The initial snapshot is written before any line is read, so a count of 3
+  // proves the periodic write ran after the subscriber caught up.
+  let snapshot = null;
+  await waitFor(() => (snapshot = readSnapshot())?.linesRead === 3, { label: 'linesRead in subscribe.json' });
+  assert.equal(snapshot.pluk_stats, 1);
+  assert.equal(snapshot.command, 'subscribe');
+  assert.equal(snapshot.pid, child.pid);
+  assert.equal(snapshot.malformedLines, 0);
+  assert.equal(snapshot.rotationGaps, 0);
+  assert.ok(!JSON.stringify(snapshot).includes('secret-sub'), 'the snapshot must not carry the session name');
+
+  // A line appended after the last periodic write must still be counted in
+  // the final snapshot written on exit.
+  writeFileSync(logFile, 'not json\n', { flag: 'a' });
+  await waitFor(() => readSnapshot()?.malformedLines === 1, { label: 'malformedLines in subscribe.json' });
+
+  const exit = onExit(child);
+  child.kill('SIGINT');
+  const { code, signal } = await exit;
+  assert.equal(signal, null);
+  assert.equal(code, 0);
+  assert.equal(stdout.trim().split('\n').length, 3, 'stdout stays pure event JSONL');
+  const final = readSnapshot();
+  assert.equal(final.linesRead, 4);
+  assert.equal(final.malformedLines, 1);
+});
+
 // --- watch: the rotation interval actually rotates the session log ---------------
 
 test('watch rotates an oversized session log on its periodic check', async t => {

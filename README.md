@@ -229,6 +229,12 @@ checks only idle, working and trust-dialog detectors, as its classifier does.
 Library callers can inspect these additional counters with
 `watch(...).classificationStats()`; `stats()` remains unchanged.
 
+`pluk subscribe <session>` likewise publishes `<run-dir>/stats/subscribe.json`
+initially, every 30 seconds, and on exit, without requiring `--diagnostics`.
+It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
+`logRotations`, `rotationGaps`), so a subscriber started by another process
+can be inspected without restarting it or finding where its stderr goes.
+
 The shared tmux send seam publishes `<run-dir>/stats/send.json` after each
 send-keys attempt, including attach's CLI launch. `tmuxSendFailures` counts
 failed attempts in that process; a fresh successful send process writes zero.

@@ -1,0 +1,1 @@
+- `pluk subscribe` now publishes an always-on `<run-dir>/stats/subscribe.json` snapshot of its health counters (`linesRead`, `malformedLines`, `logRotations`, `rotationGaps`) initially, every 30 seconds and on exit, so a running subscriber can be inspected without restarting it with `--diagnostics`.
