@@ -1,0 +1,1 @@
+- `pluk send` now counts a stats-lock give-up as `lockGiveups` in `stats/send.json` and warns on stderr when the totals update has to run without the cross-process lock, so a totals window that may have dropped overlapping sends — the undercount the lock fixed — is a visible lower bound instead of reading as transport health (#658).
