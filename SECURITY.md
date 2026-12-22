@@ -1,5 +1,22 @@
 # Security Policy
 
+## Supported Versions
+
+`@hivecommons/pluk` is published to npm on an automated release train: every
+push to `main` that bumps `package.json`'s version is tagged and published as
+the new `latest` dist-tag. There are no maintenance branches.
+
+| Version | Supported |
+| ------- | --------- |
+| latest published npm release | ✅ |
+| earlier `0.x` releases | ❌ |
+
+**Only the latest published npm release receives security fixes.** Fixes land
+on `main` and ship in the next release; they are not backported to earlier
+`0.x` versions. Operators on an older install must upgrade to `latest` to
+receive a fix. When preparing a report, please test and report against the
+latest published version.
+
 ## Reporting a Vulnerability
 
 Please do not report security vulnerabilities through public GitHub issues,
@@ -16,7 +33,9 @@ Report it privately through one of these channels:
 
 Please include:
 
-- The affected component and the commit or published npm version.
+- The affected component and the commit or published npm version. Only the
+  latest published release is in scope (see [Supported Versions](#supported-versions));
+  please test against it before reporting.
 - A description of the issue and its potential impact.
 - Steps to reproduce, with any proof-of-concept or logs.
 
