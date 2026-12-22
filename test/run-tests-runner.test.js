@@ -119,7 +119,7 @@ test('cli-support-matrix skips its src/attach.ts text guards under PLUK_UNDER_ST
 
   const sandboxed = run({ PLUK_UNDER_STRYKER: '1' });
   assert.equal(sandboxed.status, 0, sandboxed.stdout + sandboxed.stderr);
-  assert.match(sandboxed.stdout, /^# skipped 6$/m, 'the six attach.ts text guards should skip');
+  assert.match(sandboxed.stdout, /^# skipped 7$/m, 'the seven attach.ts text guards should skip');
   assert.match(sandboxed.stdout, /^# pass [1-9]/m, 'the README/bundled-patterns tests still run');
 });
 
