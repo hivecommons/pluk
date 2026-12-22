@@ -33,6 +33,14 @@ npm test
 
 On Node 22 or newer, `npm test` also enforces the project coverage thresholds (lines 99, branches 96, functions 98) over `dist/` and `scripts/`, exactly as CI does; `npm run test:coverage` is an explicit alias for the same check.
 
+The tests are plain `node:test` files in `test/` that import the built output from `dist/`, so iterating on one file does not require the whole `npm test` (rebuild, every test file, coverage gate). After a build, run just the file you are working on:
+
+```sh
+npm run build && node --test test/patterns-semantics.test.js
+```
+
+`node --test` accepts multiple files, so a subset works the same way. To run the whole suite without the coverage thresholds, use `node scripts/run-tests.mjs --no-coverage` — the same escape hatch the mutation run uses so a result is decided by assertions, not a coverage dip. Run plain `npm test` before opening a PR; it is the exact build + full suite + coverage gate that CI runs.
+
 ## Making changes
 
 - Keep changes focused and add tests for behavior changes.
@@ -68,7 +76,7 @@ Pattern sets are the easiest way to start contributing to pluk. To report a misc
 
 1. Copy `patterns/<cli>.patterns` into a scratch directory and change it there. Pipe real terminal output through `pluk watch <session> --cli=<cli> --patterns-dir=<dir>` until it produces the events you expect. See [Pattern File Format](README.md#pattern-file-format) for the keys.
 2. Copy the change into `patterns/<cli>.patterns` **and** into that CLI's inline constant in `src/patterns.ts`. Both must stay identical. The test "inline builtin patterns match the bundled pattern files field-for-field" in `test/patterns.test.js` fails if they differ.
-3. Add a test in `test/patterns-semantics.test.js` that feeds the real terminal lines to the classifier and asserts which event comes out.
+3. Add a test in `test/patterns-semantics.test.js` that feeds the real terminal lines to the classifier and asserts which event comes out. While iterating, `npm run build && node --test test/patterns-semantics.test.js` runs just that file instead of the whole suite (see [Local development](#local-development)).
 
 ### Adding a new CLI
 
@@ -91,7 +99,7 @@ PR #225, which added `omp`, is a complete worked example.
 
 1. Branch from `main`.
 2. Make the change with tests or documentation updates as appropriate.
-3. Run `npm test` locally.
+3. Run `npm test` locally (see [Local development](#local-development) for running a single test file while iterating).
 4. Open a PR that explains the user-visible change and links any issue it fixes.
 
 ## Releases
