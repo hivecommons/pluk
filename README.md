@@ -248,7 +248,12 @@ rising, every failure counter flat, `classifierMisses` climbing) is visible in
 the health stream itself instead of only by polling the stats file (#655).
 For `subscribe`, `logRotations` counts resumes after an in-place log rotation
 and `rotationGaps` counts the ones where the last delivered line had already
-been rotated away, so lines in between were never delivered.
+been rotated away, so lines in between were never delivered. `subscribe` also
+carries `bytesBehindTail`, a lag gauge rather than a counter: the session
+log's size minus the subscriber's read offset, sampled on each tail poll. A
+value that stays above 0 means the subscriber is alive but draining slower
+than the writer, so events arrive late while every failure counter stays at
+0.
 The same counters are available programmatically via `watch(...).stats()` and
 `Subscriber#stats()`. Library callers of `startDiagnostics` that pass a finite
 period above 2147483.647 seconds (about 24.9 days) have it capped at that value
@@ -303,7 +308,8 @@ in the run dir, so its freshness only proves that *some* subscriber is alive —
 the per-session twin is what lets an operator (or a supervisor script) check
 one subscriber without a live sibling masking a dead one.
 It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
-`logRotations`, `rotationGaps`), so a subscriber started by another process
+`logRotations`, `rotationGaps`) plus the `bytesBehindTail` lag gauge, so a
+subscriber started by another process
 can be inspected without restarting it or finding where its stderr goes.
 `statsWriteFailures` counts failed writes of this file itself (for example an
 unwritable run dir), also shown in `subscribe --diagnostics`: when it is above
@@ -488,7 +494,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `subscribe` | `(session: string, callback: (event: PlukEvent) => void, opts?: Omit<SubscriberOptions, 'session'>) => Subscriber` | Factory: constructs a `Subscriber`, registers the callback on its `event` event and starts the tail. |
 | `Subscriber` | class | `EventEmitter` tailing `logs/<session>.jsonl` with `tail -f` behavior, surviving the watcher's in-place log rotation. `new Subscriber(opts: SubscriberOptions)`; `start(): Promise<void>`; `stop()`; `stats(): SubscriberStats`; `reportError(err)` emits `error` only when someone listens (an unlistened `error` event would throw); the `logFile` getter exposes the tailed path. Events: `event` (`PlukEvent`), `error`. |
 | `SubscriberOptions` | type | Options for `Subscriber`/`subscribe`: see the table below. |
-| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`. |
+| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`, plus the `bytesBehindTail` lag gauge (unread bytes in the log at the last tail poll). |
 
 `SubscriberOptions` fields:
 

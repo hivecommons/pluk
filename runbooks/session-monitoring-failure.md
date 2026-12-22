@@ -27,6 +27,7 @@ signals pluk already emits. A breach means open this runbook.
 | Log integrity | `malformedLines` (subscribe `--diagnostics`) | 0 over any period; `--stall-after` treats a count that keeps rising, with no well-formed event in between, for the whole stall window as a corrupt or interleaved log (one stray line followed by silence does not breach) |
 | Output survival guards | `outputErrors` in `stats/watch.json` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period; `pluk subscribe --exit-on-gap` exits 1 the moment it rises, so a supervisor can restart the consumer, with `--from-beginning` to replay the lost lines |
+| Delivery timeliness | `bytesBehindTail` (subscribe `--diagnostics` and `stats/subscribe.json` / `stats/subscribe-<session>.json`) | 0 over any period. It is a gauge sampled on each tail poll (the log file's size minus the subscriber's read offset), not a cumulative counter, so it falls back as the subscriber catches up. A value that stays above 0 or keeps climbing means the subscriber is alive but draining slower than the writer (verbose pane output, a slow consumer), so events — excuse detections and the rebuttals they trigger included — arrive late while every other objective stays green; consume faster or investigate the consumer before the lag passes the kept rotation tail and turns into a `rotationGaps` delivery-completeness loss |
 | Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
 | Log writability | `logRotationFailures` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` — or their per-session twins — once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died. While the run dir itself is refused by the guard the file can never appear and the counter is unreachable from it — stderr/`--diagnostics` is then the only source (see Triage step 5) |
@@ -113,6 +114,7 @@ rises.
    | `eventsFiltered` | `--filter` is dropping the types you expect |
    | `malformedLines` (subscribe) | The log contains lines that are not pluk events — a log-integrity objective breach, often two watchers answering one session or a foreign process appending to the same log; `--stall-after` exits 1 while it keeps rising |
    | `rotationGaps` (subscribe) | The subscriber fell more than the kept lines behind a log rotation, so lines between its last delivered event and the kept tail were never delivered; consume events faster or raise the rotation size, and run with `--exit-on-gap` to turn a rise into exit 1. `logRotations` alone rising is normal |
+  | `bytesBehindTail` (subscribe) | The subscriber's read offset is behind the end of `logs/<session>.jsonl`: it is alive but draining slower than the writer, so events arrive late while every other counter looks healthy (the delivery timeliness objective — see Objectives); consume faster before the lag passes the kept rotation tail and lines are lost (`rotationGaps`) |
    | `linesSeen` stuck at 0 (watch, stream mode) | Nothing reaches stdin; re-attach so `pipe-pane` is re-established |
    | `linesRead` = 0 (subscribe) | Log is empty or the subscriber reads the wrong run dir |
 5. Is the watcher itself alive and classifying? `pluk watch <session>` keeps a
@@ -181,7 +183,10 @@ rises.
    running, like the watcher snapshot above. `linesRead` flat while
    `logs/<session>.jsonl` grows means the subscriber is stuck or reads another
    run dir; no `stats/subscribe.json` in the expected run dir means it reads a
-   different one. A rising `rotationGaps` means it fell behind a rotation.
+   different one. A rising `rotationGaps` means it fell behind a rotation. A
+   `bytesBehindTail` that stays above 0 means it is alive but falling behind
+   the writer (the delivery timeliness objective above), with every other
+   counter green.
    Concurrent subscribers on one run dir overwrite the shared file — the
    shared file's freshness only proves that *some* subscriber in the run dir
    is alive, so exact checks need the per-session files (or a run dir per

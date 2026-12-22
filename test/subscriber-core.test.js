@@ -58,6 +58,36 @@ test('fromBeginning replays existing events then picks up appended lines', async
   }
 });
 
+test('stats() reports bytesBehindTail while draining and 0 once caught up', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 's1.jsonl');
+  // Several read chunks' worth of events (800 lines ≈ 10 chunks): the first
+  // event is consumed while later chunks are still unread, so the lag gauge
+  // must read above 0 there and 0 by the final chunk (#684).
+  const lines = [];
+  for (let i = 0; i < 800; i++) lines.push(eventLine('error', { line: 'x'.repeat(96) }));
+  writeFileSync(log, lines.join(''));
+
+  const events = [];
+  const lagAtEvent = [];
+  const sub = new Subscriber({ session: 's1', runDir: dir, fromBeginning: true });
+  // Not started yet: no poll has sampled the file, so the gauge reads 0.
+  assert.equal(sub.stats().bytesBehindTail, 0);
+  sub.on('event', e => { events.push(e); lagAtEvent.push(sub.stats().bytesBehindTail); });
+  const done = sub.start();
+
+  try {
+    await waitFor(() => events.length === lines.length);
+    assert.ok(lagAtEvent[0] > 0, `expected lag on the first event, got ${lagAtEvent[0]}`);
+    assert.equal(lagAtEvent[lagAtEvent.length - 1], 0);
+    assert.equal(sub.stats().bytesBehindTail, 0);
+  } finally {
+    sub.stop();
+    await done;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('multi-byte characters straddling the 16 KiB read boundary are preserved', async () => {
   const dir = makeRunDir();
   const log = join(dir, 'logs', 's1.jsonl');

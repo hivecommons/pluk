@@ -251,3 +251,14 @@ test('the session-monitoring Objectives section states a capture-health objectiv
   assert.ok(/stall-after[\s\S]*capture-health|capture-health[\s\S]*stall-after/.test(section),
     'the --stall-after paragraph does not say it enforces the capture-health objective');
 });
+
+// #684: a subscriber that is alive but perpetually behind the writer passed
+// every stated objective (fresh snapshot, advancing counters, no rotation
+// gap), so delivery timeliness must be stated as an objective in a signal
+// pluk already emits — the subscribe lag gauge.
+test('the session-monitoring Objectives section states a delivery-timeliness objective', () => {
+  const doc = read('session-monitoring-failure.md');
+  const section = doc.slice(doc.indexOf('## Objectives'), doc.indexOf('## Triage'));
+  assert.ok(/delivery timeliness/i.test(section), 'the Objectives table has no delivery-timeliness row');
+  assert.ok(section.includes('`bytesBehindTail`'), 'the delivery-timeliness objective does not name the bytesBehindTail signal');
+});

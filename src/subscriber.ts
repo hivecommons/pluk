@@ -66,6 +66,15 @@ export interface SubscriberStats extends SubscriberRotationStats {
   eventsFiltered: number;
   /** Events emitted to listeners. */
   eventsEmitted: number;
+  /**
+   * Unread bytes in the log at the last tail poll: the file's size minus the
+   * read offset, sampled on every poll (not a cumulative counter — it falls
+   * back as the subscriber catches up). A subscriber that is alive but
+   * draining slower than the writer shows this climbing while every other
+   * counter stays healthy; left growing it eventually becomes a
+   * {@link SubscriberRotationStats.rotationGaps} loss.
+   */
+  bytesBehindTail: number;
 }
 
 export interface SubscriberOptions {
@@ -107,7 +116,13 @@ export class Subscriber extends EventEmitter {
   private fileWaitTimeoutMs: number;
   private stallAfterMs: number | undefined;
   private exitOnRotationGap: boolean;
-  private counters: SubscriberStats = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
+  private counters: SubscriberMonotonicStats = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
+  /**
+   * Lag gauge backing {@link stats}: the log file's size minus the read
+   * offset, sampled on each tail poll. 0 before the first poll and whenever
+   * the subscriber is caught up.
+   */
+  private bytesBehindTail = 0;
   private eventCount = 0;
   /**
    * Last non-blank line consumed — the resume marker after a rotation. When
@@ -151,9 +166,9 @@ export class Subscriber extends EventEmitter {
   private malformedFirstAt = 0;
   private malformedLastAt = 0;
 
-  /** Snapshot of the health counters accumulated so far. */
+  /** Snapshot of the health counters accumulated so far, plus the lag gauge. */
   stats(): SubscriberStats {
-    return { ...this.counters };
+    return { ...this.counters, bytesBehindTail: this.bytesBehindTail };
   }
 
   constructor(opts: SubscriberOptions) {
@@ -261,6 +276,9 @@ export class Subscriber extends EventEmitter {
           // shrink and resume from the kept tail, skipping lines already
           // delivered.
           const size = (await fh.stat()).size;
+          // Caught up (or the writer appended between the read and this
+          // stat): the idle poll's lag sample is normally 0.
+          this.bytesBehindTail = Math.max(0, size - position);
           if (size < position) {
             this.log(`log file shrank (${position} → ${size} bytes); resuming after rotation`);
             ({ position, partial, decoder } = await this.resumeAfterRotation(fh));
@@ -306,6 +324,11 @@ export class Subscriber extends EventEmitter {
           this.head = Buffer.from(buf.subarray(0, Math.min(bytesRead, HEAD_FINGERPRINT_BYTES)));
         }
         position += bytesRead;
+        // Lag sample while draining: a subscriber that never catches up
+        // (data always pending, so the idle poll never runs) must still
+        // report how far behind the writer it is, or it is indistinguishable
+        // from a healthy one (#684). Sampled per chunk, not per line.
+        this.bytesBehindTail = Math.max(0, (await fh.stat()).size - position);
         const chunk = partial + decoder.write(buf.subarray(0, bytesRead));
         const lines = chunk.split('\n');
         partial = lines.pop() ?? '';
@@ -587,6 +610,12 @@ export class Subscriber extends EventEmitter {
     this.aborted = true;
   }
 }
+
+/**
+ * The cumulative counters of {@link SubscriberStats}: everything except
+ * `bytesBehindTail`, which is a per-poll sample rather than a running total.
+ */
+type SubscriberMonotonicStats = Omit<SubscriberStats, 'bytesBehindTail'>;
 
 /**
  * Rotation counters of {@link SubscriberStats}. Declared here, after the
