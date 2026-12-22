@@ -110,8 +110,9 @@ After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 
 Session logs stay in the run dir after a session ends, so on a long-lived
 host the listing eventually includes long-dead sessions. `pluk sessions
 --active` lists only sessions still alive, in tmux or behind a control socket (without reading the stale
-logs), and `pluk clean --older-than=<days>` prunes ended sessions' logs on a
-retention age — see [Run dir growth](runbooks/run-dir-growth.md).
+logs), and `pluk clean --older-than=<days>` prunes ended sessions' logs and
+per-session stats snapshots on a retention age — see [Run dir
+growth](runbooks/run-dir-growth.md).
 
 ## Reference: commands, integration, and event formats
 
@@ -163,7 +164,7 @@ tmux attach -t my-agent
 | `PLUK_LOG_MAX_BYTES` | `10485760` (10 MiB) | Positive integer byte cap for a session's event log: once exceeded, the log is trimmed to the newest lines that fit under it |
 | `PLUK_LOG_FORMAT` | `text` | Set exactly `json` for one `{"ts":"...","level":"info","message":"..."}` JSON object per pluk stderr diagnostic (`ts` is ISO 8601 wall-clock time, so a redirected log can be aligned with an incident timeline); other values retain human-readable text. `--diagnostics` health summaries are always JSON and unaffected by this variable |
 | `PLUK_LOG_KEEP_LINES` | `5000` | Positive integer; keep up to this many trailing lines across rotation, within the `PLUK_LOG_MAX_BYTES` cap |
-| `PLUK_LOG_RETENTION_DAYS` | *(unset)* | Positive integer; default retention age in days for `pluk clean`, which prunes the event log of a session that no longer exists (in tmux or behind a control socket) once the log's mtime is at least this old. Unset or invalid keeps retention off (`pluk clean` then requires `--older-than`) |
+| `PLUK_LOG_RETENTION_DAYS` | *(unset)* | Positive integer; default retention age in days for `pluk clean`, which prunes the event log and per-session stats snapshot of a session that no longer exists (in tmux or behind a control socket) once the file's mtime is at least this old. Unset or invalid keeps retention off (`pluk clean` then requires `--older-than`) |
 | `PLUK_RATIONGUARD_BIN` | *(unset)* | Rationguard command for `pluk attach --rationguard` when it is not on `PATH`; same as `--rationguard-bin` |
 | `PLUK_SESSION_BACKEND` | `tmux` | What hosts the sessions `pluk attach` creates: `tmux` or `libghostty`; same as `--backend` |
 | `PLUK_CRUX_SESSION_BIN` | `crux-session` on `PATH` | The `crux-session` executable that `--backend=libghostty` starts |
@@ -185,7 +186,7 @@ tmux attach -t my-agent
 | `pluk subscribe <session>` | Tail a pluk JSONL log (like `tail -f`) |
 | `pluk watch <session>` | Classify stdin line-by-line |
 | `pluk send <session> --text="..." --enter` | Send text to a session |
-| `pluk clean --older-than=<days>` | Prune the event logs of ended sessions older than the retention age (a session still alive is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
+| `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive, in tmux or behind a control socket, is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
 | `pluk patterns --cli=claude` | Show loaded patterns for a CLI |
 | `pluk version` | Print the installed version |
 | `pluk <command> --help` / `-h` | Show usage (works after any subcommand) |
@@ -227,11 +228,11 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `subscribe` | `--exit-on-gap` | Exit 1 with an error the moment a log rotation gets ahead of the subscriber (`rotationGaps` rises: its last delivered line was rotated away, so the lines in between were never delivered). The kept tail is still delivered first; restart with `--from-beginning` to replay the whole log. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` and `open` accept it too |
-| `sessions` | `--json` | Print the session list as JSON instead of a table; exits 1 (with `[]` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
+| `sessions` | `--json` | Print the session list as JSON instead of a table, as an object `{"sessions":[...]}` that also carries a `tmuxError` string when `tmux list-sessions` failed (tmux missing or the server down, so every row reads as not tmux-alive — the key is absent when the read was healthy), so a consumer can tell "all sessions dead" from "tmux unreachable"; exits 1 (with `{"sessions":[]}` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
 | `sessions` | `--active` | List only sessions that still exist, in tmux or behind a control socket; ended sessions' logs are skipped without being read, so the listing stays cheap on a run dir that has accumulated stale logs |
-| `clean` | `--older-than=<days>` | Positive integer retention age: a session log is pruned only when its session no longer exists, in tmux or behind a control socket, **and** the log's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
-| `clean` | `--dry-run` | Report which logs a real run would prune, and the kept count, without deleting anything |
-| `clean` | `--json` | Print the prune result as JSON (`runDir`, `olderThanDays`, `dryRun`, `pruned` paths, `kept`, `failures`) instead of a summary line; exit 1 when any log could not be removed |
+| `clean` | `--older-than=<days>` | Positive integer retention age: a session's log and per-session stats snapshots (`stats/watch-<session>.json`, `stats/subscribe-<session>.json`) are pruned only when the session no longer exists in tmux **and** the file's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
+| `clean` | `--dry-run` | Report which files a real run would prune, and the kept count, without deleting anything |
+| `clean` | `--json` | Print the prune result as JSON (`runDir`, `olderThanDays`, `dryRun`, `pruned` paths, `kept`, `failures`) instead of a summary line; exit 1 when any file could not be removed |
 
 ### Health diagnostics (`watch`, `subscribe`)
 
@@ -254,13 +255,19 @@ It writes one JSON line per period, plus a final one on exit, to **stderr** —
 stdout stays pure event JSONL:
 
 ```json
-{"pluk_diagnostics":1,"command":"watch","ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4}
+{"pluk_diagnostics":1,"command":"watch","ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4,"patternMatches":{"IDLE_PATTERN":8,"WORKING_PATTERNS":22,"RATE_LIMIT_PATTERN":0,"LOGIN_PATTERN":0,"TRUST_DIALOG_PATTERN":0,"BYPASS_PATTERN":0,"TOOL_START_PATTERN":0,"TOOL_END_PATTERN":0,"ERROR_PATTERN":1,"MODEL_PATTERN":0,"SESSION_END_PATTERN":0},"classifierMisses":780}
 ```
 
 Only fixed counter categories are reported — never the session name, raw
 terminal output or any other user-provided value — and nothing is sent off-box.
 Each line also carries `ts`, the ISO 8601 wall-clock time it was written, so a
 redirected stderr stream can be aligned with an incident timeline.
+The `watch` line also carries the classification coverage counters —
+`classifierMisses`, plus `patternMatches` with one fixed key per detector —
+with the same keys and semantics as the stats snapshot described below, so a
+pattern-drift incident (input flowing while no detector matches: `linesSeen`
+rising, every failure counter flat, `classifierMisses` climbing) is visible in
+the health stream itself instead of only by polling the stats file (#655).
 For `subscribe`, `logRotations` counts resumes after an in-place log rotation
 and `rotationGaps` counts the ones where the last delivered line had already
 been rotated away, so lines in between were never delivered.
@@ -330,9 +337,15 @@ send-keys attempt, including attach's CLI launch. `tmuxSendFailures` counts
 failed attempts in that process; a fresh successful send process writes zero.
 The cumulative `sendAttemptsTotal` and `sendFailuresTotal` carry over from the
 previous snapshot under a short-lived lock in `stats/`, so concurrent senders
-(a rebuttal racing a manual send) cannot silently drop an attempt or a
-failure; a snapshot written after an unreadable predecessor carries
-`sendTotalsReset` to mark that the totals restarted from zero.
+(a rebuttal racing a manual send) each add to the totals; when acquisition of
+that lock gives up instead — an unremovable stale lock, sustained contention,
+or a stats dir that cannot be probed — the update runs unserialized, so sends
+overlapping that window may have been dropped from the totals. A give-up is
+marked by `lockGiveups` (latest-invocation, like `statsWriteFailures`) and a
+`could not acquire the stats lock` warning on the sending process's stderr;
+above 0 (or a warning printed), the totals are a lower bound. A snapshot
+written after an unreadable predecessor carries `sendTotalsReset` to mark
+that the totals restarted from zero.
 `statsWriteFailures` counts writes of this file that failed in that process,
 and a failed write also prints a `could not write stats/send.json` warning to
 the sending process's stderr, so a supervisor capturing it can tell a stale
@@ -355,9 +368,10 @@ snapshot's `session` field and filename are its attribution, like
 0700 directories and 0600 files, replace complete JSON atomically, and retain
 one file per command plus one per attributed watcher or subscriber. Files
 remain after exit; check `updated_at` for freshness.
-The `stats/` snapshots are bounded to one file per command, but session logs
-accumulate with every ended session; `pluk clean` is the retention mechanism
-for those (see [run-dir-growth.md](runbooks/run-dir-growth.md)).
+The shared `stats/` snapshots are bounded to one file per command, but the
+per-session snapshots and session logs accumulate with every ended session;
+`pluk clean` is the retention mechanism for both (see
+[run-dir-growth.md](runbooks/run-dir-growth.md)).
 Sessionless or unsafe-session watches skip filesystem snapshots. Writes are
 best effort: an unsafe or unwritable run directory never interrupts events or
 sending. Nothing is sent to an external backend.
@@ -441,6 +455,185 @@ const captureWatcher = watch({
 });
 ```
 
+### API reference
+
+Every public export of `@hivecommons/pluk`, one entry each. `test/api-reference.test.js` parses the export names out of `src/index.ts` and fails when one goes missing from this subsection, so the reference cannot silently drift from the code.
+
+Unless noted otherwise, every option object resolves the run dir the same way: an explicit `runDir` option, then `PLUK_RUN_DIR`, then the default (`$XDG_RUNTIME_DIR/pluk`, else `/tmp/pluk-<uid>`). Session names become path segments under the run dir, so they may contain only letters, numbers, underscore and dash.
+
+#### Events
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| `parseEvent` | `(line: string) => PlukEvent \| null` | Parse one JSONL log line into a `PlukEvent`, validating the envelope shape. Returns `null` for malformed JSON, non-objects, arrays, or objects missing a string `type`/`ts` and a `data` record of strings — anything a consumer that dereferences `event.data[...]` could not safely read. Use this to read pluk's JSONL logs instead of a blind `JSON.parse` cast. |
+| `createEvent` | `(session: string, pane: string, source: string, seq: number, type: PlukEventType, data: Record<string, string>) => PlukEvent` | Build a versioned `v: 1` event envelope in the [Event Schema](#event-schema) shape (timestamp and pid filled in). |
+| `PlukEvent` | type | The envelope interface: `v`, `ts`, `seq`, `pid`, `session`, `pane`, `source`, `type`, `data`. |
+| `PlukEventType` | type | Union of the event types listed under [Event Types](#event-types). |
+
+#### Classification
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| `Classifier` | class | `new Classifier(opts: ClassifierOptions)`. `classify(line)` returns a `PlukEvent` or `null`; `classifyFrame(frame)` classifies a whole rendered screen at once (capture mode, order-immune, covers TUIs); `rawOutput(line)` wraps a line as a `raw_output` event; `flush()` resolves a `state_change` verdict still deferred by the debounce; the `state` getter exposes the current debounced state (`'unknown'`, `'idle'` or `'working'`). State changes are debounced by 2 seconds so a render burst resolves to its last verdict. |
+| `ClassifierOptions` | type | Options for `Classifier`: see the table below. |
+| `stripANSI` | `(line: string) => string` | Remove ANSI escape sequences (ECMA-48/xterm CSI, OSC, DCS and C1 forms) and residual control bytes, and trim. This is what `watch` feeds the classifier in stream mode. |
+| `ANSI_RED`, `ANSI_GREEN`, `ANSI_CYAN`, `ANSI_DIM`, `ANSI_BOLD`, `ANSI_RESET` | constants | Shared ANSI escape code strings for terminal output. |
+
+`ClassifierOptions` fields:
+
+| Field | Type | Default | Purpose |
+|-------|------|---------|---------|
+| `session` | string | — (required) | Session name stamped on every event |
+| `pane` | string | `'0'` | tmux pane stamped on every event |
+| `source` | string | `'pipe-pane'` | Emitting component stamped on every event |
+| `patterns` | `PatternSet` | — (required) | Compiled detectors, from `getPatterns` or `loadPatterns` |
+| `clock` | `() => number` | `Date.now()/1000` | Injectable epoch-seconds clock |
+| `onPattern` | `(id: PatternId \| null) => void` | — | Detector observations before event filtering and debounce; `null` means no pattern matched a nonblank line |
+
+#### Pattern loading
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| `getPatterns` | `(cli: string, patternsDir?: string, warn?: PatternWarning) => PatternSet` | Resolve the pattern set for a CLI: an explicit `patternsDir` first, then the bundled `patterns/` directory, then the inline `BUILTIN_PATTERNS` fallback. `warn` receives fallback notices and invalid-regex warnings. |
+| `loadPatterns` | `(patternsDir: string, cli: string, warn?: PatternWarning) => PatternSet` | Read and compile `<patternsDir>/<cli>.patterns` directly; throws when the file is missing or unreadable. |
+| `parsePatternsContent` | `(content: string, cli: string, warn?: PatternWarning) => PatternSet` | Parse pattern-file content in the [Pattern File Format](#pattern-file-format) without touching the filesystem. |
+| `listAvailableCLIs` | `(patternsDir: string) => string[]` | CLI names that have a `.patterns` file in a directory. |
+| `bundledPatternsDir` | `() => string` | Path of the bundled `patterns/` directory shipped with the package. |
+| `BUILTIN_PATTERNS` | `Record<string, string>` | Inline pattern-file content per CLI — the last-resort fallback used only when neither an explicit dir nor the bundled directory can be read. |
+| `PatternSet` | type | One compiled `RegExp` or `null` per detector: `cli`, `idle`, `working`, `rateLimit`, `login`, `trustDialog`, `bypass`, `toolStart`, `toolEnd`, `error`, `model`, `sessionEnd`. A `null` detector never matches. |
+| `PatternId` | type | A detector key: `IDLE_PATTERN`, `WORKING_PATTERNS`, `RATE_LIMIT_PATTERN`, `LOGIN_PATTERN`, `TRUST_DIALOG_PATTERN`, `BYPASS_PATTERN`, `TOOL_START_PATTERN`, `TOOL_END_PATTERN`, `ERROR_PATTERN`, `MODEL_PATTERN`, `SESSION_END_PATTERN`. |
+| `PatternWarning` | type | `(msg: string) => void` — the warning callback the loading functions accept. |
+
+#### Subscribing
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| `subscribe` | `(session: string, callback: (event: PlukEvent) => void, opts?: Omit<SubscriberOptions, 'session'>) => Subscriber` | Factory: constructs a `Subscriber`, registers the callback on its `event` event and starts the tail. |
+| `Subscriber` | class | `EventEmitter` tailing `logs/<session>.jsonl` with `tail -f` behavior, surviving the watcher's in-place log rotation. `new Subscriber(opts: SubscriberOptions)`; `start(): Promise<void>`; `stop()`; `stats(): SubscriberStats`; `reportError(err)` emits `error` only when someone listens (an unlistened `error` event would throw); the `logFile` getter exposes the tailed path. Events: `event` (`PlukEvent`), `error`. |
+| `SubscriberOptions` | type | Options for `Subscriber`/`subscribe`: see the table below. |
+| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`. |
+
+`SubscriberOptions` fields:
+
+| Field | Type | Default | Purpose |
+|-------|------|---------|---------|
+| `session` | string | — (required) | Session whose log is tailed |
+| `runDir` | string | run-dir resolution | Root holding `logs/` and `stats/` |
+| `filter` | `PlukEventType[]` | — | Emit only these event types; others count in `eventsFiltered` |
+| `fromBeginning` | boolean | `false` | Read the existing log from byte 0 instead of only new lines (a log that did not exist at start is always read from the beginning) |
+| `verbose` | boolean | `false` | Progress lines on stderr |
+| `fileWaitTimeoutMs` | number | `60000` | How long `start()` waits for the log file to appear before erroring |
+| `stallAfterMs` | number | — | Off by default. When set: report an error when no bytes arrive for this long and the publisher's stats snapshot is stale, its pid is gone or its health counters keep rising; when lines keep arriving but none are well-formed pluk events; or when input flows while no pattern matches (CLI output-format drift) |
+| `exitOnRotationGap` | boolean | `false` | Report an error and stop the tail when a log rotation got ahead of the subscriber: its last delivered line is no longer in the kept tail, so lines in between were never delivered |
+
+#### Watching
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| `watch` | `(opts: WatchOptions) => WatchHandle` | Classify stdin line-by-line (`mode: 'stream'`, the default) or poll `tmux capture-pane` and classify each rendered frame (`mode: 'capture'`). See the examples above. |
+| `WatchHandle` | type | What `watch` returns: `stop()`, `stats(): WatchStats`, `classificationStats(): ClassificationStats`. |
+| `WatchOptions` | type | Options for `watch`: see the table below. |
+| `WatchStats` | type | Counters snapshot: see the table below. |
+| `ClassificationStats` | type | `patternMatches: Record<PatternId, number>` (detector matches, before filtering and debounce) and `classifierMisses: number` (nonblank input matching no detector). |
+| `emptyWatchStats` | `() => WatchStats` | A zeroed `WatchStats`, the baseline `stats()` starts from. |
+| `CAPTURE_FAILURE_EXIT_COUNT` | constant (`60`) | Capture mode: consecutive failed polls after which the watcher stops polling. |
+| `CAPTURE_FAILURE_EXIT_MS` | constant (`60000`) | Capture mode: continuous failure duration in milliseconds after which the watcher stops polling. |
+
+`WatchOptions` fields:
+
+| Field | Type | Default | Purpose |
+|-------|------|---------|---------|
+| `session` | string | — (required) | Session name stamped on every event |
+| `cli` | string | `'claude'` | Which CLI's pattern set to classify with |
+| `patternsDir` | string | — | Custom patterns directory (falls back per `getPatterns`) |
+| `onWarn` | `PatternWarning` | — | Same warnings as `getPatterns`'s callback |
+| `input` | `Readable` | `process.stdin` | Stream mode: the input to classify |
+| `filter` | `PlukEventType[]` | — | Emit only these event types |
+| `includeRaw` | boolean | `false` | Also emit a `raw_output` event per line (stream) or per changed ANSI-stripped frame (capture) |
+| `mode` | `'stream' \| 'capture'` | `'stream'` | `capture` polls `tmux capture-pane -p` on an interval and classifies whole frames |
+| `pane` | string | session name | Capture mode: tmux pane target |
+| `captureIntervalMs` | number | `1000` | Capture mode: poll interval in milliseconds |
+| `captureFailureExitCount` | number | `CAPTURE_FAILURE_EXIT_COUNT` | Capture mode: consecutive failed polls that end the watcher |
+| `captureFailureExitMs` | number | `CAPTURE_FAILURE_EXIT_MS` | Capture mode: continuous failure duration in milliseconds that ends the watcher |
+| `onCaptureFailureExit` | `() => void` | — | Capture mode: called once when the watcher gives up after the exit bound above; the watcher then stops silently unless you set this |
+| `outputErrors` | `{ count: number }` | fresh box | Shared counter the CLI's process-level survival guards increment when they swallow a fault; `stats()` reports its live value as `outputErrors` |
+| `onEvent` | `(event: PlukEvent) => void` | — (required) | Event sink; a throw is counted in `emitErrors`, never crashes the watcher |
+
+`WatchStats` fields: `linesSeen` (stream: lines received before ANSI stripping), `framesPolled` and `captureFailures` (capture: polls attempted and polls that threw), `classifyErrors` (classifications that threw and were dropped), `inputErrors` (stream: input stream errors swallowed), `eventsEmitted` (events handed to `onEvent` after filtering), `emitErrors` (`onEvent` callbacks that threw), `outputErrors` (process-level faults the survival guards swallowed), `eventsFiltered` (events dropped by the filter set).
+
+#### Sessions
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| `discoverSessions` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionInfo[]` | List the sessions that have logs under a run dir. |
+| `discoverSessionsWithStatus` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionDiscovery` | The same list plus the status of the reads behind it, so "nothing is monitored" can be told from "the run dir cannot be read". |
+| `SessionInfo` | type | One row: `session`, `cli`, `state`, `lastActivity`, `lastActivityAgo`, `eventCount`, `logFile`, `tmuxAlive`, `panePiped` (a pipe-pane is open), `monitoring` (`'ok'`, `'no-pipe'`, `'stale'`, `'dead'`), `rationguardWatchers` (count of this user's rationguard watchers for the session, or `null` when pgrep could not answer). |
+| `SessionDiscovery` | type | `sessions: SessionInfo[]`, `logsDir`, and optional `logsDirError` (the logs dir exists but could not be read) and `tmuxError` (`tmux list-sessions` failed, so every session reads as not tmux-alive). |
+| `DiscoverSessionsOptions` | type | `activeOnly?: boolean` — list only sessions whose tmux session still exists. |
+
+#### Retention
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| `pruneEndedSessionLogs` | `(opts: PruneOptions) => PruneResult` | The library counterpart of `pluk clean`: removes `logs/<session>.jsonl` and the per-session `stats/watch-<session>.json` / `stats/subscribe-<session>.json` snapshots of ended sessions whose mtime is past the retention window. A live tmux session's files are never touched, however old. |
+| `logRetentionDays` | `() => number \| undefined` | The `PLUK_LOG_RETENTION_DAYS` default retention age: a positive integer, or `undefined` when unset or invalid (retention off). |
+| `PruneOptions` | type | Options for `pruneEndedSessionLogs`: see the table below. |
+| `PruneResult` | type | `runDir`, `olderThanDays`, `dryRun`, `pruned: string[]` (files removed — on a dry run, the ones a real run would remove), `kept: number`, `failures: PruneFailure[]`. |
+| `PruneFailure` | type | A file retention could not remove: `file` and, when reported, the errno `code`. |
+
+`PruneOptions` fields:
+
+| Field | Type | Default | Purpose |
+|-------|------|---------|---------|
+| `olderThanDays` | number | — (required) | Remove an ended session's file when its mtime is at least this many days old |
+| `runDir` | string | run-dir resolution | Root holding `logs/` and `stats/` |
+| `dryRun` | boolean | `false` | Report what a real run would remove, without removing anything |
+| `aliveSessions` | `ReadonlySet<string>` | live tmux `list-sessions` | Sessions considered alive |
+| `beforeUnlink` | `(file: string) => void` | — | Test seam: runs immediately before each removal |
+
+#### attach and send
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| `attach` | `(opts: AttachOptions) => void` | One-command setup: tmux session + CLI + pluk pipe-pane + optional rationguard watcher. See the example above. |
+| `AttachOptions` | type | Options for `attach`: see the table below. |
+| `send` | `(opts: SendOptions) => void` | Inject text into a running tmux session (what `pluk send` and rationguard rebuttals use). |
+| `SendOptions` | type | Options for `send`: see the table below. |
+
+`AttachOptions` fields:
+
+| Field | Type | Default | Purpose |
+|-------|------|---------|---------|
+| `session` | string | — (required) | tmux session name to create |
+| `cli` | string | `'claude'` | Which CLI to launch (one of the [Supported CLIs](#supported-clis)) |
+| `cliCommand` | string | the CLI's launch command | Override the command entirely |
+| `cliArgs` | string | — | Extra arguments appended to the launch command |
+| `runDir` | string | run-dir resolution | Root holding `logs/` and `stats/` |
+| `rationguard` | boolean | `false` | Start a rationguard watcher for the session (reaps this user's stale watchers for it first) |
+| `rationguardBin` | string | PATH lookup | Explicit rationguard command (shell words); overrides PATH lookup |
+| `rebuttal` | `'log' \| 'send'` | — | Rationguard rebuttal mode: `send` injects text into the session, `log` only records |
+| `dangerouslySkipPermissions` | boolean | `false` | Launch the CLI with its permission-skip flag (see `--dangerous`). Only bypass prompts in an environment you have deliberately isolated and authorized |
+| `noRaw` | boolean | `false` | Do not include raw output events |
+| `workDir` | string | current directory | Working directory the session starts in |
+| `noOpen` | boolean | `false` | Do not open a terminal window for the session |
+| `verbose` | boolean | `false` | Progress lines on stderr |
+
+`SendOptions` fields:
+
+| Field | Type | Default | Purpose |
+|-------|------|---------|---------|
+| `session` | string | — (required) | tmux session to send to |
+| `text` | string | — (required) | Text to send; when neither `literal` nor `enter` is set, tmux key-name lookup applies (so `'C-c'` sends the key) |
+| `enter` | boolean | `false` | Press Enter after the text (a separate keypress, always interpreted as the key) |
+| `literal` | boolean | `false` | Send the text literally (`-l`) |
+| `runDir` | string | run-dir resolution | Root for the `stats/send.json` snapshot |
+
+#### Diagnostics
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| `startDiagnostics` | `(command: 'watch' \| 'subscribe', snapshot: () => Record<string, number>, flag: string \| undefined, write?: (line: string) => void) => () => void` | Opt-in, local-only health diagnostics (the library side of [`--diagnostics`](#health-diagnostics-watch-subscribe)): writes one JSON line per period to `write` (stderr by default) with the bounded counters your `snapshot` callback returns. `flag` is the raw `--diagnostics` value — unset disables, `'true'` means the 60 s default, a number sets the period in seconds (invalid values fall back to the default). Returns a function that writes a final summary and stops the timer. |
+
 ## Event Types
 
 | Type | Meaning |
@@ -475,10 +668,33 @@ The JSONL event stream is pluk's stable telemetry surface. `pluk watch` and `plu
 | `data` | object | String-to-string map with event-specific details |
 
 ```json
-{"v":1,"ts":"2026-01-01T00:00:00.000Z","seq":1,"pid":4242,"session":"my-agent","pane":"my-agent","source":"pluk","type":"state_change","data":{"to":"idle"}}
+{"v":1,"ts":"2026-01-01T00:00:00.000Z","seq":1,"pid":4242,"session":"my-agent","pane":"my-agent","source":"pluk","type":"state_change","data":{"from":"working","to":"idle","cli":"claude"}}
 ```
 
 Existing fields and event types are not renamed or removed within a schema version; new event types and new `data` keys may be added, so consumers should ignore what they do not recognise. Counting events per `type` yields metrics such as classifier hits.
+
+### Per-event-type `data` keys
+
+Every `data` value is a string (an empty string when the classifier could not extract a value, e.g. `resets_at` with no recognizable reset time, `duration_ms` with no duration on the line, or `from` on `model_changed`). The keys each event type carries are:
+
+| Type | `data` keys |
+|------|-------------|
+| `raw_output` | `line` |
+| `state_change` | `from`, `to`, `cli` |
+| `rate_limit` | `cli`, `message`, `resets_at` |
+| `login_required` | `cli`, `prompt` |
+| `trust_dialog` | `prompt`, `auto_approved` |
+| `bypass_permissions` | `prompt`, `auto_approved` |
+| `tool_call_started` | `tool`, `input_preview` |
+| `tool_call_completed` | `tool`, `duration_ms` |
+| `error` | `message`, `severity` |
+| `model_changed` | `from`, `to` |
+| `session_ended` | `cli` |
+| `command_received` | `text`, `sender` |
+
+`cli` names the CLI whose pattern set classified the line (present whenever a pattern set is loaded, which is always for bundled and `--patterns-dir` sets). `auto_approved` is `'false'` until an approval is auto-granted. `tool_call_started.input_preview` is the ANSI-stripped line truncated to 120 graphemes. `command_received` is reserved for `pluk send` telemetry and not currently emitted, so no live event carries its keys.
+
+`test/event-schema-docs.test.js` pins this table against the payloads `src/classifier.ts` actually emits, so a new event type or `data` key cannot ship without its payload being documented.
 
 ## Send Command
 

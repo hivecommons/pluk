@@ -71,7 +71,7 @@ function start(name, args = [], extra) {
   const r = pluk(['attach', name, '--backend=libghostty', '--command=agent', '--no-open', `--run-dir=${runDir}`, ...args], extra);
   assert.equal(r.status, 0, r.stderr);
   const log = join(runDir, 'logs', `${name}.jsonl`);
-  return { runDir, r, log: () => readFileSync(log, 'utf-8'), list: () => JSON.parse(pluk(['sessions', '--json', `--run-dir=${runDir}`]).stdout) };
+  return { runDir, r, log: () => readFileSync(log, 'utf-8'), list: () => JSON.parse(pluk(['sessions', '--json', `--run-dir=${runDir}`]).stdout).sessions };
 }
 
 test('attach --backend=libghostty creates, captures from start-up, and confirms capture', async () => {
@@ -191,7 +191,7 @@ test('a socket left by a killed host reads as absent', async () => {
   holder.kill('SIGKILL');
   await new Promise(resolve => holder.once('exit', resolve));
   assert.ok(existsSync(path));
-  const [row] = JSON.parse(pluk(['sessions', '--json', `--run-dir=${runDir}`]).stdout);
+  const [row] = JSON.parse(pluk(['sessions', '--json', `--run-dir=${runDir}`]).stdout).sessions;
   assert.equal(row.monitoring, 'dead');
   const r = pluk(['send', 'stale', '--text=x', `--run-dir=${runDir}`]);
   assert.equal(r.status, 1, 'falls through to tmux, which has no such session');

@@ -341,6 +341,7 @@ function openInNewWindow(session: string, hostLabel: string, attachCommand: stri
   diagnosticLog('info', `To interact with the agent: ${hint}`, '');
 }
 
+// mutation-shard-cut: mutation.yml splits this file into two Stryker shards after this line.
 const VERIFY_TIMEOUT_MS = 3000;
 const VERIFY_POLL_MS = 100;
 

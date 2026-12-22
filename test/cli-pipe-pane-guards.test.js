@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PATTERN_KEYS } from '../dist/patterns.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 
@@ -177,6 +178,20 @@ test('watch --diagnostics writes a final watch summary to stderr only', async ()
   for (const key of ['framesPolled', 'captureFailures', 'classifyErrors', 'emitErrors', 'outputErrors', 'inputErrors', 'eventsFiltered']) {
     assert.equal(typeof final[key], 'number', `missing watch counter ${key}`);
   }
+  // Classification coverage (#655): during pattern drift linesSeen rises
+  // while every failure counter stays flat, so the health stream must carry
+  // the coverage counters too — an operator should not have to poll the
+  // stats file separately to see that no detector is matching.
+  assert.equal(final.classifierMisses, 1, `the nonmatching line must count as a classifier miss, got ${JSON.stringify(final)}`);
+  assert.deepEqual(
+    Object.keys(final.patternMatches).sort(),
+    Object.keys(PATTERN_KEYS).sort(),
+    'patternMatches carries one fixed counter per detector',
+  );
+  assert.equal(final.patternMatches.WORKING_PATTERNS, 1, "'esc to interrupt' must count as a working match");
+  for (const id of Object.keys(PATTERN_KEYS)) {
+    assert.equal(typeof final.patternMatches[id], 'number', `missing classification counter ${id}`);
+  }
   assert.ok(!('session' in final), 'summary must not name the session');
 });
 
@@ -268,4 +283,83 @@ test('subscribe --diagnostics emits a final summary on SIGTERM', async () => {
   const outLines = stdout.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
   assert.equal(outLines.length, 1);
   assert.equal(outLines[0].type, 'state_change');
+});
+
+// --- 3. dead stderr reader: the --diagnostics channel's own writability ------------
+//
+// A subscriber or watcher is often spawned by a wrapper, service manager or
+// log shipper that pipes stderr. When that reader dies, stderr write
+// failures surface as asynchronous 'error' events — never the synchronous
+// throw the try/catch in startDiagnostics guards against — so without a
+// process.stderr 'error' listener they crash `subscribe` outright (it has
+// no survival guards) and land in `watch`'s outputErrors, misattributing
+// the health channel's death to event loss (#649). Both must instead count
+// the failure as diagnosticsWriteFailures and keep running.
+
+test('watch survives a dead stderr reader, counts it as diagnosticsWriteFailures, not outputErrors', async () => {
+  const dir = makeRunDir();
+  const child = spawnCli(['watch', 'stderr-gone', '--cli=claude', '--diagnostics=1', `--run-dir=${dir}`]);
+  // Attached before the reader dies: without the fix the absorbed exception
+  // still lets the watcher exit, and the assertion on the snapshot is what
+  // fails — the exit promise must never be attached to an already-dead child.
+  const exit = onExit(child);
+
+  // A periodic tick proves the diagnostics timer is live before the reader
+  // goes away; destroying our end of the pipe makes every later stderr
+  // write in the child fail with EPIPE.
+  await waitFor(child.stderr, s => /"final":false/.test(s), 'periodic diagnostics tick', 15000);
+  child.stderr.destroy();
+
+  // Keep the watcher alive past at least one more 1 s diagnostics tick so a
+  // stderr write is actually attempted after the reader is gone, then end
+  // stdin so the process exits through its normal EOF path.
+  child.stdin.write('esc to interrupt\n');
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  child.stdin.end();
+
+  const { code, signal } = await exit;
+  assert.equal(signal, null, 'must not die from a signal');
+  assert.equal(code, 0, 'a dead stderr reader must not kill the watcher');
+
+  // The exit-time snapshot carries the counter: the diagnostics channel's
+  // death is its own fixed category, distinct from event-output loss.
+  const snap = JSON.parse(readFileSync(join(dir, 'stats', 'watch.json'), 'utf8'));
+  assert.ok(
+    snap.diagnosticsWriteFailures >= 1,
+    `expected diagnosticsWriteFailures >= 1 after the stderr reader died, got ${JSON.stringify(snap)}`,
+  );
+  assert.equal(snap.outputErrors, 0, `a dead stderr reader must not be counted as event-output loss: ${JSON.stringify(snap)}`);
+});
+
+test('subscribe survives a dead stderr reader, keeps delivering events, and counts it', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'stderr-gone-sub.jsonl');
+  writeFileSync(log, eventLine({ ts: '2026-01-01T00:00:00.000Z', type: 'state_change', data: { to: 'idle' } }) + '\n');
+  const child = spawnCli(['subscribe', 'stderr-gone-sub', `--run-dir=${dir}`, '--from-beginning', '--diagnostics=1']);
+  // Attached before the reader dies: without the fix the unhandled stderr
+  // 'error' crashes the subscriber within one diagnostics tick, and a promise
+  // attached to an already-exited child never resolves.
+  const exit = onExit(child);
+
+  await waitFor(child.stderr, s => /"final":false/.test(s), 'periodic diagnostics tick', 15000);
+  child.stderr.destroy();
+
+  // The subscriber must keep tailing and delivering on stdout even though
+  // its health channel is gone — the event stream is unaffected.
+  appendFileSync(log, eventLine({ ts: '2026-01-01T00:00:01.000Z', type: 'state_change', data: { to: 'working' } }) + '\n');
+  await waitFor(child.stdout, out => out.includes('"to":"working"'), 'event delivered after stderr died');
+
+  // Let at least one more 1 s diagnostics tick fail on the dead pipe so the
+  // counter is non-zero before the shutdown path's own final write.
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  child.kill('SIGINT');
+  const { code, signal } = await exit;
+  assert.equal(signal, null, 'must not die from a signal');
+  assert.equal(code, 0, 'a dead stderr reader must not crash the subscriber (it installs no survival guards)');
+
+  const snap = JSON.parse(readFileSync(join(dir, 'stats', 'subscribe.json'), 'utf8'));
+  assert.ok(
+    snap.diagnosticsWriteFailures >= 1,
+    `expected diagnosticsWriteFailures >= 1 after the stderr reader died, got ${JSON.stringify(snap)}`,
+  );
 });

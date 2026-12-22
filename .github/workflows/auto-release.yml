@@ -103,3 +103,20 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           fi
+
+      # The recovery half of the failure alert above: a green run means the
+      # pipeline is healthy again, so close the open alert. Once the issue is
+      # closed, the next failure opens a fresh one, so distinct incidents no
+      # longer share one comment thread (#677). The per-version "Release
+      # stalled" and "publish v<version>" alerts are closed by publish.yml
+      # once the tag actually publishes.
+      - name: Close the failure issue on recovery
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="Release pipeline failed: auto-release on main"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: $GITHUB_WORKFLOW succeeded on ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi

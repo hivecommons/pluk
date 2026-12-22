@@ -34,7 +34,10 @@ export const MAX_INTERVAL_MS = 2 ** 31 - 1;
  * tell a quiet session from one that is repeatedly failing or discarding
  * input. The line names only fixed counter categories, the command, and a
  * wall-clock `ts` for timeline correlation; no session name, raw output or
- * other user-provided value is included, and nothing is sent anywhere.
+ * other user-provided value is included, and nothing is sent anywhere. A
+ * counter value may itself be a record whose keys are a fixed set (watch's
+ * `patternMatches`, one entry per detector), which keeps the line bounded
+ * the same way the flat counters do.
  * Returns a function that writes a final summary and stops the timer.
  *
  * `flag` is the raw `--diagnostics` value. The CLI validates it before
@@ -45,7 +48,7 @@ export const MAX_INTERVAL_MS = 2 ** 31 - 1;
  */
 export function startDiagnostics(
   command: 'watch' | 'subscribe',
-  snapshot: () => Record<string, number>,
+  snapshot: () => Record<string, unknown>,
   flag: string | undefined,
   write: (line: string) => void = line => process.stderr.write(line + '\n'),
 ): () => void {

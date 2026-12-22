@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Subscriber, subscribe } from '../dist/subscriber.js';
 
 function makeRunDir() {
@@ -96,21 +96,25 @@ test('start() still emits error on log-file timeout when a listener is attached'
   }
 });
 
-// Replaced by rename, like the real writer: a subscriber polling during an
-// in-place rewrite would read an empty file and report a dead publisher.
-function writeStats(dir, name, snap) {
-  mkdirSync(join(dir, 'stats'), { recursive: true });
-  const path = join(dir, 'stats', name);
-  writeFileSync(`${path}.tmp`, JSON.stringify(snap));
-  renameSync(`${path}.tmp`, path);
+// Publish atomically (stage + rename), exactly like the production writer in
+// src/local-stats.ts: writeFileSync truncates in place, so a Subscriber whose
+// async snapshot read is in flight on the threadpool can observe the file
+// empty or half-written and fail the whole test with a bogus "stale snapshot"
+// stall error. A runner preemption between writeFileSync's truncate and write
+// widens that window arbitrarily.
+function writeSnapshotAtomic(file, snap) {
+  mkdirSync(dirname(file), { recursive: true });
+  const stage = join(dirname(file), `.snapshot-${process.pid}-${Math.random().toString(36).slice(2)}`);
+  writeFileSync(stage, JSON.stringify(snap));
+  renameSync(stage, file);
 }
 
 function writeSnapshot(dir, snap) {
-  writeStats(dir, 'watch.json', snap);
+  writeSnapshotAtomic(join(dir, 'stats', 'watch.json'), snap);
 }
 
 function writeSessionSnapshot(dir, session, snap) {
-  writeStats(dir, `watch-${session}.json`, snap);
+  writeSnapshotAtomic(join(dir, 'stats', `watch-${session}.json`), snap);
 }
 
 async function stallError(dir, ...rest) {

@@ -91,7 +91,7 @@ test('sessions mixes hosts and warns only about the ones on tmux', async () => {
   await cannedHost(dir, 'here', '{"ok":true,"exited":false,"backend":"libghostty","piped":false}\n');
   await cannedHost(dir, 'ended', '{"ok":true,"exited":true}\n');
   for (const name of ['here', 'ended', 'onmux']) writeFileSync(join(dir, 'logs', `${name}.jsonl`), '');
-  const rows = r => Object.fromEntries(JSON.parse(r.stdout).map(s => [s.session, [s.backend, s.monitoring]]));
+  const rows = r => Object.fromEntries(JSON.parse(r.stdout).sessions.map(s => [s.session, [s.backend, s.monitoring]]));
   const up = pluk(['sessions', '--json', `--run-dir=${dir}`], stubTmux('[ "$1" = list-sessions ] && echo onmux; exit 0').bin);
   assert.deepEqual(rows(up), { here: ['libghostty', 'no-pipe'], ended: [undefined, 'dead'], onmux: ['tmux', 'no-pipe'] });
   const down = pluk(['sessions', `--run-dir=${dir}`], stubTmux('exit 1').bin);
@@ -111,7 +111,7 @@ test('clean and sessions --active know sessions behind a control socket', async 
   }
   const { bin } = stubTmux('exit 1');
   const active = pluk(['sessions', '--active', '--json', `--run-dir=${dir}`], bin);
-  assert.deepEqual(JSON.parse(active.stdout).map(s => s.session), ['here']);
+  assert.deepEqual(JSON.parse(active.stdout).sessions.map(s => s.session), ['here']);
   pluk(['clean', '--older-than=7', `--run-dir=${dir}`], bin);
   // A host that is there but gives no usable answer may still be running.
   assert.deepEqual(readdirSync(join(dir, 'logs')).sort(), ['garbled.jsonl', 'here.jsonl']);

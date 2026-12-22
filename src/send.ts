@@ -55,6 +55,18 @@ let tmuxSendFailures = 0;
  */
 let statsWriteFailures = 0;
 
+/**
+ * Send totals updates that ran without the stats lock in this process, because
+ * `acquireStatsLock` gave up (bounded wait elapsed, nothing to wait for, or the
+ * stats dir could not be probed). The update still runs — the counters are
+ * advisory — but it is unserialized, exactly the #613 interleaving, so the
+ * give-up is counted here and announced on stderr like a stats-write failure
+ * (#628): a snapshot written without mutual exclusion reads identically to a
+ * correct one, and the next successful write in the same process carries the
+ * count.
+ */
+let lockGiveups = 0;
+
 interface PriorTotals {
   sendAttemptsTotal: number;
   sendFailuresTotal: number;
@@ -99,7 +111,9 @@ function priorTotals(runDir?: string): PriorTotals {
  * read the same prior totals and the last rename wins — silently dropping the
  * other's attempt and, when it failed, its failure. The lock is held only
  * around the totals update, never around the tmux call, and gives way rather
- * than hanging (see stats-lock.ts).
+ * than hanging (see stats-lock.ts). A give-up is not silent: the update that
+ * ran unserialized is marked with `lockGiveups` and a stderr warning, so the
+ * totals are a visible lower bound rather than a green-looking one.
  */
 export function runWithSendStats(
   args: string[],
@@ -118,6 +132,13 @@ export function runWithSendStats(
   } finally {
     if (args[0] === 'send-keys') {
       const lock = acquireStatsLock('send', runDir);
+      if (!lock.held) {
+        // The update below runs unserialized (the #613 interleaving), but it
+        // is still written — and now visibly marked as a lower bound, the same
+        // bounded, local-only way a failed write is (#628).
+        lockGiveups++;
+        log('warn', 'could not acquire the stats lock; this totals update ran unserialized, so send totals may be a lower bound');
+      }
       try {
         // The latest-invocation counter resets with each process; the totals
         // carry over via the previous snapshot so a period's failures stay countable.
@@ -128,6 +149,7 @@ export function runWithSendStats(
           sendAttemptsTotal: prior.sendAttemptsTotal + 1,
           sendFailuresTotal: prior.sendFailuresTotal + (failed ? 1 : 0),
           statsWriteFailures,
+          lockGiveups,
           ...(prior.unreadable ? { sendTotalsReset: true } : {}),
         }, runDir);
         if (!written) {
