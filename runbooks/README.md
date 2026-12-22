@@ -11,6 +11,7 @@ Start here when something is wrong with a pluk release or a monitored session.
 | pluk reports `Refusing to use ...` (run dir or log ownership/symlink) or `Unsafe session name` | [run-dir-refused.md](run-dir-refused.md) |
 | The run dir grows without bound in session count; `pluk sessions` is slow or lists long-dead sessions | [run-dir-growth.md](run-dir-growth.md) |
 | `pluk send` fails, or injected text / rebuttals never reach the agent | [send-failure.md](send-failure.md) |
+| The weekly `OpenSSF Scorecard` run failed, or the Code scanning tab's last analysis is going stale | [scorecard-failure.md](scorecard-failure.md) |
 | A `pull_request_target` workflow (`pr-verifier`, `greetings`, `ai-fix`, `copilot-automation`) ends in `startup_failure` with no jobs | [pr-target-startup-failure.md](pr-target-startup-failure.md) |
 | The FOSSA license scan failed red, or opened its `FOSSA license scanning is not configured` tracking issue | [fossa-failure.md](fossa-failure.md) |
 | After any incident that reached users | [postmortem-template.md](postmortem-template.md) |
