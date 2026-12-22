@@ -1,9 +1,11 @@
-// Pins the `pluk sessions` failure reporting added for #588: the status view
-// the runbooks rely on must distinguish "nothing monitored" (exit 0, the
-// empty-fleet message) from "cannot read the run dir" (stderr warning naming
-// the resolved logs dir, exit 1), list a zero-event session as present with
-// state `no events`, and say so when a tmux listing failure makes every row
-// read as not tmux-alive.
+// Pins the `pluk sessions` failure reporting added for #588 and #654: the
+// status view the runbooks rely on must distinguish "nothing monitored"
+// (exit 0, the empty-fleet message) from "cannot read the run dir" (stderr
+// warning naming the resolved logs dir, exit 1), list a zero-event session
+// as present with state `no events`, and say so when a tmux listing failure
+// makes every row read as not tmux-alive — on stderr unconditionally, and in
+// the `--json` payload as a `tmuxError` key so "all sessions dead" is never
+// indistinguishable from "tmux unreachable".
 //
 // Same harness style as test/cli-presentation-branches.test.js: spawn
 // dist/cli.js with a stub tmux on PATH. ENOTDIR stands in for the EACCES a
@@ -81,12 +83,12 @@ test('sessions exits 1 with a stderr warning when the logs dir cannot be read', 
   assert.ok(stderr.includes(join(dir, 'logs')), `warning names the resolved logs dir: ${stderr}`);
 });
 
-test('sessions --json still prints [] but exits 1 when the logs dir cannot be read', () => {
+test('sessions --json still prints an empty session list but exits 1 when the logs dir cannot be read', () => {
   installStubTmux(true);
   const dir = unreadableRunDir();
   const { code, stdout, stderr } = runCli(['sessions', `--run-dir=${dir}`, '--json']);
   assert.equal(code, 1);
-  assert.deepEqual(JSON.parse(stdout), []);
+  assert.deepEqual(JSON.parse(stdout), { sessions: [] });
   assert.match(stderr, /cannot read logs dir/);
 });
 
@@ -120,10 +122,10 @@ test('sessions --json includes a zero-event session with state "no events"', () 
   const { code, stdout } = runCli(['sessions', `--run-dir=${dir}`, '--json']);
   assert.equal(code, 0);
   const parsed = JSON.parse(stdout);
-  assert.equal(parsed.length, 1);
-  assert.equal(parsed[0].session, 'agent');
-  assert.equal(parsed[0].state, 'no events');
-  assert.equal(parsed[0].eventCount, 0);
+  assert.equal(parsed.sessions.length, 1);
+  assert.equal(parsed.sessions[0].session, 'agent');
+  assert.equal(parsed.sessions[0].state, 'no events');
+  assert.equal(parsed.sessions[0].eventCount, 0);
 });
 
 // --- tmux listing failure is reported, not read as "no sessions alive" --------
@@ -139,13 +141,52 @@ test('sessions warns on stderr when tmux listing fails while sessions exist', ()
   assert.match(stderr, /tmux list-sessions failed/);
 });
 
-test('sessions stays quiet about tmux when there is nothing to list', () => {
+test('sessions warns about tmux even when there is nothing to list', () => {
   installStubTmux(true);
   const dir = makeRunDir();
   const { code, stdout, stderr } = runCli(['sessions', `--run-dir=${dir}`]);
   assert.equal(code, 0);
   assert.match(stdout, /No active pluk sessions found\./);
-  assert.equal(stderr, '');
+  assert.match(stderr, /tmux list-sessions failed/);
+});
+
+test('sessions --json carries tmuxError when tmux listing fails while sessions exist', () => {
+  installStubTmux(true);
+  const dir = makeRunDir();
+  writeFileSync(join(dir, 'logs', 'agent.jsonl'),
+    eventLine({ ts: '2026-01-01T00:00:00.000Z', data: { cli: 'claude' } }) + '\n');
+  const { code, stdout, stderr } = runCli(['sessions', `--run-dir=${dir}`, '--json']);
+  assert.equal(code, 0);
+  const parsed = JSON.parse(stdout);
+  assert.equal(parsed.sessions.length, 1);
+  assert.equal(parsed.sessions[0].tmuxAlive, false);
+  assert.equal(parsed.sessions[0].monitoring, 'dead');
+  assert.equal(typeof parsed.tmuxError, 'string');
+  assert.ok(parsed.tmuxError.length > 0, `tmuxError carries the failure message: ${stdout}`);
+  assert.match(stderr, /tmux list-sessions failed/);
+});
+
+test('sessions --json carries tmuxError over an empty fleet, not just dead rows', () => {
+  installStubTmux(true);
+  const dir = makeRunDir();
+  const { code, stdout } = runCli(['sessions', `--run-dir=${dir}`, '--json']);
+  assert.equal(code, 0);
+  const parsed = JSON.parse(stdout);
+  assert.deepEqual(parsed.sessions, []);
+  assert.equal(typeof parsed.tmuxError, 'string');
+  assert.ok(parsed.tmuxError.length > 0, `tmuxError carries the failure message: ${stdout}`);
+});
+
+test('sessions --json omits tmuxError when tmux listing succeeds', () => {
+  installStubTmux(false);
+  const dir = makeRunDir();
+  writeFileSync(join(dir, 'logs', 'agent.jsonl'),
+    eventLine({ ts: '2026-01-01T00:00:00.000Z', data: { cli: 'claude' } }) + '\n');
+  const { code, stdout } = runCli(['sessions', `--run-dir=${dir}`, '--json']);
+  assert.equal(code, 0);
+  const parsed = JSON.parse(stdout);
+  assert.equal(parsed.sessions.length, 1);
+  assert.ok(!('tmuxError' in parsed), `tmuxError must be absent when healthy: ${stdout}`);
 });
 
 test('sessions prints no tmux warning when tmux listing succeeds', () => {
