@@ -51,6 +51,11 @@ jobs:
 
   publish:
     needs: verify-tag
+    # Whether this run uploaded the version to npm ('false' when the
+    # already-published guard skipped `npm publish` on a re-dispatch); the
+    # verify-registry job only holds `latest` to this version when it did.
+    outputs:
+      published: ${{ steps.publish.outputs.skipped != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: npm
@@ -99,14 +104,72 @@ jobs:
       # tag must go green ("already published") instead of failing red at
       # `npm publish` with a "version already exists" registry error.
       - name: Publish package with provenance (Trusted Publishing)
+        id: publish
         run: |
           ver="${GITHUB_REF_NAME#v}"
           on_npm="$(npm view "@hivecommons/pluk@${ver}" version 2>/dev/null || true)"
           if [ "$on_npm" = "$ver" ]; then
             echo "::notice::@hivecommons/pluk@${ver} is already on the registry; leaving it untouched"
+            echo "skipped=true" >> "${GITHUB_OUTPUT:-/dev/null}"
             exit 0
           fi
           npm publish --access public --provenance
+
+  # A green `npm publish` only means the registry accepted the upload: the
+  # artifact can still be partial or unserved, or `latest` left on the
+  # previous version, and the pre-publish smoke test cannot catch that
+  # because it tests the workspace tarball, not what the registry serves
+  # (#697). Verify the registry outcome before the run can go green; a
+  # failure here reaches the notify job like any other pipeline failure.
+  verify-registry:
+    name: Verify the registry serves the published version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: publish
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      # npm metadata propagation can lag the publish response; retry with
+      # backoff so a slow mirror does not false-alarm a good release.
+      - name: Registry serves the version
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          for attempt in 1 2 3 4 5; do
+            on_npm="$(npm view "@hivecommons/pluk@${ver}" version 2>/dev/null || true)"
+            if [ "$on_npm" = "$ver" ]; then
+              echo "registry serves @hivecommons/pluk@${ver}"
+              exit 0
+            fi
+            echo "attempt ${attempt}/5: registry does not serve @hivecommons/pluk@${ver} yet (saw '${on_npm:-nothing}'); waiting 30s for propagation"
+            sleep 30
+          done
+          echo "::error::registry does not serve @hivecommons/pluk@${ver} after publish; the artifact is partial or unserved (see runbooks/release-rollback.md)"
+          exit 1
+      # Only a run that actually published owns `latest`: re-dispatching an
+      # older tag after a newer release skipped `npm publish`, and `latest`
+      # correctly stays on the newer version, so the check must not fire.
+      - name: latest dist-tag points at the published version
+        if: needs.publish.outputs.published == 'true'
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          latest="$(npm view @hivecommons/pluk dist-tags.latest 2>/dev/null || true)"
+          if [ "$latest" != "$ver" ]; then
+            echo "::error::dist-tag latest is '${latest:-unset}', expected ${ver}; repoint it per runbooks/release-rollback.md"
+            exit 1
+          fi
+          echo "dist-tag latest is ${ver}"
+      - name: Smoke-test a clean install from the registry
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          dir="$(mktemp -d)"
+          cd "$dir"
+          npm init -y >/dev/null
+          npm install --ignore-scripts "@hivecommons/pluk@${ver}"
+          out="$(npx --no-install pluk version)"
+          echo "$out"
+          test "$out" = "@hivecommons/pluk ${ver}"
+          test -d node_modules/@hivecommons/pluk/patterns
 
   release:
     name: GitHub release
@@ -139,7 +202,7 @@ jobs:
     name: Alert maintainers on failure
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [verify-tag, publish, release]
+    needs: [verify-tag, publish, verify-registry, release]
     if: cancelled() || failure()
     permissions:
       issues: write
@@ -167,7 +230,7 @@ jobs:
     name: Close the failure issues on recovery
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [verify-tag, publish, release]
+    needs: [verify-tag, publish, verify-registry, release]
     if: success()
     permissions:
       issues: write

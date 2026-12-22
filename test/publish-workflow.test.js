@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -53,26 +53,38 @@ test('release creation verifies the tag and preserves existing releases', () => 
 // same tag; the publish step must treat an already-published version as green.
 test('publish step skips npm publish with a notice when the version is already on npm', () => {
   const script = step(workflow, 'Publish package with provenance (Trusted Publishing)');
-  const run = (view) => spawnSync('bash', ['-e', '-c', `
-    npm() {
-      if [ "$1" = view ]; then ${view}; return $?; fi
-      printf 'npm %s\\n' "$*" >&2
-      return 0
+  const run = (view) => {
+    const output = mkdtempSync(join(tmpdir(), 'pluk-publish-out-'));
+    try {
+      const result = spawnSync('bash', ['-e', '-c', `
+        npm() {
+          if [ "$1" = view ]; then ${view}; return $?; fi
+          printf 'npm %s\\n' "$*" >&2
+          return 0
+        }
+        ${script}
+      `], { env: { ...process.env, GITHUB_REF_NAME: 'v0.9.0', GITHUB_OUTPUT: join(output, 'out') }, encoding: 'utf8' });
+      return { result, output: existsSync(join(output, 'out')) ? readFileSync(join(output, 'out'), 'utf8') : '' };
+    } finally {
+      rmSync(output, { recursive: true, force: true });
     }
-    ${script}
-  `], { env: { ...process.env, GITHUB_REF_NAME: 'v0.9.0' }, encoding: 'utf8' });
+  };
 
-  // Registry already has 0.9.0: green with a notice, and no publish attempt.
-  let result = run("printf '0.9.0\\n'");
+  // Registry already has 0.9.0: green with a notice, no publish attempt, and
+  // skipped=true recorded so verify-registry knows this run did not publish.
+  let { result, output } = run("printf '0.9.0\\n'");
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /::notice::@hivecommons\/pluk@0\.9\.0 is already on the registry/);
   assert.doesNotMatch(result.stderr, /npm publish/);
+  assert.equal(output, 'skipped=true\n');
 
-  // Registry lookup fails or misses the version: publish runs as before.
+  // Registry lookup fails or misses the version: publish runs as before and
+  // records nothing, so verify-registry holds `latest` to this version.
   for (const view of ['return 1', "printf '0.8.0\\n'", 'printf %s ""']) {
-    result = run(view);
+    ({ result, output } = run(view));
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /npm publish --access public --provenance/);
+    assert.equal(output, '');
   }
 });
 
@@ -84,8 +96,110 @@ test('same-tag publish runs queue instead of racing', () => {
   );
 });
 
+// #697: a green publish must mean the registry serves the version, not just
+// that npm accepted the upload. The verify-registry job runs after publish,
+// and notify/close-alert list it in needs (asserted in their own tests below)
+// so a red verification opens — and keeps open — the maintainer alert issue.
+test('the pipeline verifies the registry outcome after publishing', () => {
+  assert.match(workflow, /verify-registry:\n\s+name: Verify the registry serves the published version\n\s+runs-on: ubuntu-latest\n\s+timeout-minutes: 10\n\s+needs: publish\n/);
+  // Only a run that actually published owns `latest`: re-dispatching an older
+  // tag skips `npm publish` and `latest` correctly stays on the newer release.
+  assert.match(workflow, /outputs:\n\s+published: \$\{\{ steps\.publish\.outputs\.skipped != 'true' \}\}/);
+  assert.match(workflow, /if: needs\.publish\.outputs\.published == 'true'/);
+});
+
+test('registry verification retries propagation and fails when the version never appears', () => {
+  const script = step(workflow, 'Registry serves the version');
+  const run = (view) => spawnSync('bash', ['-e', '-c', `
+    views=0
+    npm() {
+      if [ "$1" = view ]; then ${view}; return $?; fi
+      return 0
+    }
+    sleep() { printf 'sleep %s\\n' "$*" >&2; }
+    ${script}
+  `], { env: { ...process.env, GITHUB_REF_NAME: 'v0.9.0' }, encoding: 'utf8' });
+
+  // Served immediately: green without waiting.
+  let result = run("printf '0.9.0\\n'");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /registry serves @hivecommons\/pluk@0\.9\.0/);
+  assert.doesNotMatch(result.stderr, /sleep 30/);
+
+  // Slow propagation: green on the second attempt, after waiting once.
+  const slowMirror = [
+    'views=$((views+1))',
+    'if [ "$views" -ge 2 ]; then printf \'0.9.0\\n\'; else printf \'0.8.0\\n\'; fi',
+  ].join('; ');
+  result = run(slowMirror);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /attempt 1\/5: registry does not serve @hivecommons\/pluk@0\.9\.0 yet/);
+  assert.equal((result.stderr.match(/sleep 30/g) ?? []).length, 1);
+
+  // Never served: red after five attempts, pointing at the rollback runbook.
+  result = run("printf '0.8.0\\n'");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /::error::registry does not serve @hivecommons\/pluk@0\.9\.0 after publish/);
+  assert.match(result.stdout, /runbooks\/release-rollback\.md/);
+  assert.equal((result.stderr.match(/sleep 30/g) ?? []).length, 5);
+});
+
+test('the latest dist-tag check is green only when latest moved to the published version', () => {
+  const script = step(workflow, 'latest dist-tag points at the published version');
+  const run = (latest) => spawnSync('bash', ['-e', '-c', `
+    npm() {
+      if [ "$1" = view ]; then ${latest}; return $?; fi
+      return 0
+    }
+    ${script}
+  `], { env: { ...process.env, GITHUB_REF_NAME: 'v0.9.0' }, encoding: 'utf8' });
+
+  const result = run("printf '0.9.0\\n'");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /dist-tag latest is 0\.9\.0/);
+
+  for (const latest of ["printf '0.8.0\\n'", 'return 1', 'printf %s ""']) {
+    const bad = run(latest);
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stdout, /::error::dist-tag latest is /);
+    assert.match(bad.stdout, /runbooks\/release-rollback\.md/);
+  }
+});
+
+test('a clean install from the registry runs the shipped CLI with its patterns', () => {
+  const script = step(workflow, 'Smoke-test a clean install from the registry');
+  const run = (versionOutput, withPatterns = true) => spawnSync('bash', ['-e', '-c', `
+    npm() {
+      case "$1" in
+        init) ;;
+        install)
+          printf 'npm %s\\n' "$*" >&2
+          if [ "${withPatterns ? 0 : 1}" -eq 0 ]; then
+            mkdir -p node_modules/@hivecommons/pluk/patterns
+          fi
+          ;;
+      esac
+      return 0
+    }
+    npx() { printf '${versionOutput}\\n'; }
+    ${script}
+  `], { env: { ...process.env, GITHUB_REF_NAME: 'v0.9.0' }, encoding: 'utf8' });
+
+  // Installs the registry version by name — not the workspace tarball the
+  // pre-publish smoke test uses — and runs the CLI it serves.
+  const result = run('@hivecommons/pluk 0.9.0');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /npm install --ignore-scripts @hivecommons\/pluk@0\.9\.0/);
+  assert.doesNotMatch(result.stderr, /GITHUB_WORKSPACE/);
+
+  // A registry serving a different version than the tag: red.
+  assert.notEqual(run('@hivecommons/pluk 0.8.0').status, 0);
+  // An install without the bundled patterns/: red.
+  assert.notEqual(run('@hivecommons/pluk 0.9.0', false).status, 0);
+});
+
 test('a failed, cancelled or timed-out pipeline opens or updates an issue so maintainers are notified', () => {
-  assert.match(workflow, /notify:[\s\S]*needs: \[verify-tag, publish, release\]\n\s+if: cancelled\(\) \|\| failure\(\)\n\s+permissions:\n\s+issues: write/);
+  assert.match(workflow, /notify:[\s\S]*needs: \[verify-tag, publish, verify-registry, release\]\n\s+if: cancelled\(\) \|\| failure\(\)\n\s+permissions:\n\s+issues: write/);
   const env = { ...process.env, GITHUB_REF_NAME: 'v0.10.0', GITHUB_REPOSITORY: 'hivecommons/pluk', GITHUB_RUN_ID: '7', GITHUB_WORKFLOW: 'Publish', GITHUB_SERVER_URL: 'https://github.com' };
   for (const [existing, verb] of [['', 'create'], ['42', 'comment']]) {
     const r = spawnSync('bash', ['-e', '-c', `gh() { if [ "$2" = list ]; then echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }\n${step(workflow, 'Open or update the failure issue')}`], { env, encoding: 'utf8' });
@@ -101,7 +215,7 @@ test('a failed, cancelled or timed-out pipeline opens or updates an issue so mai
 // The stalled alert closes here rather than in auto-release.yml so it stays
 // open until the version actually publishes, covering manual recoveries too.
 test('a green pipeline closes the open failure and stalled issues for the tag', () => {
-  assert.match(workflow, /close-alert:\n\s+name: Close the failure issues on recovery\n\s+runs-on: ubuntu-latest\n\s+timeout-minutes: 5\n\s+needs: \[verify-tag, publish, release\]\n\s+if: success\(\)\n\s+permissions:\n\s+issues: write/);
+  assert.match(workflow, /close-alert:\n\s+name: Close the failure issues on recovery\n\s+runs-on: ubuntu-latest\n\s+timeout-minutes: 5\n\s+needs: \[verify-tag, publish, verify-registry, release\]\n\s+if: success\(\)\n\s+permissions:\n\s+issues: write/);
   const env = { ...process.env, GITHUB_REF_NAME: 'v0.10.0', GITHUB_REPOSITORY: 'hivecommons/pluk', GITHUB_RUN_ID: '7', GITHUB_WORKFLOW: 'Publish', GITHUB_SERVER_URL: 'https://github.com' };
   for (const [existing, closed] of [['', 0], ['42', 2]]) {
     const r = spawnSync('bash', ['-e', '-c', `gh() { if [ "$2" = list ]; then printf 'gh %s\\n' "$*" >&2; echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }\n${step(workflow, 'Close the recovered failure issues')}`], { env, encoding: 'utf8' });
