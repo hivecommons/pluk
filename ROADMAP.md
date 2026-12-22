@@ -34,9 +34,17 @@ Logs use JSONL: one JSON record per line.
 ## Implementation
 
 Pluk is a single TypeScript package published to npm as `@hivecommons/pluk`;
-there is no separate Go binary. Hive and other consumers shell out to the npm
-CLI and read its JSONL logs, so event shapes and user-facing semantics are the
-compatibility surface — the behavior other tools depend on.
+there is no separate Go binary. Consumers integrate in two supported modes:
+they shell out to an installed `pluk` CLI and read its JSONL logs (how Hive
+and Crux use pluk), or they bundle `@hivecommons/pluk` as an npm dependency
+and use the CLI and library that ship with it (how rationguard delivers
+rebuttals). In both modes event shapes and user-facing semantics are the
+compatibility surface — the behavior other tools depend on. In the bundled
+mode that surface also covers the pluk copy embedded in each released
+consumer, so behavioral fixes reach a bundling consumer only after that
+consumer bumps its dependency and releases again. The README's
+[Consumer Integration](README.md#consumer-integration) section states the
+modes and the support policy in full.
 
 ## Non-goals for now
 
