@@ -46,7 +46,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           title="FOSSA license scanning is not configured"
-          body="FOSSA_API_KEY is not set, so $GITHUB_WORKFLOW on $GITHUB_REF_NAME skipped the license scan; license compliance scanning is not running. Restore the FOSSA_API_KEY repository secret (a push-only token from the CNCF FOSSA organization, see .github/workflows/fossa.yml) to re-enable it. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body="FOSSA_API_KEY is not set, so $GITHUB_WORKFLOW on $GITHUB_REF_NAME skipped the license scan; license compliance scanning is not running. Restore the FOSSA_API_KEY repository secret (a push-only token from the CNCF FOSSA organization) to re-enable it — see runbooks/fossa-failure.md for the full triage and recovery path. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$num" ]; then
             gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
