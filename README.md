@@ -276,9 +276,10 @@ Library callers can inspect these additional counters with
 `watch(...).classificationStats()`; `stats()` remains unchanged.
 
 `pluk watch` with no session positional — the `pluk-classify` bin, the form
-`@hivecommons/rationguard` shells out to — publishes the same counters to
-`<run-dir>/stats/classify.json` initially, every 30 seconds, and on normal
-exit, including `patternsSource` and `detectorsDisabled`: a `--patterns-dir`
+`@hivecommons/rationguard` invokes from its bundled dependency — publishes
+the same counters to `<run-dir>/stats/classify.json` initially, every
+30 seconds, and on normal exit, including `patternsSource` and
+`detectorsDisabled`: a `--patterns-dir`
 fallback to the bundled set, a detector disabled by an invalid regex, and
 events lost to a closed output pipe (`outputErrors`, `emitErrors`) are
 otherwise visible only on stderr, which a stdout-only consumer never sees,
