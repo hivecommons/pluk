@@ -28,6 +28,12 @@ act on the registry and host installs and do not reach them.
 
 ## Detect
 
+- A red `verify-registry` job on a publish run is the automated signal (#697):
+  the pipeline failed after publishing because the registry did not serve the
+  version, `latest` had not moved to it, or a clean install from the registry
+  did not run the CLI. The `notify` job has already opened the maintainer
+  issue; start from that run's logs. A green run means these checks passed —
+  what is left to catch by hand is a regression the checks cannot see.
 - `npm view @hivecommons/pluk versions --json` to confirm what shipped.
 - Compare the published `dist/` behavior against the tagged source if the
   regression is not obvious from the changelog/diff.
