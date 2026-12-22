@@ -567,8 +567,10 @@ function cmdSessions(args: string[]): void {
     const rgLabel = watchers === null
       ? paintStdout(ANSI_DIM, '?')
       : paintStdout(watchers === 1 ? ANSI_GREEN : ANSI_DIM, String(watchers));
-    const monitoringLabel = s.monitoring === 'ok'
-      ? paintStdout(ANSI_GREEN, 'ok')
+    // 'capture' is a healthy capture-mode watcher (no pipe by design, its own
+    // stats twin fresh, #692), so it reads green like 'ok'.
+    const monitoringLabel = s.monitoring === 'ok' || s.monitoring === 'capture'
+      ? paintStdout(ANSI_GREEN, s.monitoring)
       : paintStdout(ANSI_DIM, s.monitoring);
     const stateColor = s.state === 'working' ? ANSI_GREEN : s.state === 'idle' ? ANSI_CYAN : ANSI_DIM;
     console.log(

@@ -261,6 +261,40 @@ test('sessions keeps columns aligned when session and CLI names exceed the minim
   }
 });
 
+test('sessions renders a capture row for a stats twin with no log (#692)', () => {
+  const dir = makeRunDir();
+  mkdirSync(join(dir, 'stats'), { recursive: true });
+  // A session'd `pluk watch --capture` publishes the twin but never writes
+  // logs/<session>.jsonl; the row must come from the twin.
+  writeFileSync(join(dir, 'stats', 'watch-cap1.json'),
+    JSON.stringify({ pluk_stats: 1, session: 'cap1', updated_at: new Date().toISOString() }) + '\n');
+  // A stub tmux ahead of the shared one: cap1 is alive with no pipe-pane
+  // (capture mode polls tmux and opens no pipe-pane). The shared stubBin
+  // stays on PATH for pgrep.
+  const bin = join(scratch, 'cap-bin');
+  mkdirSync(bin, { recursive: true });
+  const tmux = join(bin, 'tmux');
+  writeFileSync(tmux, `#!/bin/sh
+case "$1" in
+  list-sessions) printf '%s\\n' 'cap1' ;;
+  list-panes) echo 0 ;;
+esac
+exit 0
+`);
+  chmodSync(tmux, 0o755);
+  const { code, stdout } = runCli(
+    ['sessions', `--run-dir=${dir}`],
+    { env: { PATH: `${bin}:${stubBin}:${process.env.PATH}` } },
+  );
+  assert.equal(code, 0);
+  const stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
+  const row = stripAnsi(stdout.split('\n').find((l) => l.includes('cap1')));
+  assert.ok(row, 'the capture session is rendered');
+  assert.match(row, /no events/, 'state is no events');
+  assert.match(row, /capture\s+0/, 'MONITORING reads capture');
+  assert.match(row, /\d+s ago/, 'LAST ACTIVITY is the snapshot age, not unknown');
+});
+
 // --- send ----------------------------------------------------------------------
 
 test('send without a session exits 1 with guidance', () => {
