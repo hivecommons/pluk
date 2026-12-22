@@ -33,6 +33,19 @@ npm test
 
 On Node 22 or newer, `npm test` also enforces the project coverage thresholds (lines 99, branches 96, functions 98) over `dist/` and `scripts/`, exactly as CI does; `npm run test:coverage` is an explicit alias for the same check.
 
+### Running the locally built CLI
+
+`npm run build` compiles `src/` to `dist/`, and the `pluk` command is `dist/cli.js` (see `bin` in `package.json`). `npm test` covers unit behavior, but to exercise your build against a real tmux session — rather than the released package a global `npm install -g @hivecommons/pluk` gives you — use one of these:
+
+- **Any subcommand, one-off:** run the built entry point directly from the checkout root after `npm run build`, for example `node dist/cli.js watch <session> --cli=<cli> --patterns-dir=<dir>` (also `send`, `sessions`, `patterns`, `classify`). This always runs your `dist/`, never a global install, and is all pattern-set iteration needs (see [Fixing an existing pattern set](#fixing-an-existing-pattern-set)).
+- **`pluk attach`, end to end:** `attach` is the one command that resolves a *second* pluk binary for its pipe-pane watcher: a `pluk` already on `PATH` wins, and the `npx` fallback is pinned to the version in `package.json`, which fetches the released tarball from the registry — not your build (`src/attach.ts` `resolvePlukBin`, `src/version.ts`). A globally installed release therefore silently monitors the session instead of your checkout. Link the checkout so `pluk` on `PATH` is your build:
+
+```sh
+npm link                          # exposes the checkout's dist/cli.js as `pluk`
+pluk attach my-agent --cli=claude # attach and pipe-pane both run your build
+npm rm -g @hivecommons/pluk       # when done; reinstall the release if you need it
+```
+
 ## Making changes
 
 - Keep changes focused and add tests for behavior changes.
@@ -66,7 +79,7 @@ Pattern sets are the easiest way to start contributing to pluk. To report a misc
 
 ### Fixing an existing pattern set
 
-1. Copy `patterns/<cli>.patterns` into a scratch directory and change it there. Pipe real terminal output through `pluk watch <session> --cli=<cli> --patterns-dir=<dir>` until it produces the events you expect. See [Pattern File Format](README.md#pattern-file-format) for the keys.
+1. Copy `patterns/<cli>.patterns` into a scratch directory and change it there. Pipe real terminal output through `pluk watch <session> --cli=<cli> --patterns-dir=<dir>` until it produces the events you expect — from a checkout, run it as `node dist/cli.js watch …` so it exercises your local build, not the globally installed release (see [Running the locally built CLI](#running-the-locally-built-cli)). See [Pattern File Format](README.md#pattern-file-format) for the keys.
 2. Copy the change into `patterns/<cli>.patterns` **and** into that CLI's inline constant in `src/patterns.ts`. Both must stay identical. The test "inline builtin patterns match the bundled pattern files field-for-field" in `test/patterns.test.js` fails if they differ.
 3. Add a test in `test/patterns-semantics.test.js` that feeds the real terminal lines to the classifier and asserts which event comes out.
 
