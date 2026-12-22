@@ -117,9 +117,9 @@ test('every stats/subscribe.json key is named in the session-monitoring runbook'
   const attributedFile = join(dir, 'stats', 'subscribe-runbook-check.json');
   let snapshot;
   let attributed;
-  // writeLocalStats renames the shared snapshot into place a beat before the
-  // per-session twin, so a poll that catches the shared file the instant it
-  // lands can still miss the twin on a slow filesystem: wait for both.
+  // writeLocalStats renames the shared file into place before the twin, so
+  // poll until both are readable: on a slow runner the twin can land after
+  // the shared file is already visible.
   for (let i = 0; i < 400 && !(snapshot && attributed); i++) {
     try {
       snapshot = JSON.parse(readFileSync(file, 'utf8'));

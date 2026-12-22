@@ -165,7 +165,13 @@ export function logKeepLines(): number {
  * maxBytes: the oldest kept lines are dropped until it fits, but the newest
  * line is always kept even if it alone exceeds maxBytes.
  *
- * Returns whether the file was rewritten.
+ * Returns whether the file was rewritten. ENOENT on the size check or the
+ * read (no log yet, or it raced away) returns false — a legitimate no-op.
+ * Any other stat/read failure rethrows instead of returning false: a log
+ * that exists but cannot be read back (an unreadable file, or one past
+ * Node's single-read buffer limit) fails the same durable way on every
+ * check, so the caller must count it as a rotation failure rather than
+ * silently leave the log unbounded (#693).
  */
 export function rotateLogFileIfNeeded(
   file: string,
@@ -174,20 +180,20 @@ export function rotateLogFileIfNeeded(
   const maxBytes = opts.maxBytes ?? logMaxBytes();
   const keepLines = opts.keepLines ?? logKeepLines();
 
-  let size: number;
+  let snapshot: Buffer | undefined;
   try {
-    size = statSync(file).size;
-  } catch {
+    const size = statSync(file).size;
+    if (size > maxBytes) snapshot = readFileSync(file);
+  } catch (err) {
+    // ENOENT is a legitimate no-op (no log yet, or it raced away between
+    // the stat and the read). Anything else is a durable rotation failure
+    // (EACCES on an unreadable file, ERR_FS_FILE_TOO_LARGE past Node's
+    // read-buffer limit): rethrow so the caller counts it instead of
+    // silently leaving the log unbounded (#693).
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     return false;
   }
-  if (size <= maxBytes) return false;
-
-  let snapshot: Buffer;
-  try {
-    snapshot = readFileSync(file);
-  } catch {
-    return false;
-  }
+  if (snapshot === undefined) return false;
 
   const lines = snapshot.toString('utf-8').split('\n');
   const hasTrailingNewline = lines.length > 0 && lines[lines.length - 1] === '';

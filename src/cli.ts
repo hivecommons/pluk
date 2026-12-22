@@ -48,6 +48,17 @@ ${paintStdout(ANSI_CYAN, 'Commands:')}
   version     Print version
   --help, -h  Show this usage (also works after a subcommand)
 
+${paintStdout(ANSI_CYAN, 'Exit codes:')}
+  0  success — also watch/subscribe stopped by SIGINT or SIGTERM, and a
+     subscribe whose stdout reader closed the pipe (EPIPE)
+  1  runtime failure, or a bad invocation the flag parser cannot see:
+     unknown command, missing <session> (attach/subscribe/send) or --text
+     (send), unreadable logs/ (sessions), failed tmux send (send), sustained
+     capture-pane failure (watch --capture), --stall-after breach or
+     --exit-on-gap rotation gap (subscribe), files that could not be pruned (clean)
+  2  usage error in the flags themselves: unknown or wrong-subcommand flag,
+     missing, empty or invalid flag value, or clean without a retention age
+
 ${paintStdout(ANSI_CYAN, 'Examples:')}
   ${paintStdout(ANSI_DIM, '# One command: tmux + claude + pluk + rationguard')}
   pluk attach my-agent --cli=claude --rationguard --rebuttal=send
@@ -362,7 +373,9 @@ function cmdWatch(args: string[]): void {
       const logFile = join(runDir, 'logs', `${session}.jsonl`);
       // A failed rotation stays off stderr (pipe-pane must not get noisy), so
       // count it here: an unwritable log would otherwise grow without bound
-      // with nothing in the snapshot to show it.
+      // with nothing in the snapshot to show it. rotateLogFileIfNeeded also
+      // rethrows stat/read failures other than ENOENT (an unreadable log, or
+      // one past Node's read-buffer limit), so those count too (#693).
       let logRotations = 0;
       let logRotationFailures = 0;
       // A failed stats write is swallowed too, so count it: otherwise a healthy

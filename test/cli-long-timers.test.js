@@ -312,6 +312,76 @@ test('watch keeps classifying when the rotation check throws', async t => {
   }
 });
 
+test('watch counts an unreadable oversized log as logRotationFailures', async t => {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    t.skip('unreadable file does not block reads for root');
+    return;
+  }
+  const dir = makeRunDir('pluk-watch-rotate-read-fail-');
+  const logFile = join(dir, 'logs', 'rotreadfail.jsonl');
+  const traceFile = join(dir, 'timer-trace.log');
+  try {
+    const original = [0, 1, 2].map(sampleLine).join('\n') + '\n';
+    writeFileSync(logFile, original);
+    // stat() succeeds (size over PLUK_LOG_MAX_BYTES) but readFileSync fails
+    // (mode 000): the read-phase failure rotateLogFileIfNeeded used to
+    // swallow with a bare `return false` — the case #544 deferred. Without
+    // the rethrow, logRotationFailures stays flat while the log grows
+    // without bound (#693).
+    chmodSync(logFile, 0o000);
+
+    const child = spawnFast(['watch', 'rotreadfail', '--cli=claude', `--run-dir=${dir}`], {
+      PLUK_LOG_MAX_BYTES: '1',
+      PLUK_LOG_KEEP_LINES: '1',
+      PLUK_TEST_TIMER_TRACE: traceFile,
+    });
+    reapOnFailure(t, child);
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', d => { stdout += d; });
+    child.stderr.on('data', d => { stderr += d; });
+
+    // Wait for the fixture to record the (clamped) 30 s interval firing
+    // rather than sleeping, exactly like the write-phase test above.
+    const rotationTicks = () => {
+      try {
+        return readFileSync(traceFile, 'utf-8').split('\n').filter(l => l === '30000').length;
+      } catch {
+        return 0;
+      }
+    };
+    await waitFor(() => rotationTicks() >= 3, { label: 'three rotation ticks' });
+    // Silent on stderr, but the snapshot must show the read-phase failure.
+    const statsFile = join(dir, 'stats', 'watch.json');
+    let snapshot = {};
+    await waitFor(() => {
+      try {
+        snapshot = JSON.parse(readFileSync(statsFile, 'utf-8'));
+      } catch {
+        return false;
+      }
+      return snapshot.logRotationFailures >= 1;
+    }, { label: 'logRotationFailures in watch.json' });
+    assert.equal(snapshot.logRotations, 0, 'a failed rotation is not counted as done');
+    child.stdin.write('esc to interrupt\n');
+    await waitFor(() => stdout.includes('"type":"state_change"'), { label: 'state_change event' });
+
+    const exit = onExit(child);
+    child.kill('SIGINT');
+    const { code, signal } = await exit;
+    assert.equal(signal, null, 'a throwing rotation check must never kill watch');
+    assert.equal(code, 0);
+    assert.equal(stderr, '', 'rotation failures are swallowed, not reported');
+    // Restore read access first: the test process cannot read a mode-000
+    // file either, so checking the contents without it fails with EACCES.
+    chmodSync(logFile, 0o644);
+    assert.equal(readFileSync(logFile, 'utf-8'), original, 'the unreadable log is left untouched');
+  } finally {
+    chmodSync(logFile, 0o644);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // --- watch: pattern provenance in the stats snapshot -------------------------------
 
 async function watchSnapshot(t, extraArgs, patternsDir) {
