@@ -222,6 +222,68 @@ test('pluk clean exits 1 and warns when a selected log cannot be removed', t => 
   }
 });
 
+// --- per-session stats snapshots (#647) -------------------------------------------
+
+function writeStats(dir, name, ageDays = 0) {
+  const statsDir = join(dir, 'stats');
+  mkdirSync(statsDir, { recursive: true });
+  const file = join(statsDir, name);
+  writeFileSync(file, '{"pluk_stats":1}\n');
+  if (ageDays > 0) {
+    const old = new Date(Date.now() - ageDays * 86_400_000);
+    utimesSync(file, old, old);
+  }
+  return file;
+}
+
+test('pluk clean removes ended sessions per-session stats snapshots beside their logs', () => {
+  const dir = makeRunDir();
+  try {
+    const log = writeLog(dir, 'gone.jsonl', 10);
+    const watchTwin = writeStats(dir, 'watch-gone.json', 10);
+    const subTwin = writeStats(dir, 'subscribe-gone.json', 10);
+    const shared = writeStats(dir, 'watch.json', 10);
+
+    const { code, stdout } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`]);
+    assert.equal(code, 0, stdout);
+    assert.match(stdout, /pruned 3, kept 0/);
+    assert.equal(existsSync(log), false);
+    assert.equal(existsSync(watchTwin), false);
+    assert.equal(existsSync(subTwin), false);
+    assert.equal(existsSync(shared), true, 'the shared per-command snapshot is never removed');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pluk clean never removes the stats twin of a session still alive in tmux', () => {
+  const dir = makeRunDir();
+  try {
+    const twin = writeStats(dir, 'watch-agent-live.json', 365);
+    const { code, stdout } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`], { bin: aliveBin });
+    assert.equal(code, 0, stdout);
+    assert.match(stdout, /pruned 0, kept 1/);
+    assert.equal(existsSync(twin), true, 'a live session twin must never be pruned');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pluk clean --json reports the swept stats twins in pruned', () => {
+  const dir = makeRunDir();
+  try {
+    const twin = writeStats(dir, 'subscribe-gone.json', 10);
+    const { code, stdout } = runCli(['clean', '--older-than=7', '--json', `--run-dir=${dir}`]);
+    assert.equal(code, 0, stdout);
+    const result = JSON.parse(stdout);
+    assert.deepEqual(result.pruned, [twin]);
+    assert.equal(result.kept, 0);
+    assert.deepEqual(result.failures, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // --- sessions --active ------------------------------------------------------------
 
 test('pluk sessions --active lists only sessions still alive in tmux', () => {

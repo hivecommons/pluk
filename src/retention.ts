@@ -5,7 +5,10 @@ import { tmuxListSessionNames } from './tmux.js';
 
 const MS_PER_DAY = 86_400_000;
 
-/** A log that retention could not remove; `code` is the errno code when one was reported. */
+/** Commands whose session-attributed publishers write a per-session stats twin. */
+const SESSION_STATS_COMMANDS = ['watch', 'subscribe'] as const;
+
+/** A file that retention could not remove; `code` is the errno code when one was reported. */
 export interface PruneFailure {
   file: string;
   code?: string;
@@ -15,17 +18,17 @@ export interface PruneResult {
   runDir: string;
   olderThanDays: number;
   dryRun: boolean;
-  /** Log files removed (on a dry run: the ones a real run would remove). */
+  /** Files removed (on a dry run: the ones a real run would remove). */
   pruned: string[];
-  /** Log files inspected and deliberately left in place. */
+  /** Files inspected and deliberately left in place. */
   kept: number;
-  /** Log files that could not be removed. */
+  /** Files that could not be removed. */
   failures: PruneFailure[];
 }
 
 export interface PruneOptions {
   runDir?: string;
-  /** Remove the log of an ended session whose mtime is at least this many days old. */
+  /** Remove the file of an ended session whose mtime is at least this many days old. */
   olderThanDays: number;
   /** Report what a real run would remove, without removing anything. */
   dryRun?: boolean;
@@ -62,31 +65,87 @@ function liveTmuxSessions(): Set<string> {
   }
 }
 
+/** A file the sweep may remove, with the session it is attributed to. */
+interface PruneCandidate {
+  file: string;
+  session: string;
+}
+
+function readdirSafe(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    // No such directory (or unreadable): nothing to prune in it.
+    return [];
+  }
+}
+
+/** `logs/<session>.jsonl`: one candidate per session event log. */
+function logCandidates(logsDir: string): PruneCandidate[] {
+  const candidates: PruneCandidate[] = [];
+  for (const file of readdirSafe(logsDir)) {
+    if (!file.endsWith('.jsonl')) continue;
+    candidates.push({ file: join(logsDir, file), session: file.slice(0, -'.jsonl'.length) });
+  }
+  return candidates;
+}
+
 /**
- * Prune the event logs of ended sessions (#599).
+ * `stats/<command>-<session>.json` per-session twins (#575, #638): one
+ * candidate per session-attributed watcher or subscriber snapshot. The
+ * shared `stats/<command>.json` snapshots are bounded by design — one per
+ * command, atomically replaced — so they are not retention's to remove and
+ * are ignored, as is anything else in `stats/`. Session names may contain
+ * dashes (`validateSessionName` allows them), so only the leading
+ * `<command>-` prefix is stripped: `watch-subscribe-x.json` is the watch
+ * twin of session `subscribe-x`.
+ */
+function statsCandidates(statsDir: string): PruneCandidate[] {
+  const candidates: PruneCandidate[] = [];
+  for (const file of readdirSafe(statsDir)) {
+    if (!file.endsWith('.json')) continue;
+    const stem = file.slice(0, -'.json'.length);
+    const command = SESSION_STATS_COMMANDS.find(c => stem.startsWith(`${c}-`));
+    if (command === undefined) continue;
+    const session = stem.slice(command.length + 1);
+    // A real session is never empty (validateSessionName rejects ""), so an
+    // entry like `watch-.json` names no session; leave it alone.
+    if (session.length === 0) continue;
+    candidates.push({ file: join(statsDir, file), session });
+  }
+  return candidates;
+}
+
+/**
+ * Prune the event logs and per-session stats snapshots of ended sessions
+ * (#599, #647).
  *
  * `PLUK_LOG_MAX_BYTES` bounds one session's log, but nothing bounds how many
- * ended sessions' logs stay in `<run-dir>/logs`. This sweep removes
- * `logs/<session>.jsonl` only when **both** guards pass:
+ * ended sessions' logs stay in `<run-dir>/logs`, and since the per-session
+ * twins landed nothing bounds `stats/watch-<session>.json` and
+ * `stats/subscribe-<session>.json` either — two more files per monitored
+ * session over the run dir's lifetime. This sweep removes
+ * `logs/<session>.jsonl` and the per-session stats twins only when **both**
+ * guards pass:
  *
- * - the session no longer exists in tmux (a live session's log is never
- *   touched, however old its mtime looks), and
- * - the log's mtime is at least `olderThanDays` days old, so a session that
- *   ended moments ago keeps its log for the full retention window.
+ * - the session no longer exists in tmux (a live session's files are never
+ *   touched, however old their mtime looks), and
+ * - the file's mtime is at least `olderThanDays` days old, so a session that
+ *   ended moments ago keeps its files for the full retention window.
  *
  * With tmux itself down every session counts as ended, which is the state a
  * `pluk clean` scheduled from cron or a container entrypoint sees between
  * agent fleets; the mtime guard is what keeps such a run from touching
  * anything recent. Each entry is `lstat`ed (never followed), so a symlink
- * planted over a log name is neither read through nor unlinked.
+ * planted over a swept name is neither read through nor unlinked.
  *
- * Files that are not `*.jsonl` are ignored; a log that vanishes mid-run
- * (another sweep racing) is not counted anywhere; a log that cannot be
- * removed is reported in `failures` instead of aborting the sweep.
+ * Logs that are not `*.jsonl` and stats entries that are not per-session
+ * twins are ignored; a file that vanishes mid-run (another sweep racing) is
+ * not counted anywhere; a file that cannot be removed is reported in
+ * `failures` instead of aborting the sweep.
  */
 export function pruneEndedSessionLogs(opts: PruneOptions): PruneResult {
   const runDir = resolveRunDir(opts.runDir);
-  const logsDir = join(runDir, 'logs');
   const cutoff = Date.now() - opts.olderThanDays * MS_PER_DAY;
   const alive = opts.aliveSessions ?? liveTmuxSessions();
 
@@ -99,20 +158,15 @@ export function pruneEndedSessionLogs(opts: PruneOptions): PruneResult {
     failures: [],
   };
 
-  let files: string[];
-  try {
-    files = readdirSync(logsDir);
-  } catch {
-    // No logs dir (or unreadable): nothing to prune.
-    return result;
-  }
+  // Logs first, then per-session stats snapshots, so `pruned` order is stable.
+  const candidates = [
+    ...logCandidates(join(runDir, 'logs')),
+    ...statsCandidates(join(runDir, 'stats')),
+  ];
 
-  for (const file of files) {
-    if (!file.endsWith('.jsonl')) continue;
-    const logFile = join(logsDir, file);
-    const session = file.slice(0, -'.jsonl'.length);
+  for (const { file, session } of candidates) {
     try {
-      const info = lstatSync(logFile);
+      const info = lstatSync(file);
       if (!info.isFile()) {
         result.kept++;
         continue;
@@ -122,17 +176,17 @@ export function pruneEndedSessionLogs(opts: PruneOptions): PruneResult {
         continue;
       }
       if (result.dryRun) {
-        result.pruned.push(logFile);
+        result.pruned.push(file);
         continue;
       }
-      opts.beforeUnlink?.(logFile);
-      unlinkSync(logFile);
-      result.pruned.push(logFile);
+      opts.beforeUnlink?.(file);
+      unlinkSync(file);
+      result.pruned.push(file);
     } catch (err) {
-      // A log that vanished between readdir and unlink is already gone;
+      // A file that vanished between readdir and unlink is already gone;
       // anything else is reported rather than crashing the sweep.
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      result.failures.push({ file: logFile, code: (err as NodeJS.ErrnoException).code });
+      result.failures.push({ file, code: (err as NodeJS.ErrnoException).code });
     }
   }
 
