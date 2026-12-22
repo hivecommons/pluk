@@ -56,3 +56,34 @@ jobs:
         run: brew install tmux
       - run: npm ci
       - run: npm test
+
+  # A red Test run on `main` used to leave no durable signal: it went red in
+  # the Actions tab and nothing else happened. The release path does not
+  # cover a plain push — auto-release.yml exits green with release=false when
+  # package.json's version is unchanged, so publish.yml (the workflow that
+  # re-tests main's content and alerts on failure) never runs — and every
+  # subsequent PR then tests against a broken main (#685). Follow the
+  # notify convention from publish.yml and fossa.yml: search-then-create an
+  # issue so the failure is repo-visible. Push-only, so pull_request runs
+  # report this job as skipped and stay noise-free.
+  notify:
+    name: Alert maintainers on failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: test
+    if: github.event_name == 'push' && (cancelled() || failure())
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Test workflow failed on main"
+          body="$GITHUB_WORKFLOW failed on ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. main is red until this is fixed, and every PR's tests run against the broken commit."
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
