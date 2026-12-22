@@ -1,10 +1,12 @@
 # Runbook: the pluk run dir grows without bound
 
 Use this when the run directory keeps accumulating session logs (`logs/*.jsonl`
-count only rises), `pluk sessions` lists long-dead sessions or takes visibly
-longer on every run, or the filesystem holding the run dir (tmpfs by default:
-`$XDG_RUNTIME_DIR/pluk`) fills up. `PLUK_LOG_MAX_BYTES` bounds the size of one
-session's log; nothing else bounds how many ended sessions' logs remain, so a
+count only rises) or per-session stats snapshots (`stats/watch-<session>.json`,
+`stats/subscribe-<session>.json` count only rises), `pluk sessions` lists
+long-dead sessions or takes visibly longer on every run, or the filesystem
+holding the run dir (tmpfs by default: `$XDG_RUNTIME_DIR/pluk`) fills up.
+`PLUK_LOG_MAX_BYTES` bounds the size of one session's log; nothing else bounds
+how many ended sessions' logs — or per-session stats snapshots — remain, so a
 long-lived host that churns monitored sessions grows the run dir in session
 count forever.
 
@@ -21,20 +23,22 @@ is a rising `logRotationFailures` (see
 
 | Objective | Signal | Target |
 | --- | --- | --- |
-| Bounded run dir | File count and bytes under `<run-dir>/logs/` | Flat once `pluk clean` runs on a retention age |
+| Bounded run dir | File count and bytes under `<run-dir>/logs/` and `<run-dir>/stats/` | Flat once `pluk clean` runs on a retention age |
 | Cheap session listing | `pluk sessions --active` runtime | Does not read ended sessions' logs, so it stays fast however many stale logs remain |
 | No live-session loss | Logs of sessions alive in tmux | Never pruned, whatever their age |
 
 ## Triage
 
-1. Confirm the growth is ended sessions' logs, not one live session's log:
+1. Confirm the growth is ended sessions' files, not one live session's log:
    ```sh
    ls "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/logs" | wc -l
    du -sh "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/logs"
+   ls "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/stats" | wc -l
    ```
    A single huge file is a rotation problem
    ([session-monitoring-failure.md](session-monitoring-failure.md)); many
-   stale files is this runbook.
+   stale files — session logs or per-session stats snapshots — is this
+   runbook.
 2. Check which sessions are still alive before pruning anything:
    ```sh
    pluk sessions --active
@@ -45,10 +49,12 @@ is a rising `logRotationFailures` (see
    ```sh
    pluk clean --older-than=<days> --dry-run
    ```
-   A log is selected only when its session no longer exists in tmux **and**
-   the log's mtime is at least `<days>` days old. With tmux itself down every
-   session counts as ended; the mtime guard is what keeps such a run from
-   touching anything recent.
+   A file is selected only when its session no longer exists in tmux **and**
+   the file's mtime is at least `<days>` days old. In `stats/` only the
+   per-session snapshots (`watch-<session>.json`, `subscribe-<session>.json`)
+   are candidates; the shared per-command snapshots are replaced in place and
+   never removed. With tmux itself down every session counts as ended; the
+   mtime guard is what keeps such a run from touching anything recent.
 
 ## Recovery
 
@@ -56,7 +62,7 @@ is a rising `logRotationFailures` (see
    ```sh
    pluk clean --older-than=7            # or --older-than=<days> --json from a scheduler
    ```
-   Exit 0 means every selected log was removed; exit 1 means some could not
+   Exit 0 means every selected file was removed; exit 1 means some could not
    be removed (each is named on stderr; `--json` reports its errno code) —
    inspect those paths, then re-run. `--json` prints `{runDir, olderThanDays,
    dryRun, pruned, kept, failures}` for schedulers.
@@ -64,7 +70,7 @@ is a rising `logRotationFailures` (see
    schedule `pluk clean` (cron, systemd timer, or a container entrypoint
    loop), or pass `--older-than=<days>` directly:
    ```sh
-   # cron: prune ended sessions' logs older than 7 days, hourly
+   # cron: prune ended sessions' logs and stats snapshots older than 7 days, hourly
    0 * * * * PLUK_RUN_DIR=/var/run/pluk pluk clean --older-than=7
    ```
 3. Confirm the run dir stops growing and `pluk sessions` is fast again.
@@ -76,13 +82,19 @@ is a rising `logRotationFailures` (see
 | Log count rises, never falls | No retention configured | Schedule `pluk clean` with `--older-than` or `PLUK_LOG_RETENTION_DAYS` |
 | `pluk sessions` slow, buries live sessions | Every invocation reads every stale log in full | Use `pluk sessions --active`; prune with `pluk clean` |
 | New session logging breaks; `logRotationFailures` rises | Run dir filesystem full (tmpfs default) | Free space with `pluk clean`, then see [session-monitoring-failure.md](session-monitoring-failure.md) |
-| `stats/` files | Not this runbook | Bounded by design: one snapshot file per command, atomically replaced |
+| `stats/` per-session files (`watch-<session>.json`, `subscribe-<session>.json`) rise, never fall | Ended sessions' snapshots are never removed otherwise | Schedule `pluk clean` with `--older-than` or `PLUK_LOG_RETENTION_DAYS`, exactly as for logs |
+| Shared `stats/<command>.json` files | Not this runbook | Bounded by design: one snapshot file per command, atomically replaced |
 
 ## Notes
 
-- `pluk clean` never removes the log of a session still alive in tmux, however
-  old its mtime is, and never follows or unlinks a symlink planted over a log
-  name (`lstat`, not `stat`).
+- `pluk clean` never removes the log or per-session stats snapshot of a
+  session still alive in tmux, however old its mtime is, and never follows or
+  unlinks a symlink planted over a swept file name (`lstat`, not `stat`).
+- The per-session stats snapshots (`stats/watch-<session>.json`,
+  `stats/subscribe-<session>.json`, one per session-attributed watcher or
+  subscriber) are swept under the same two guards as the logs; the shared
+  `stats/<command>.json` snapshots are atomically replaced in place and are
+  never removed.
 - `PLUK_LOG_RETENTION_DAYS` is read by `pluk clean` in the shell that runs it;
   `pluk attach` does not forward it to the pipe-pane watcher.
 - `pluk clean` with no age available (`--older-than` absent and

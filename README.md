@@ -92,8 +92,9 @@ After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 
 Session logs stay in the run dir after a session ends, so on a long-lived
 host the listing eventually includes long-dead sessions. `pluk sessions
 --active` lists only sessions still alive in tmux (without reading the stale
-logs), and `pluk clean --older-than=<days>` prunes ended sessions' logs on a
-retention age — see [Run dir growth](runbooks/run-dir-growth.md).
+logs), and `pluk clean --older-than=<days>` prunes ended sessions' logs and
+per-session stats snapshots on a retention age — see [Run dir
+growth](runbooks/run-dir-growth.md).
 
 ## Reference: commands, integration, and event formats
 
@@ -145,7 +146,7 @@ tmux attach -t my-agent
 | `PLUK_LOG_MAX_BYTES` | `10485760` (10 MiB) | Positive integer byte cap for a session's event log: once exceeded, the log is trimmed to the newest lines that fit under it |
 | `PLUK_LOG_FORMAT` | `text` | Set exactly `json` for one `{"ts":"...","level":"info","message":"..."}` JSON object per pluk stderr diagnostic (`ts` is ISO 8601 wall-clock time, so a redirected log can be aligned with an incident timeline); other values retain human-readable text. `--diagnostics` health summaries are always JSON and unaffected by this variable |
 | `PLUK_LOG_KEEP_LINES` | `5000` | Positive integer; keep up to this many trailing lines across rotation, within the `PLUK_LOG_MAX_BYTES` cap |
-| `PLUK_LOG_RETENTION_DAYS` | *(unset)* | Positive integer; default retention age in days for `pluk clean`, which prunes the event log of a session that no longer exists in tmux once the log's mtime is at least this old. Unset or invalid keeps retention off (`pluk clean` then requires `--older-than`) |
+| `PLUK_LOG_RETENTION_DAYS` | *(unset)* | Positive integer; default retention age in days for `pluk clean`, which prunes the event log and per-session stats snapshot of a session that no longer exists in tmux once the file's mtime is at least this old. Unset or invalid keeps retention off (`pluk clean` then requires `--older-than`) |
 | `PLUK_RATIONGUARD_BIN` | *(unset)* | Rationguard command for `pluk attach --rationguard` when it is not on `PATH`; same as `--rationguard-bin` |
 | `NO_COLOR` | *(unset)* | When set, `pluk --help`, `pluk sessions`, `pluk patterns` and all stderr diagnostics are written without ANSI colour codes even on a TTY (colour is already off when the stream is not a TTY) |
 
@@ -164,7 +165,7 @@ tmux attach -t my-agent
 | `pluk subscribe <session>` | Tail a pluk JSONL log (like `tail -f`) |
 | `pluk watch <session>` | Classify stdin line-by-line |
 | `pluk send <session> --text="..." --enter` | Send text to a tmux session |
-| `pluk clean --older-than=<days>` | Prune the event logs of ended sessions older than the retention age (a session still alive in tmux is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
+| `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive in tmux is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
 | `pluk patterns --cli=claude` | Show loaded patterns for a CLI |
 | `pluk version` | Print the installed version |
 | `pluk <command> --help` / `-h` | Show usage (works after any subcommand) |
@@ -207,9 +208,9 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
 | `sessions` | `--json` | Print the session list as JSON instead of a table; exits 1 (with `[]` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
 | `sessions` | `--active` | List only sessions whose tmux session still exists; ended sessions' logs are skipped without being read, so the listing stays cheap on a run dir that has accumulated stale logs |
-| `clean` | `--older-than=<days>` | Positive integer retention age: a session log is pruned only when its session no longer exists in tmux **and** the log's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
-| `clean` | `--dry-run` | Report which logs a real run would prune, and the kept count, without deleting anything |
-| `clean` | `--json` | Print the prune result as JSON (`runDir`, `olderThanDays`, `dryRun`, `pruned` paths, `kept`, `failures`) instead of a summary line; exit 1 when any log could not be removed |
+| `clean` | `--older-than=<days>` | Positive integer retention age: a session's log and per-session stats snapshots (`stats/watch-<session>.json`, `stats/subscribe-<session>.json`) are pruned only when the session no longer exists in tmux **and** the file's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
+| `clean` | `--dry-run` | Report which files a real run would prune, and the kept count, without deleting anything |
+| `clean` | `--json` | Print the prune result as JSON (`runDir`, `olderThanDays`, `dryRun`, `pruned` paths, `kept`, `failures`) instead of a summary line; exit 1 when any file could not be removed |
 
 ### Health diagnostics (`watch`, `subscribe`)
 
@@ -332,9 +333,10 @@ snapshot's `session` field and filename are its attribution, like
 0700 directories and 0600 files, replace complete JSON atomically, and retain
 one file per command plus one per attributed watcher or subscriber. Files
 remain after exit; check `updated_at` for freshness.
-The `stats/` snapshots are bounded to one file per command, but session logs
-accumulate with every ended session; `pluk clean` is the retention mechanism
-for those (see [run-dir-growth.md](runbooks/run-dir-growth.md)).
+The shared `stats/` snapshots are bounded to one file per command, but the
+per-session snapshots and session logs accumulate with every ended session;
+`pluk clean` is the retention mechanism for both (see
+[run-dir-growth.md](runbooks/run-dir-growth.md)).
 Sessionless or unsafe-session watches skip filesystem snapshots. Writes are
 best effort: an unsafe or unwritable run directory never interrupts events or
 sending. Nothing is sent to an external backend.
