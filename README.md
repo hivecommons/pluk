@@ -43,6 +43,8 @@ This does three things:
 2. Attaches pluk via `tmux pipe-pane` to classify all terminal output, including start-up output
 3. Starts `claude` inside it
 
+> **Note:** For step 2, `pluk attach` resolves the watcher binary it puts on the pipe-pane in three steps: a `pluk` (or `pluk-classify`) already on `PATH`; else `npx --yes @hivecommons/pluk@<version>` pinned to the running release — the probe may download the package from the npm registry, so on a stalled network attach pauses for up to 60 seconds before continuing; else the pipe-pane is skipped with a warning and the session runs without event capture (see [runbooks/attach-failure.md](runbooks/attach-failure.md)). A watcher running via npx keeps running the release that performed the attach until the session is re-attached, which matters during rollbacks — see [runbooks/release-rollback.md](runbooks/release-rollback.md).
+
 To also wire up rationguard for real-time excuse detection (requires rationguard to be installed; see [Install](#install)):
 
 ```bash
