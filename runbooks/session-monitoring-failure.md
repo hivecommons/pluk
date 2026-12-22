@@ -160,8 +160,12 @@ rises.
    re-attach (`pluk patterns --patterns-dir=<dir>` checks the set).
    `logRotationFailures`
    above 0 means the session log could not be rotated (often an unwritable
-   `logs/<session>.jsonl`) and keeps growing past `PLUK_LOG_MAX_BYTES`; fix its
-   ownership and mode (`0600`, owned by you) and re-attach. `statsWriteFailures`
+   `logs/<session>.jsonl`, sometimes one that can no longer be read back —
+   unreadable mode, or a size past Node's single-read buffer limit from a
+   `PLUK_LOG_MAX_BYTES` set too high) and keeps growing past
+   `PLUK_LOG_MAX_BYTES`; fix its ownership and mode (`0600`, owned by you),
+   or lower `PLUK_LOG_MAX_BYTES` below that read limit, and re-attach.
+   `statsWriteFailures`
    (in `--diagnostics` output, and in the file once writes recover) above 0 means
    the watcher is alive but could not write this file, so a stale file does not
    prove it died; check the run dir is writable. Concurrent watchers on one
@@ -210,8 +214,15 @@ rises.
      keeps the shared file fresh. On the fallback the column can only prove
      that *some* watcher in the run dir is alive (see the Publisher
      attribution row).
-   - A missing row means the session was never attached under this run dir;
-     check for a different `--run-dir` / `PLUK_RUN_DIR` on either side.
+   - `MONITORING` reading `capture` is a healthy capture-mode watcher: tmux
+     is alive, no pipe-pane is open (capture mode polls `tmux capture-pane`
+     instead), and the session's own snapshot is fresh. A session run only
+     with `pluk watch --capture` has no `logs/<session>.jsonl`, so its row is
+     built from that snapshot — `no events`, 0 events, the snapshot's
+     `updated_at` as LAST ACTIVITY.
+   - A missing row means the session was never attached or watched under
+     this run dir; check for a different `--run-dir` / `PLUK_RUN_DIR` on
+     either side.
    - Exit 1 with a `cannot read logs dir` warning means the run dir itself is
      unreadable; see [run-dir-refused.md](run-dir-refused.md). Exit 0 with
      "No active pluk sessions found." really does mean nothing is monitored.

@@ -115,29 +115,21 @@ test('every stats/subscribe.json key is named in the session-monitoring runbook'
   t.after(() => child.kill('SIGKILL'));
   const file = join(dir, 'stats', 'subscribe.json');
   const attributedFile = join(dir, 'stats', 'subscribe-runbook-check.json');
-  // writeLocalStats renames the shared snapshot into place just before the
-  // per-session twin, so the shared file can be read alone for a moment:
-  // poll for both files instead of reading the twin the instant the shared
-  // one parses.
   let snapshot;
   let attributed;
-  for (let i = 0; i < 400 && (!snapshot || !attributed); i++) {
-    if (!snapshot) {
-      try {
-        snapshot = JSON.parse(readFileSync(file, 'utf8'));
-      } catch { /* not written yet */ }
-    }
-    if (!attributed) {
-      try {
-        attributed = JSON.parse(readFileSync(attributedFile, 'utf8'));
-      } catch { /* not written yet */ }
-    }
-    if (!snapshot || !attributed) {
+  // writeLocalStats renames the shared file into place before the twin, so
+  // poll until both are readable: on a slow runner the twin can land after
+  // the shared file is already visible.
+  for (let i = 0; i < 400 && !(snapshot && attributed); i++) {
+    try {
+      snapshot = JSON.parse(readFileSync(file, 'utf8'));
+      attributed = JSON.parse(readFileSync(attributedFile, 'utf8'));
+    } catch {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
   assert.ok(snapshot, 'pluk subscribe did not write stats/subscribe.json');
-  assert.ok(attributed, `pluk subscribe did not write ${attributedFile}`);
+  assert.ok(attributed, 'pluk subscribe did not write stats/subscribe-runbook-check.json');
   assert.equal(attributed.session, 'runbook-check');
   const doc = read('session-monitoring-failure.md');
   const missing = [...Object.keys(snapshot), ...Object.keys(attributed)]

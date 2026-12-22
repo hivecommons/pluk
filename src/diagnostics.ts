@@ -34,7 +34,11 @@ export const MAX_INTERVAL_MS = 2 ** 31 - 1;
  * tell a quiet session from one that is repeatedly failing or discarding
  * input. The line names only fixed counter categories, the command, and a
  * wall-clock `ts` for timeline correlation; no session name, raw output or
- * other user-provided value is included, and nothing is sent anywhere. A
+ * other user-provided value is included, and nothing is sent anywhere. The
+ * line also carries the reporting process's `pid` — not user-provided, and
+ * already published in the stats snapshots (`writeLocalStats`) — so health
+ * lines from several pluk processes sharing one redirected stderr stream can
+ * be attributed and joined with `stats/<command>-<session>.json` (#694). A
  * counter value may itself be a record whose keys are a fixed set (watch's
  * `patternMatches`, one entry per detector), which keeps the line bounded
  * the same way the flat counters do.
@@ -47,7 +51,7 @@ export const MAX_INTERVAL_MS = 2 ** 31 - 1;
  * are capped at MAX_INTERVAL_MS.
  */
 export function startDiagnostics(
-  command: 'watch' | 'subscribe',
+  command: 'watch' | 'subscribe' | 'classify',
   snapshot: () => Record<string, unknown>,
   flag: string | undefined,
   write: (line: string) => void = line => process.stderr.write(line + '\n'),
@@ -63,6 +67,7 @@ export function startDiagnostics(
       write(JSON.stringify({
         pluk_diagnostics: 1,
         command,
+        pid: process.pid,
         ts: diagnosticsTimestamp(),
         uptime_s: Math.round((Date.now() - startedAt) / 1000),
         final,
