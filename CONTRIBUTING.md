@@ -33,6 +33,23 @@ npm test
 
 On Node 22 or newer, `npm test` also enforces the project coverage thresholds (lines 99, branches 96, functions 98) over `dist/` and `scripts/`, exactly as CI does; `npm run test:coverage` is an explicit alias for the same check.
 
+The tests are plain `node:test` files in `test/` that import the built output from `dist/`, so iterating on one file does not require the whole `npm test` (rebuild, every test file, coverage gate). After a build, run just the file you are working on:
+
+```sh
+npm run build && node --test test/patterns-semantics.test.js
+```
+
+`node --test` accepts multiple files, so a subset works the same way. To run the whole suite without the coverage thresholds, use `node scripts/run-tests.mjs --no-coverage` — the same escape hatch the mutation run uses so a result is decided by assertions, not a coverage dip. Run plain `npm test` before opening a PR; it is the exact build + full suite + coverage gate that CI runs.
+
+### Mutation testing
+
+`npm run test:mutation` (`stryker run`, configured by `stryker.config.json`) runs the mutation suite locally. Two things to know before you start it:
+
+- **A local run is unsharded.** It mutates all of `src/**/*.ts` in one process with `coverageAnalysis: "off"`, so the whole test suite replays per mutant. The nightly [Mutation workflow](.github/workflows/mutation.yml) shards per source file for exactly this reason, and its shards take 40-95 minutes each — expect a full local run to cost roughly the shards' combined time (hours), not one shard's. To measure only what you touched, pass the same flag the workflow uses, e.g. `npx stryker run --mutate src/patterns.ts` (a `file:start-end` line range also works, as with the `mutation-shard-cut` shards).
+- **The score is advisory, not a gate.** `thresholds.break` is null (`high` 80, `low` 60), so no score fails the run — the same posture as the nightly workflow. The clear-text reporter prints the score table to the terminal; the JSON report lands in `reports/mutation/mutation.json` (`reports/` is gitignored).
+
+Local runs are incremental: results are cached in `reports/stryker-incremental.json` and the next run re-measures only mutants whose code changed, which makes a scoped re-run after an edit much cheaper. The nightly workflow passes `--force` to bypass the cache and measure fresh; a local run without it reuses the cache.
+
 ## Making changes
 
 - Keep changes focused and add tests for behavior changes.
@@ -68,7 +85,7 @@ Pattern sets are the easiest way to start contributing to pluk. To report a misc
 
 1. Copy `patterns/<cli>.patterns` into a scratch directory and change it there. Pipe real terminal output through `pluk watch <session> --cli=<cli> --patterns-dir=<dir>` until it produces the events you expect. See [Pattern File Format](README.md#pattern-file-format) for the keys.
 2. Copy the change into `patterns/<cli>.patterns` **and** into that CLI's inline constant in `src/patterns.ts`. Both must stay identical. The test "inline builtin patterns match the bundled pattern files field-for-field" in `test/patterns.test.js` fails if they differ.
-3. Add a test in `test/patterns-semantics.test.js` that feeds the real terminal lines to the classifier and asserts which event comes out.
+3. Add a test in `test/patterns-semantics.test.js` that feeds the real terminal lines to the classifier and asserts which event comes out. While iterating, `npm run build && node --test test/patterns-semantics.test.js` runs just that file instead of the whole suite (see [Local development](#local-development)).
 
 ### Adding a new CLI
 
@@ -91,8 +108,31 @@ PR #225, which added `omp`, is a complete worked example.
 
 1. Branch from `main`.
 2. Make the change with tests or documentation updates as appropriate.
-3. Run `npm test` locally.
+3. Run `npm test` locally (see [Local development](#local-development) for running a single test file while iterating).
 4. Open a PR that explains the user-visible change and links any issue it fixes.
+
+## Releases
+
+Releases are cut from `main` by a release-preparation PR; the pipeline after
+merge is automated:
+
+1. Roll every fragment in `changelog.d/` into a new `## <version> - <date>`
+   section of `CHANGELOG.md` and delete the rolled fragments (the 0.13.0
+   preparation PR, #605, is a worked example).
+2. Bump `version` in `package.json` (and `package-lock.json`).
+3. **Consumers to notify:** when the release changes send or attach behavior,
+   open an issue in every repository that bundles `@hivecommons/pluk` as an
+   npm dependency — currently
+   [rationguard](https://github.com/hivecommons/rationguard) — naming the
+   release and the behavior change, so the consumer can bump its dependency
+   and retest. Update this list when a repository starts or stops bundling
+   pluk.
+4. On merge, `auto-release.yml` tags the new version and dispatches
+   `publish.yml`, which re-tests one leg, smoke-tests the tarball and
+   publishes to npm.
+
+A version bump whose `CHANGELOG.md` section is empty does not tag;
+`auto-release.yml` opens an issue when that happens (#611).
 
 ## Operations
 
