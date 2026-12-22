@@ -1,0 +1,1 @@
+- CONTRIBUTING.md now documents how to run the locally built CLI — `node dist/cli.js <command>` for one-off subcommands and `npm link` for an end-to-end `pluk attach` — so contributor workflows such as pattern-set iteration exercise the checkout's `dist/` build instead of the released npm package (#673).
