@@ -227,3 +227,70 @@ test('the prose-list matcher rejects a line that omits a CLI', () => {
   assert.equal(proseNames('Built-in sets for newclix', 'newcli'), false, 'an unmapped CLI name inside another word must not count');
   assert.ok(proseNames('Built-in sets for newcli', 'newcli'), 'an unmapped CLI matches under its own name');
 });
+
+// --- Bug report form dropdowns ------------------------------------------------
+//
+// The bug report form routes reports by CLI and by command, so its two
+// dropdowns must track the shipped surface. Both drifted when 0.12.0 landed:
+// `bob` shipped as a bundled pattern set (#400) and `clean` as a dispatched
+// command without the form following, which forced users filing those bugs
+// into "custom pattern set" / "other" and lost the structured routing the
+// form exists to provide (#678). Pin the form to patterns/ and the cli.ts
+// dispatch switch here, the same way the README rows above are pinned.
+
+const bugReportForm = readFileSync(join(repoRoot, '.github', 'ISSUE_TEMPLATE', 'bug_report.yml'), 'utf-8');
+const cliSource = readFileSync(join(repoRoot, 'src', 'cli.ts'), 'utf-8');
+
+// Options of the dropdown with the given id in bug_report.yml. In a dropdown
+// block, 8-space-indented `- ` lines only appear under `options:`, so every
+// one between the block header and the next block is an option.
+function dropdownOptions(text, id) {
+  const lines = text.split('\n');
+  const start = lines.findIndex((l, i) => l === '  - type: dropdown' && lines[i + 1] === `    id: ${id}`);
+  assert.ok(start !== -1, `bug_report.yml should still have a dropdown with id ${id}`);
+  const options = [];
+  for (const line of lines.slice(start + 2)) {
+    if (/^  - type: /.test(line)) break;
+    const m = line.match(/^        - (.+)$/);
+    if (m) options.push(m[1]);
+  }
+  assert.ok(options.length > 0, `bug_report.yml dropdown "${id}" should list at least one option`);
+  return options;
+}
+
+test('bug report form CLI dropdown offers exactly the bundled CLIs', () => {
+  // A plain single-word option names a CLI; the two qualified catch-alls
+  // ("custom pattern set (`--patterns-dir`)" and "not applicable") do not.
+  const formClis = dropdownOptions(bugReportForm, 'cli').filter((o) => /^[a-z0-9-]+$/.test(o));
+  assert.deepEqual(
+    formClis.sort(),
+    bundled,
+    'the Agent CLI dropdown should list exactly the bundled pattern-set CLIs ' +
+      '(plus the "custom pattern set" and "not applicable" catch-alls)',
+  );
+});
+
+// Commands main() dispatches in src/cli.ts. Case labels that are aliases of
+// another command (`ls` shares cmdSessions, `classify` shares cmdWatch) are
+// mapped to the command users know; add an entry when a new alias lands.
+const COMMAND_ALIASES = { ls: 'sessions', classify: 'watch' };
+
+function dispatchedCommands(source) {
+  const m = source.match(/switch \(command\) \{([\s\S]*?)\n    \}/);
+  assert.ok(m, 'src/cli.ts should still dispatch commands through a switch (command)');
+  const labels = [...m[1].matchAll(/case '([a-z0-9-]+)':/g)].map((c) => c[1]);
+  assert.ok(labels.length > 0, 'the cli.ts dispatch switch should declare at least one case');
+  return [...new Set(labels.map((l) => COMMAND_ALIASES[l] ?? l))].sort();
+}
+
+test('bug report form Command dropdown offers every command cli.ts dispatches', sourceText, () => {
+  const options = dropdownOptions(bugReportForm, 'command');
+  const dispatched = dispatchedCommands(cliSource);
+  for (const command of dispatched) {
+    assert.ok(options.includes(command), `bug_report.yml Command dropdown should offer "${command}"`);
+  }
+  // "library API (...)" and "other" are catch-alls, not commands, so every
+  // plain single-word option should be a command pluk actually dispatches.
+  const plain = options.filter((o) => /^[a-z0-9-]+$/.test(o) && o !== 'other');
+  assert.deepEqual(plain.sort(), dispatched, 'every plain Command option should be a command cli.ts dispatches');
+});
