@@ -251,3 +251,17 @@ test('the session-monitoring Objectives section states a capture-health objectiv
   assert.ok(/stall-after[\s\S]*capture-health|capture-health[\s\S]*stall-after/.test(section),
     'the --stall-after paragraph does not say it enforces the capture-health objective');
 });
+
+// A detached pipe-pane leaves a stream-mode watcher healthy on every other
+// objective while no input can ever reach it (#695): the pipe state must be
+// stated as an objective in the signal `pluk sessions` already reports
+// (`no-pipe`), and the --stall-after paragraph must say it is enforced there
+// too.
+test('the session-monitoring Objectives section states a pipe-installed objective', () => {
+  const doc = read('session-monitoring-failure.md');
+  const section = doc.slice(doc.indexOf('## Objectives'), doc.indexOf('## Triage'));
+  assert.ok(/pipe installed/i.test(section), 'the Objectives table has no pipe-installed row');
+  assert.ok(section.includes('`#{pane_pipe}`'), 'the pipe-installed objective does not name the pane_pipe signal');
+  assert.ok(/stall-after[\s\S]*pipe-installed|pipe-installed[\s\S]*stall-after/.test(section),
+    'the --stall-after paragraph does not say it enforces the pipe-installed objective');
+});
