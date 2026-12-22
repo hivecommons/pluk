@@ -287,8 +287,11 @@ snapshot, so a sibling watcher sharing the run dir cannot mask a dead
 publisher. It includes the existing health counters plus `patternMatches` and
 `classifierMisses`, and `logRotations` / `logRotationFailures`: in-place
 session log rotations done, and rotation attempts that threw (for example an
-unwritable log). Failures stay off stderr, so a rising `logRotationFailures`
-is the only sign that the log is no longer bounded by `PLUK_LOG_MAX_BYTES`
+unwritable or unreadable log, or one past Node's single-read buffer limit —
+a `PLUK_LOG_MAX_BYTES` above that limit keeps the log growing while every
+rotation check fails the same way). Failures stay off stderr, so a rising
+`logRotationFailures` is the only sign that the log is no longer bounded by
+`PLUK_LOG_MAX_BYTES`
 (`pluk subscribe --stall-after=<secs>` treats exactly that rise as a dead
 publisher and exits 1).
 `statsWriteFailures` counts failed writes of this file itself (for example an

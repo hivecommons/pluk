@@ -373,7 +373,9 @@ function cmdWatch(args: string[]): void {
       const logFile = join(runDir, 'logs', `${session}.jsonl`);
       // A failed rotation stays off stderr (pipe-pane must not get noisy), so
       // count it here: an unwritable log would otherwise grow without bound
-      // with nothing in the snapshot to show it.
+      // with nothing in the snapshot to show it. rotateLogFileIfNeeded also
+      // rethrows stat/read failures other than ENOENT (an unreadable log, or
+      // one past Node's read-buffer limit), so those count too (#693).
       let logRotations = 0;
       let logRotationFailures = 0;
       // A failed stats write is swallowed too, so count it: otherwise a healthy
