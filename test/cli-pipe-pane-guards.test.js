@@ -195,6 +195,31 @@ test('watch --diagnostics writes a final watch summary to stderr only', async ()
   assert.ok(!('session' in final), 'summary must not name the session');
 });
 
+// #653: the session-less classify pipe (`pluk watch` with no session
+// positional, the `pluk-classify` bin) must label its health lines
+// `command: "classify"` — the same name its stats/classify.json snapshot
+// carries (#643). A line saying "watch" attributes the pipe's health to a
+// watcher that does not exist and can mask a dead watcher's silence when a
+// redirected stderr stream is aligned to an incident timeline (#606).
+test('session-less watch --diagnostics labels its final summary command classify', async () => {
+  const dir = makeRunDir();
+  const child = spawnCli(['watch', '--cli=claude', '--diagnostics', `--run-dir=${dir}`]);
+  let stderr = '';
+  child.stderr.on('data', d => { stderr += d; });
+
+  child.stdin.write('esc to interrupt\n');
+  child.stdin.end();
+
+  const { code } = await onExit(child);
+  assert.equal(code, 0);
+
+  const diags = diagnosticsLines(stderr);
+  assert.equal(diags.length, 1, `expected one final summary, got: ${stderr}`);
+  const [final] = diags;
+  assert.equal(final.command, 'classify', 'the session-less pipe must not label itself watch');
+  assert.equal(final.final, true);
+});
+
 // --- 2. --diagnostics wiring: subscribe --------------------------------------------
 
 test('subscribe --diagnostics=<seconds> emits periodic ticks and a final summary on SIGINT', async () => {
