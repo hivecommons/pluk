@@ -454,10 +454,33 @@ The JSONL event stream is pluk's stable telemetry surface. `pluk watch` and `plu
 | `data` | object | String-to-string map with event-specific details |
 
 ```json
-{"v":1,"ts":"2026-01-01T00:00:00.000Z","seq":1,"pid":4242,"session":"my-agent","pane":"my-agent","source":"pluk","type":"state_change","data":{"to":"idle"}}
+{"v":1,"ts":"2026-01-01T00:00:00.000Z","seq":1,"pid":4242,"session":"my-agent","pane":"my-agent","source":"pluk","type":"state_change","data":{"from":"working","to":"idle","cli":"claude"}}
 ```
 
 Existing fields and event types are not renamed or removed within a schema version; new event types and new `data` keys may be added, so consumers should ignore what they do not recognise. Counting events per `type` yields metrics such as classifier hits.
+
+### Per-event-type `data` keys
+
+Every `data` value is a string (an empty string when the classifier could not extract a value, e.g. `resets_at` with no recognizable reset time, `duration_ms` with no duration on the line, or `from` on `model_changed`). The keys each event type carries are:
+
+| Type | `data` keys |
+|------|-------------|
+| `raw_output` | `line` |
+| `state_change` | `from`, `to`, `cli` |
+| `rate_limit` | `cli`, `message`, `resets_at` |
+| `login_required` | `cli`, `prompt` |
+| `trust_dialog` | `prompt`, `auto_approved` |
+| `bypass_permissions` | `prompt`, `auto_approved` |
+| `tool_call_started` | `tool`, `input_preview` |
+| `tool_call_completed` | `tool`, `duration_ms` |
+| `error` | `message`, `severity` |
+| `model_changed` | `from`, `to` |
+| `session_ended` | `cli` |
+| `command_received` | `text`, `sender` |
+
+`cli` names the CLI whose pattern set classified the line (present whenever a pattern set is loaded, which is always for bundled and `--patterns-dir` sets). `auto_approved` is `'false'` until an approval is auto-granted. `tool_call_started.input_preview` is the ANSI-stripped line truncated to 120 graphemes. `command_received` is reserved for `pluk send` telemetry and not currently emitted, so no live event carries its keys.
+
+`test/event-schema-docs.test.js` pins this table against the payloads `src/classifier.ts` actually emits, so a new event type or `data` key cannot ship without its payload being documented.
 
 ## Send Command
 
