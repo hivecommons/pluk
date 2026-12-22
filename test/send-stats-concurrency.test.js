@@ -93,6 +93,44 @@ test('a lock path that cannot be created or seen yields an unlocked handle', t =
   assert.equal(lock.held, false);
 });
 
+// #658: a give-up is a supported state (asserted above at the lock seam), so
+// the totals update that then runs unserialized must be distinguishable from a
+// locked one — a snapshot written without mutual exclusion reads identically
+// to a correct one, silently restoring the #613 undercount.
+test('a lock give-up is counted as lockGiveups and warned on stderr instead of passing silently', t => {
+  const dir = scratch(t);
+  mkdirSync(join(dir, 'stats'), { recursive: true });
+  // A dangling symlink where the lock would be: the claim fails with nothing
+  // to wait for, so acquisition gives up at once.
+  symlinkSync(join(dir, 'nowhere'), join(dir, 'stats', '.send-lock'));
+  const warnings = [];
+  const originalError = console.error;
+  console.error = (line) => { warnings.push(String(line)); };
+  try {
+    sendOnce(dir, true);
+  } finally {
+    console.error = originalError;
+  }
+  const snap = snapshot(dir);
+  // The update still runs (the counters are advisory), but visibly marked.
+  assert.equal(snap.sendAttemptsTotal, 1);
+  assert.equal(snap.sendFailuresTotal, 1);
+  assert.equal(snap.statsWriteFailures, 0, 'the snapshot write itself succeeded');
+  assert.equal(snap.lockGiveups, 1, 'the unserialized update is counted');
+  assert.ok(
+    warnings.some(w => w.includes('could not acquire the stats lock')),
+    `no stats-lock warning on stderr: ${warnings.join('\\n')}`,
+  );
+  // The next locked update in the same process carries the count, like
+  // statsWriteFailures does.
+  rmSync(join(dir, 'stats', '.send-lock'));
+  sendOnce(dir, false);
+  const next = snapshot(dir);
+  assert.equal(next.lockGiveups, 1);
+  assert.equal(next.sendAttemptsTotal, 2);
+  assert.equal(next.sendFailuresTotal, 1);
+});
+
 test('two interleaved writers lose no attempt and no failure', async t => {
   const dir = scratch(t);
   // Writer B: a real second process, booted and parked on the `go` file.

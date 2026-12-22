@@ -22,6 +22,7 @@ emits. A breach means open this runbook.
 | Transport health over time | `sendFailuresTotal` in `<run-dir>/stats/send.json` | Flat over any period |
 | Totals continuity | `sendTotalsReset` in `<run-dir>/stats/send.json` | Absent; when present, the totals restarted from 0 because the previous snapshot existed but could not be read |
 | Snapshot writability | `statsWriteFailures` in `<run-dir>/stats/send.json`, plus a `could not write stats/send.json` warning on the sending process's stderr | 0; above 0 (or a warning printed), the snapshot is stale — a stale `updated_at` means the write path failed, not that no sends occurred |
+| Totals serialization | `lockGiveups` in `<run-dir>/stats/send.json`, plus a `could not acquire the stats lock` warning on the sending process's stderr | 0; above 0 (or a warning printed), at least one totals update ran without the stats lock, so the totals are a lower bound for that window — overlapping sends may have been dropped from them |
 
 `<run-dir>` is the run dir the failing command itself selects: `pluk send`
 resolves it from `--run-dir=<path>`, else `PLUK_RUN_DIR`, else the default
@@ -39,7 +40,12 @@ read-modify-write is serialized by a short-lived lock in `stats/`, so
 concurrent sends (a rationguard rebuttal racing a manual `pluk send`, or
 attach typing its launch keys) each add to the totals and none is lost; a
 holder that crashed mid-update can delay the next snapshot by at most a few
-seconds before the lock is reclaimed. Deleting `stats/send.json` restarts the
+seconds before the lock is reclaimed. When acquisition gives up instead — an
+unremovable stale lock, sustained contention, or a stats dir that cannot be
+probed — the update runs without the lock and `lockGiveups` (latest-invocation,
+like `statsWriteFailures`) plus the stderr warning say so: while it is above 0
+the totals are a lower bound again, the same undercount `sendTotalsReset`
+guards against reading as transport health. Deleting `stats/send.json` restarts the
 totals; a snapshot that existed but could not be read or parsed restarts them
 too, and marks that restart with `sendTotalsReset` so a flat `sendFailuresTotal`
 across a reset is not mistaken for transport health.
