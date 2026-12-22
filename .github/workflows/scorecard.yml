@@ -17,3 +17,57 @@ jobs:
   analysis:
     uses: hivecommons/infra/.github/workflows/reusable-scorecard.yml@1416d68a1fd5bd475b96c8ddfcffc8539bfa6b08 # main@2026-09-24
     secrets: inherit
+
+  # The scheduled run is triggered by the Actions bot, so GitHub's own failure
+  # emails have no recipient — the same rationale publish.yml's notify job
+  # records. A failed weekly scan otherwise leaves no durable signal: the
+  # pinned reusable workflow above only runs the analysis and uploads SARIF
+  # (publish_results: false, so no public badge), leaving a red Actions entry
+  # and a code-scanning tab that silently stops updating (#687). Scope to the
+  # schedule: a push to main already emails the pusher, and a manual dispatch
+  # has a human behind it.
+  notify:
+    name: Alert maintainers on failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: analysis
+    if: (cancelled() || failure()) && github.event_name == 'schedule'
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="OpenSSF Scorecard run failed"
+          body="$GITHUB_WORKFLOW failed on $GITHUB_REF_NAME: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/scorecard-failure.md)"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
+  # The recovery half of the notify job (#677): any successful run — the next
+  # Monday schedule, a push to main or a manual dispatch — proves the analysis
+  # pipeline works again, so close the open alert; an open issue always means
+  # the weekly scan is currently down, and the next outage opens a fresh issue
+  # instead of appending to a recovered thread.
+  close-alert:
+    name: Close the failure issue on recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: analysis
+    if: success()
+    permissions:
+      issues: write
+    steps:
+      - name: Close the recovered failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="OpenSSF Scorecard run failed"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: $GITHUB_WORKFLOW succeeded on ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
