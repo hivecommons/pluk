@@ -479,17 +479,23 @@ test('a subscriber snapshot carries statsWriteFailures and counts failed writes'
   const child = spawn(process.execPath, [CLI, 'subscribe', 's', `--run-dir=${dir}`], { stdio: 'ignore' });
   t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
   const file = join(dir, 'stats', 'subscribe.json');
+  const attributedFile = join(dir, 'stats', 'subscribe-s.json');
   let snapshot;
-  for (let i = 0; i < 400 && !snapshot; i++) {
+  let attributed;
+  // writeLocalStats renames the shared file into place before the twin, so
+  // poll until both are readable: on a slow runner the twin can land after
+  // the shared file is already visible.
+  for (let i = 0; i < 400 && !(snapshot && attributed); i++) {
     try {
       snapshot = JSON.parse(readFileSync(file, 'utf8'));
+      attributed = JSON.parse(readFileSync(attributedFile, 'utf8'));
     } catch {
       await new Promise(resolve => setTimeout(resolve, 25));
     }
   }
   assert.ok(snapshot, 'pluk subscribe did not write stats/subscribe.json');
+  assert.ok(attributed, 'pluk subscribe did not write stats/subscribe-s.json');
   assert.equal(snapshot.statsWriteFailures, 0);
-  const attributed = JSON.parse(readFileSync(join(dir, 'stats', 'subscribe-s.json'), 'utf8'));
   assert.equal(attributed.session, 's');
   assert.equal(attributed.command, 'subscribe');
   assert.equal(attributed.pid, child.pid);
