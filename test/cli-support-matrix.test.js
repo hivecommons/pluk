@@ -28,7 +28,7 @@ const attachSource = readFileSync(join(repoRoot, 'src', 'attach.ts'), 'utf-8');
 const readme = readFileSync(join(repoRoot, 'README.md'), 'utf-8');
 
 const sourceText = {
-  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/attach.ts, which Stryker instruments in its sandbox',
+  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/ source text (attach.ts, cli.ts), which Stryker instruments in its sandbox',
 };
 
 // Keys of a `const NAME: Record<string, string> = { key: 'value', ... }`
@@ -226,4 +226,89 @@ test('the prose-list matcher rejects a line that omits a CLI', () => {
   assert.equal(proseNames('Built-in sets for Claudette', 'claude'), false, 'a CLI name inside another word must not count');
   assert.equal(proseNames('Built-in sets for newclix', 'newcli'), false, 'an unmapped CLI name inside another word must not count');
   assert.ok(proseNames('Built-in sets for newcli', 'newcli'), 'an unmapped CLI matches under its own name');
+});
+
+// --- Bug-report form dropdowns ---------------------------------------------
+//
+// The bug report form routes reports by command and by agent CLI, but nothing
+// pinned its dropdowns to the code, so the form kept offering stale lists
+// after `bob` and `clean` shipped (#678): a `--cli=bob` report had to pick
+// "custom pattern set" and a `pluk clean` failure had to pick "other", losing
+// the structured routing the form exists to provide. Pin both lists the same
+// way the README rows above are pinned to the source.
+
+const bugReport = readFileSync(join(repoRoot, '.github', 'ISSUE_TEMPLATE', 'bug_report.yml'), 'utf-8');
+
+// Options of the dropdown with `id: <id>` in bug_report.yml: the `options:`
+// list that follows the id, one `- value` line at a time, ending at the first
+// non-list line (`validations:`).
+function dropdownOptions(text, id) {
+  const at = text.indexOf(`id: ${id}`);
+  assert.ok(at !== -1, `bug_report.yml should declare an input with id ${id}`);
+  const after = text.slice(at);
+  const optionsAt = after.indexOf('options:');
+  assert.ok(optionsAt !== -1, `bug_report.yml input ${id} should be a dropdown with an options list`);
+  const options = [];
+  // .slice(1) drops the remainder of the `options:` line itself.
+  for (const line of after.slice(optionsAt + 'options:'.length).split('\n').slice(1)) {
+    const m = line.match(/^\s*-\s+(.+?)\s*$/);
+    if (!m) break;
+    options.push(m[1]);
+  }
+  assert.ok(options.length > 0, `bug_report.yml dropdown ${id} should list at least one option`);
+  return options;
+}
+
+test('bug report form offers exactly the bundled CLIs, plus the escape hatches', () => {
+  const options = dropdownOptions(bugReport, 'cli');
+  const offered = options.filter((o) => /^[a-z0-9-]+$/.test(o)).sort();
+  assert.deepEqual(
+    offered,
+    bundled,
+    'the Agent CLI dropdown should offer exactly the bundled pattern-set CLIs (patterns/*.patterns)',
+  );
+  assert.ok(
+    options.some((o) => o.includes('custom pattern set')),
+    'the Agent CLI dropdown should keep an option for --patterns-dir sets',
+  );
+  assert.ok(
+    options.includes('not applicable'),
+    'the Agent CLI dropdown should keep a "not applicable" option for reports not tied to a CLI',
+  );
+});
+
+// Command names a user can type that dispatch to a primary command; the form
+// routes them under the primary.
+const COMMAND_ALIASES = {
+  ls: 'sessions',
+  classify: 'watch',
+};
+
+// `version` is dispatched but deliberately not a form option: the form's
+// required "pluk version" input already captures it on every report.
+const FORM_COMMAND_EXCLUSIONS = new Set(['version']);
+
+// Command labels the dispatch switch in src/cli.ts carries.
+function dispatchedCommands(source) {
+  const at = source.indexOf('switch (command)');
+  assert.ok(at !== -1, 'src/cli.ts should still dispatch commands through switch (command)');
+  const end = source.indexOf('default:', at);
+  const body = end === -1 ? source.slice(at) : source.slice(at, end);
+  const commands = [...body.matchAll(/case '([A-Za-z0-9_-]+)':/g)].map((m) => m[1]);
+  assert.ok(commands.length > 0, 'src/cli.ts dispatch switch should declare at least one command');
+  return commands;
+}
+
+const cliSource = readFileSync(join(repoRoot, 'src', 'cli.ts'), 'utf-8');
+
+test('bug report form offers every command the CLI dispatches', sourceText, () => {
+  const options = dropdownOptions(bugReport, 'command');
+  for (const raw of dispatchedCommands(cliSource)) {
+    const command = COMMAND_ALIASES[raw] ?? raw;
+    if (FORM_COMMAND_EXCLUSIONS.has(command)) continue;
+    assert.ok(
+      options.includes(command),
+      `bug_report.yml Command dropdown should offer ${command} (src/cli.ts dispatches it; see #678)`,
+    );
+  }
 });

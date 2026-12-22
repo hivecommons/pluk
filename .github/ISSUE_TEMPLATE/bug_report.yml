@@ -36,6 +36,7 @@ body:
         - subscribe
         - send
         - sessions
+        - clean
         - patterns
         - library API (import from @hivecommons/pluk)
         - other
@@ -53,6 +54,7 @@ body:
         - codex
         - aider
         - omp
+        - bob
         - custom pattern set (`--patterns-dir`)
         - not applicable
     validations:

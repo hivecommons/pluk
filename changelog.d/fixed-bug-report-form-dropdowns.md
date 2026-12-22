@@ -1,0 +1,2 @@
+- The bug report form's dropdowns are current again: the "Agent CLI (`--cli`)" list offers `bob` (bundled since 0.12.0) and the "Command" list offers `clean`, so a `--cli=bob` misclassification or a `pluk clean` failure no longer has to be filed as "custom pattern set" or "other" (#678).
+- `test/cli-support-matrix.test.js` now pins the form's CLI options to the bundled pattern sets and its Command options to the commands `src/cli.ts` dispatches, so the next added CLI or command cannot leave the form behind.
