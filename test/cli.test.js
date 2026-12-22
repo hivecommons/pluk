@@ -184,7 +184,12 @@ test('sessions prints a friendly message when nothing is found', () => {
 });
 
 test('sessions prints resolved run dir when --run-dir is whitespace-only', () => {
-  const { code, stdout } = runCli(['sessions', '--run-dir=  ']);
+  // Isolate the default run dir: other test files start watchers that
+  // register in the shared default dir, which `sessions` now lists.
+  const xdg = mkdtempSync(join(scratch, 'xdg-'));
+  const { code, stdout } = runCli(['sessions', '--run-dir=  '], {
+    env: { XDG_RUNTIME_DIR: xdg, PLUK_RUN_DIR: '' },
+  });
   assert.equal(code, 0);
   assert.match(stdout, /No active pluk sessions found\./);
   // The hint should print the resolved default, not the whitespace value
