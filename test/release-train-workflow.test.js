@@ -22,7 +22,10 @@ const alert = step(workflow, 'Alert that the release train is idle');
 
 // Run the measure step's actual shell in a temp checkout with a changelog.d/
 // of `fragments` fragment files (plus the exempt README.md), a git mock whose
-// latest tag is v0.13.0 dated MOCK_DAYS days ago, and 41 commits since.
+// latest tag is v0.13.0 dated MOCK_DAYS days ago, and 41 commits since. The
+// tag's commit date is a %ct epoch computed here in JS: the mock must not call
+// `date` itself, because the macOS runners' BSD date accepts neither -Is nor
+// -d, and the step's shell runs verbatim on those hosts.
 const runMeasure = ({ days, fragments }) => {
   const cwd = mkdtempSync(join(tmpdir(), 'pluk-release-train-'));
   const output = join(cwd, 'github-output');
@@ -30,11 +33,12 @@ const runMeasure = ({ days, fragments }) => {
   for (let i = 0; i < fragments; i += 1) writeFileSync(join(cwd, 'changelog.d', `fixed-${i}.md`), '- x\n');
   writeFileSync(join(cwd, 'changelog.d', 'README.md'), 'exempt\n');
   writeFileSync(output, '');
+  const tagEpoch = Math.floor((Date.now() - days * 86_400_000) / 1000);
   const result = spawnSync('bash', ['-c', `
     git() {
       case "$1 $2" in
         'tag --list'*) printf 'v0.13.0\\nv0.12.0\\n';;
-        'log -1'*) date -u -Is -d "-${days} days";;
+        'log -1'*) echo ${tagEpoch};;
         'rev-list'*) echo 41;;
         *) echo "unexpected git call: $*" >&2; return 99;;
       esac

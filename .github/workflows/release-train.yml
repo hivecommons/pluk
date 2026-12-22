@@ -50,11 +50,16 @@ jobs:
             echo "::error::No v* tag exists; cannot measure the release train"
             exit 1
           fi
-          tag_date="$(git log -1 --format=%cI "$latest_tag")"
-          days=$(( ( $(date +%s) - $(date -d "$tag_date" +%s) ) / 86400 ))
+          # %ct (committer date, epoch seconds) rather than %cI + `date -d`:
+          # the test runs this step's shell verbatim on the macOS runners,
+          # where BSD date accepts neither -d nor -I shorthands.
+          tag_epoch="$(git log -1 --format=%ct "$latest_tag")"
+          days=$(( ( $(date +%s) - tag_epoch ) / 86400 ))
           # Same notion of a fragment as test/changelog-fragments.test.js:
           # every changelog.d/*.md except the README, directories disallowed.
-          fragments=$(find changelog.d -maxdepth 1 -type f -name '*.md' ! -name 'README.md' | wc -l)
+          # The arithmetic also strips the leading spaces BSD wc -l pads its
+          # counts with, so the output value is a bare integer everywhere.
+          fragments=$(( $(find changelog.d -maxdepth 1 -type f -name '*.md' ! -name 'README.md' | wc -l) ))
           commits="$(git rev-list --count "$latest_tag"..HEAD)"
           if [ "$days" -ge "$DAYS_THRESHOLD" ] || [ "$fragments" -ge "$FRAGMENT_THRESHOLD" ]; then
             idle=true
