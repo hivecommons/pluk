@@ -43,9 +43,13 @@ holder that crashed mid-update can delay the next snapshot by at most a few
 seconds before the lock is reclaimed. When acquisition gives up instead — an
 unremovable stale lock, sustained contention, or a stats dir that cannot be
 probed — the update runs without the lock and `lockGiveups` (latest-invocation,
-like `statsWriteFailures`) plus the stderr warning say so: while it is above 0
-the totals are a lower bound again, the same undercount `sendTotalsReset`
-guards against reading as transport health. Deleting `stats/send.json` restarts the
+like `statsWriteFailures`) plus the stderr warning say so: that update added to
+the totals without mutual exclusion, so sends overlapping it may have been
+dropped and the totals are a lower bound from that point on. A later process
+can write the snapshot with `lockGiveups` 0 — the counter is
+latest-invocation, so a fresh 0 does not undo the undercount; the stderr
+warning is the durable record of the window — the same undercount
+`sendTotalsReset` guards against reading as transport health. Deleting `stats/send.json` restarts the
 totals; a snapshot that existed but could not be read or parsed restarts them
 too, and marks that restart with `sendTotalsReset` so a flat `sendFailuresTotal`
 across a reset is not mistaken for transport health.

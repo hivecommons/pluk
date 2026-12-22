@@ -119,7 +119,7 @@ test('a lock give-up is counted as lockGiveups and warned on stderr instead of p
   assert.equal(snap.lockGiveups, 1, 'the unserialized update is counted');
   assert.ok(
     warnings.some(w => w.includes('could not acquire the stats lock')),
-    `no stats-lock warning on stderr: ${warnings.join('\\n')}`,
+    `no stats-lock warning on stderr: ${warnings.join('\n')}`,
   );
   // The next locked update in the same process carries the count, like
   // statsWriteFailures does.
