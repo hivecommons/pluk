@@ -243,6 +243,9 @@ redirected stderr stream can be aligned with an incident timeline.
 For `subscribe`, `logRotations` counts resumes after an in-place log rotation
 and `rotationGaps` counts the ones where the last delivered line had already
 been rotated away, so lines in between were never delivered.
+`unknownVersionLines` counts events skipped because their `v` is newer than
+this build reads (see [Schema version bumps](#schema-version-bumps)): the
+subscriber warns once on stderr and keeps tailing.
 The same counters are available programmatically via `watch(...).stats()` and
 `Subscriber#stats()`. Library callers of `startDiagnostics` that pass a finite
 period above 2147483.647 seconds (about 24.9 days) have it capped at that value
@@ -297,7 +300,7 @@ in the run dir, so its freshness only proves that *some* subscriber is alive —
 the per-session twin is what lets an operator (or a supervisor script) check
 one subscriber without a live sibling masking a dead one.
 It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
-`logRotations`, `rotationGaps`), so a subscriber started by another process
+`unknownVersionLines`, `logRotations`, `rotationGaps`), so a subscriber started by another process
 can be inspected without restarting it or finding where its stderr goes.
 `statsWriteFailures` counts failed writes of this file itself (for example an
 unwritable run dir), also shown in `subscribe --diagnostics`: when it is above
@@ -481,6 +484,15 @@ Every `data` value is a string (an empty string when the classifier could not ex
 `cli` names the CLI whose pattern set classified the line (present whenever a pattern set is loaded, which is always for bundled and `--patterns-dir` sets). `auto_approved` is `'false'` until an approval is auto-granted. `tool_call_started.input_preview` is the ANSI-stripped line truncated to 120 graphemes. `command_received` is reserved for `pluk send` telemetry and not currently emitted, so no live event carries its keys.
 
 `test/event-schema-docs.test.js` pins this table against the payloads `src/classifier.ts` actually emits, so a new event type or `data` key cannot ship without its payload being documented.
+
+### Schema version bumps
+
+The rules above keep version 1 additive forever. When a change cannot be made additively — a field is renamed, removed or re-typed, an event type is removed, or a `data` value stops being a string — the envelope version `v` increments, and the bump follows this process so consumers such as rationguard can depend on the envelope safely:
+
+1. **Criteria.** `v` increments only for a change that breaks the additive rules above. Anything that can ship additively — a new event type, a new `data` key, a new envelope field older readers can ignore — must ship within the current version. A release that needs `v: 2` answers "why is this not additive?" in its changelog fragment.
+2. **Notification.** The bump is announced before it takes effect: a `changed-` changelog fragment and a semver-major npm release (never a minor), plus a new `schema` event type — added under the additive rules — that the last `v: 1` release emits once at startup, whose `data` carries `from`, `to` and `effective` keys naming the release that will emit the new version, so running consumers see the transition on their own stream. This section is then updated with the new version's rules.
+3. **Overlap window.** The first release emitting the new version ships at least 30 days after the `schema`-announcing `v: 1` release, so operators running the previous version see the announcement. After it ships, `v: 1` lines keep flowing and stay readable: a newer `pluk subscribe` never refuses an older version, and logs written before the bump remain valid input.
+4. **Readers on unknown versions.** `pluk subscribe` (and the library `Subscriber`) skips a line whose `v` is a number greater than the version it understands, warns once on stderr, and counts the skipped lines in `unknownVersionLines` (shown by `--diagnostics` and the `stats/subscribe-<session>.json` snapshot). It does not exit: during the overlap window both versions flow in one log, so a newer `pluk watch` sharing the run dir must not stop delivery of the `v: 1` lines around it. A missing or non-numeric `v` is not a newer version and is judged by the envelope validation alone.
 
 ## Send Command
 

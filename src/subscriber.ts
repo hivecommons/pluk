@@ -2,7 +2,7 @@ import { type FileHandle, open, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
-import { type PlukEvent, type PlukEventType, parseEvent } from './event.js';
+import { type PlukEvent, type PlukEventType, parseEvent, EVENT_VERSION } from './event.js';
 import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { sanitizeField } from './ansi.js';
 import { log } from './diagnostics.js';
@@ -62,6 +62,12 @@ export interface SubscriberStats extends SubscriberRotationStats {
   linesRead: number;
   /** Lines that were not a well-formed pluk event and were skipped. */
   malformedLines: number;
+  /**
+   * Well-formed events skipped because their envelope schema version (`v`) is
+   * newer than this build understands — a newer `pluk watch` sharing the run
+   * dir. The subscriber warns once on stderr and keeps tailing.
+   */
+  unknownVersionLines: number;
   /** Well-formed events dropped by the --filter set. */
   eventsFiltered: number;
   /** Events emitted to listeners. */
@@ -107,7 +113,7 @@ export class Subscriber extends EventEmitter {
   private fileWaitTimeoutMs: number;
   private stallAfterMs: number | undefined;
   private exitOnRotationGap: boolean;
-  private counters: SubscriberStats = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
+  private counters: SubscriberStats = { linesRead: 0, malformedLines: 0, unknownVersionLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
   private eventCount = 0;
   /**
    * Last non-blank line consumed — the resume marker after a rotation. When
@@ -568,6 +574,23 @@ export class Subscriber extends EventEmitter {
     // restarts the malformed-lines breach window.
     this.malformedFirstAt = 0;
     this.malformedLastAt = 0;
+    // A well-formed line from a newer schema version cannot be delivered
+    // safely: a breaking bump may have renamed or re-typed fields a v:1
+    // consumer dereferences. Skip it and count it instead — the same
+    // alerting surface `malformedLines` gives for unreadable lines — warn
+    // once on stderr, and keep tailing: during a bump's overlap window
+    // v:1 and newer lines flow in the same log, so a newer emitter sharing
+    // the run dir must not stop delivery of the v:1 lines around it
+    // (README, "Schema version bumps"). A missing or non-numeric `v` is
+    // not a newer version; it keeps today's permissive envelope
+    // validation.
+    if (typeof event.v === 'number' && event.v > EVENT_VERSION) {
+      this.counters.unknownVersionLines++;
+      if (this.counters.unknownVersionLines === 1) {
+        log('warn', `skipping events with schema version v=${event.v} (this pluk reads v=${EVENT_VERSION}); upgrade pluk to read them — further skips counted in unknownVersionLines`, '[pluk:sub]');
+      }
+      return;
+    }
     if (this.filterSet && !this.filterSet.has(event.type)) {
       this.counters.eventsFiltered++;
       return;

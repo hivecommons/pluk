@@ -112,6 +112,7 @@ rises.
    | `outputErrors` (watch) | The watcher's survival guards swallowed a stdout write failure (full disk, closed pipe) or an absorbed exception; the watcher stays alive but its events are not being delivered — fix the sink and restart the watcher |
    | `eventsFiltered` | `--filter` is dropping the types you expect |
    | `malformedLines` (subscribe) | The log contains lines that are not pluk events — a log-integrity objective breach, often two watchers answering one session or a foreign process appending to the same log; `--stall-after` exits 1 while it keeps rising |
+   | `unknownVersionLines` (subscribe) | The log carries events from a newer schema version than this pluk reads (`v` above this build's, written by a newer `pluk watch` sharing the run dir); the subscriber warned once on stderr and keeps skipping those lines, so their events never arrive — upgrade pluk to read them (README, "Schema version bumps") |
    | `rotationGaps` (subscribe) | The subscriber fell more than the kept lines behind a log rotation, so lines between its last delivered event and the kept tail were never delivered; consume events faster or raise the rotation size, and run with `--exit-on-gap` to turn a rise into exit 1. `logRotations` alone rising is normal |
    | `linesSeen` stuck at 0 (watch, stream mode) | Nothing reaches stdin; re-attach so `pipe-pane` is re-established |
    | `linesRead` = 0 (subscribe) | Log is empty or the subscriber reads the wrong run dir |

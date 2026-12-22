@@ -14,18 +14,20 @@ Logs use JSONL: one JSON record per line.
 - Rationguard integration through `pluk attach --rationguard` and stable event
   fields consumed by companion tools.
 - A versioned JSONL event envelope (`v: 1`) with documented compatibility
-  rules in the README's [Event Schema](README.md#event-schema) section.
+  rules in the README's [Event Schema](README.md#event-schema) section, and a
+  documented version-bump process (README,
+  [Schema version bumps](README.md#schema-version-bumps)): bump criteria,
+  consumer notification (a `schema` announcement event in the last `v: 1`
+  release plus a changelog fragment and a semver-major release) and a minimum
+  30-day overlap window, with `pluk subscribe` skipping and counting
+  (`unknownVersionLines`) lines from a newer schema version instead of
+  delivering or exiting on them.
 
 ## Near term
 
-1. **Event schema evolution:** keep the JSONL envelope (fields around each event)
-   additive within schema
-   version 1 and define the process for a version bump, so tools such as
-   rationguard can depend on it safely: add fields without removing or changing
-   the meaning of existing ones within version 1.
-2. **Broader CLI coverage:** add and test pattern packs for additional active
+1. **Broader CLI coverage:** add and test pattern packs for additional active
    agent CLIs as they become adoption-relevant.
-3. **Operational hardening:** continue replacing tmux/terminal edge cases with
+2. **Operational hardening:** continue replacing tmux/terminal edge cases with
    explicit diagnostics, non-zero exits for operator errors, and isolated tests
    that do not depend on a real agent or external service.
 
