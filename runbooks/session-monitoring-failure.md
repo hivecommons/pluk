@@ -19,6 +19,7 @@ signals pluk already emits. A breach means open this runbook.
 | --- | --- | --- |
 | Publisher freshness | Age of `updated_at` in `<run-dir>/stats/watch-<session>.json`, falling back to the shared `<run-dir>/stats/watch.json` when no per-session snapshot exists | Under 60 s. The file is rewritten every 30 s (`LOG_ROTATE_CHECK_INTERVAL_MS`), so 60 s is two missed writes |
 | Publisher liveness | `pid` in the session's snapshot is running | Always while a session is attached |
+| Pipe installed | `tmux list-panes -t "=<session>:" -F '#{pane_pipe}'` (the fact behind the `MONITORING` column's `no-pipe` in `pluk sessions`) | `1` (the `#{pane_pipe}` signal) on a pane of every attached session while tmux is alive. A detached or never-installed pipe-pane leaves the watcher healthy on every other signal here — fresh snapshot, live `pid`, flat counters — while no input can ever reach it, so the log stays silent forever. `--stall-after` treats it as a dead publisher for stream-mode watchers; a capture-mode watcher polls `tmux capture-pane` instead of reading a pipe, so `framesPolled` above 0 exempts it. Only tmux answering that the session is alive and unpiped counts: a missing session, a missing tmux or a wedged server proves nothing (a gone session breaches the freshness and liveness objectives once the watcher's EOF'd stdin ends it) |
 | Publisher attribution | `session` field in `stats/watch-<session>.json` names the subscribed session | Always; a snapshot naming another session is no evidence for this one. On the shared-file fallback (no per-session snapshot) the check only proves *some* watcher in the run dir is alive — a live sibling can mask a dead one, so exact checks need watchers that write per-session snapshots, or a run dir per watcher |
 | Capture health | `captureFailures` in `stats/watch.json` (watch `--capture`) | 0 over any period — `framesPolled` advancing with `captureFailures` flat. The watcher exits after 60 consecutive failed polls or 60 s of continuous failure, so a broken capture dependency eventually breaches freshness and liveness too |
 | Classification coverage | Total `patternMatches` in `stats/watch.json` (sum across detectors) | Advances whenever `linesSeen` advances (stream mode); a flat total while input advances over the objective period is a breach — zero detector hits while input keeps flowing (`classifierMisses` rising is only weak corroboration). In capture mode `framesPolled` and `classifierMisses` rise on every poll even for a static pane, so neither proves input and `--stall-after` does not judge drift there. `--stall-after` treats it as a dead publisher once the flat total has persisted a further full stall window beyond the silence, so an unmatched burst shorter than a further full stall window does not trip it. The match total, not the miss count, carries the objective: arbitrary tool output legitimately matches no detector, so only a flat total with advancing input that *persists* is a breach |
@@ -64,10 +65,16 @@ is alive — use a run dir per pipe when each needs to be scraped independently.
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness, liveness,
-capture-health, sink delivery, input and classification, output survival guard,
-classification coverage, or log writability objectives above (a capture-mode publisher whose `captureFailures` has risen by
+pipe-installed, capture-health, sink delivery, input and classification,
+output survival guard, classification coverage, or log writability objectives
+above (a capture-mode publisher whose `captureFailures` has risen by
 at least 10 since the stall began and is still rising between reads is treated
-as dead even while its process runs), or when lines keep arriving that long but none are
+as dead even while its process runs), or when the session's tmux pane has no
+pipe-pane open while tmux is alive — a stream-mode watcher stays fresh, live
+and error-free in that state while no input can ever reach it, and only tmux
+answering that the session is alive and unpiped counts (a missing session or
+an unanswerable tmux proves nothing, and a capture-mode publisher,
+`framesPolled` above 0, is exempt), or when lines keep arriving that long but none are
 well-formed pluk events (the log integrity objective — a corrupt log or a
 second writer interleaving it, see [attach-failure.md](attach-failure.md)), so
 a supervisor can restart the pipeline. Liveness is read
@@ -235,7 +242,7 @@ rises.
 
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
-| No events, log not growing | Pipe-pane not active | `tmux list-panes -t "=<session>:" -F '#{pane_pipe}'` should print `1`; re-run `pluk attach <session>` |
+| No events, log not growing | Pipe-pane not active | `tmux list-panes -t "=<session>:" -F '#{pane_pipe}'` should print `1`; re-run `pluk attach <session>`. `pluk subscribe <session> --stall-after=<secs>` exits 1 for this once the silence reaches the stall window (the pipe-installed objective) |
 | Events never match | Wrong `--cli` classifier | Re-attach or re-run `pluk watch` with the right `--cli` (or `--patterns-dir`) |
 | TUI agent shows no state changes | Pipe-pane stream has no line feeds | Use `pluk watch --capture` to classify whole frames |
 | Subscriber sees nothing, log grows | Different `--run-dir` / `PLUK_RUN_DIR` | Align the run directory on both sides |
