@@ -12,4 +12,5 @@ Start here when something is wrong with a pluk release or a monitored session.
 | The run dir grows without bound in session count; `pluk sessions` is slow or lists long-dead sessions | [run-dir-growth.md](run-dir-growth.md) |
 | `pluk send` fails, or injected text / rebuttals never reach the agent | [send-failure.md](send-failure.md) |
 | A `pull_request_target` workflow (`pr-verifier`, `greetings`, `ai-fix`, `copilot-automation`) ends in `startup_failure` with no jobs | [pr-target-startup-failure.md](pr-target-startup-failure.md) |
+| The nightly mutation report stopped appearing, or a `Mutation nightly produced no report` issue is open | [mutation-nightly-failure.md](mutation-nightly-failure.md) |
 | After any incident that reached users | [postmortem-template.md](postmortem-template.md) |

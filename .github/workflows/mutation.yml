@@ -15,7 +15,9 @@
 # the source and runs as several line-range shards instead (src/cli.ts,
 # src/attach.ts and src/subscriber.ts do today). The nightly run mutates
 # every file from scratch (no incremental restore, so a result is always a
-# fresh measurement). A ratchet is a separate decision.
+# fresh measurement). A ratchet is a separate decision. A total failure of
+# the nightly (nothing measured at all) still leaves a durable signal: the
+# notify job at the end opens a tracking issue (#669).
 name: Mutation (advisory)
 
 on:
@@ -211,3 +213,69 @@ jobs:
               fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Total-failure alert (#669). Everything above is advisory: `select` and
+  # the `summary` count are the only jobs that can fail the run, every
+  # `mutation` shard is continue-on-error, and a timed-out or errored shard
+  # just reports "Not measured". That is the right shape for a report — but it also means a
+  # nightly that is broken outright (select errors, `npm ci` fails after a
+  # dependency or runner-image change, Stryker exits non-zero on every shard)
+  # finishes green with nothing but "Not measured" summary lines, exactly the
+  # silent-death mode of #425, #462 and #496. This job follows the
+  # fossa/auto-release search-then-create convention and opens (or comments
+  # on) a single titled issue, then exits 1 so the run is red. It alerts on
+  # the two total-failure shapes only: `select` failed, or `select` picked
+  # files yet no shard produced a measurement. Per-shard timeouts and "Not
+  # measured" summaries are the known degraded state (#662) and never alert;
+  # a run cancelled mid-flight (concurrency with a manual dispatch) measures
+  # nothing but the next nightly re-measures, so it does not alert either.
+  notify:
+    name: Alert when the nightly produced no report
+    needs: [select, mutation]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      actions: read
+    steps:
+      - name: Alert that the nightly produced no report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECT_RESULT: ${{ needs.select.result }}
+          FILES: ${{ needs.select.outputs.files }}
+        run: |
+          set -euo pipefail
+          if [ "$SELECT_RESULT" = "failure" ]; then
+            reason="the select job failed, so no shard ran"
+          elif [ "$SELECT_RESULT" != "success" ]; then
+            echo "select ended '$SELECT_RESULT' (run stopped before selection finished); nothing to alert."
+            exit 0
+          elif [ "$FILES" = "[]" ] || [ -z "$FILES" ]; then
+            echo "select produced no file list; nothing to measure."
+            exit 0
+          else
+            names="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[]?.name')"
+            measured="$(printf '%s\n' "$names" | grep -c '^mutation-report-' || true)"
+            if [ "$measured" -gt 0 ]; then
+              echo "$measured shard(s) produced a report; per-shard 'Not measured' summaries are #662, not a failure."
+              exit 0
+            fi
+            names="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[]? | select(.conclusion == "cancelled") | .name')"
+            cancelled="$(printf '%s\n' "$names" | grep -c . || true)"
+            if [ "$cancelled" -gt 0 ]; then
+              echo "$cancelled job(s) were cancelled (run cancelled mid-flight); the next nightly re-measures, so nothing to alert."
+              exit 0
+            fi
+            reason="select succeeded but no shard produced a measurement (npm ci, Stryker setup, or runner failure)"
+          fi
+          title="Mutation nightly produced no report"
+          body="$GITHUB_WORKFLOW on $GITHUB_REF_NAME measured nothing: $reason. Every shard is advisory and continue-on-error, so the run finishes green without this issue. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/mutation-nightly-failure.md)"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+          echo "::error::$reason (tracked in '$title')"
+          exit 1
