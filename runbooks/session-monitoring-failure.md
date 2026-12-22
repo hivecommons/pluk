@@ -19,6 +19,7 @@ signals pluk already emits. A breach means open this runbook.
 | --- | --- | --- |
 | Publisher freshness | Age of `updated_at` in `<run-dir>/stats/watch-<session>.json`, falling back to the shared `<run-dir>/stats/watch.json` when no per-session snapshot exists | Under 60 s. The file is rewritten every 30 s (`LOG_ROTATE_CHECK_INTERVAL_MS`), so 60 s is two missed writes |
 | Publisher liveness | `pid` in the session's snapshot is running | Always while a session is attached |
+| Pipe installed | `tmux list-panes -t "=<session>:" -F '#{pane_pipe}'` (the fact behind the `MONITORING` column's `no-pipe` in `pluk sessions`) | `1` (the `#{pane_pipe}` signal) on a pane of every attached session while tmux is alive. A detached or never-installed pipe-pane leaves the watcher healthy on every other signal here — fresh snapshot, live `pid`, flat counters — while no input can ever reach it, so the log stays silent forever. `--stall-after` treats it as a dead publisher for stream-mode watchers; a capture-mode watcher polls `tmux capture-pane` instead of reading a pipe, so `framesPolled` above 0 exempts it. Only tmux answering that the session is alive and unpiped counts: a missing session, a missing tmux or a wedged server proves nothing (a gone session breaches the freshness and liveness objectives once the watcher's EOF'd stdin ends it) |
 | Publisher attribution | `session` field in `stats/watch-<session>.json` names the subscribed session | Always; a snapshot naming another session is no evidence for this one. On the shared-file fallback (no per-session snapshot) the check only proves *some* watcher in the run dir is alive — a live sibling can mask a dead one, so exact checks need watchers that write per-session snapshots, or a run dir per watcher |
 | Capture health | `captureFailures` in `stats/watch.json` (watch `--capture`) | 0 over any period — `framesPolled` advancing with `captureFailures` flat. The watcher exits after 60 consecutive failed polls or 60 s of continuous failure, so a broken capture dependency eventually breaches freshness and liveness too |
 | Classification coverage | Total `patternMatches` in `stats/watch.json` (sum across detectors) | Advances whenever `linesSeen` advances (stream mode); a flat total while input advances over the objective period is a breach — zero detector hits while input keeps flowing (`classifierMisses` rising is only weak corroboration). In capture mode `framesPolled` and `classifierMisses` rise on every poll even for a static pane, so neither proves input and `--stall-after` does not judge drift there. `--stall-after` treats it as a dead publisher once the flat total has persisted a further full stall window beyond the silence, so an unmatched burst shorter than a further full stall window does not trip it. The match total, not the miss count, carries the objective: arbitrary tool output legitimately matches no detector, so only a flat total with advancing input that *persists* is a breach |
@@ -27,6 +28,7 @@ signals pluk already emits. A breach means open this runbook.
 | Log integrity | `malformedLines` (subscribe `--diagnostics`) | 0 over any period; `--stall-after` treats a count that keeps rising, with no well-formed event in between, for the whole stall window as a corrupt or interleaved log (one stray line followed by silence does not breach) |
 | Output survival guards | `outputErrors` in `stats/watch.json` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period; `pluk subscribe --exit-on-gap` exits 1 the moment it rises, so a supervisor can restart the consumer, with `--from-beginning` to replay the lost lines |
+| Delivery timeliness | `bytesBehindTail` (subscribe `--diagnostics` and `stats/subscribe-<session>.json`, falling back to the shared `stats/subscribe.json`) | 0 whenever sampled once the publisher goes quiet. Sustained above 0 — or growing — while `logs/<session>.jsonl` grows means the subscriber is alive but draining slower than the writer, so events (and the rationguard rebuttals they trigger) are delivered arbitrarily late while every other objective stays green; consume faster or reduce log volume. A lag that grows past the kept rotation tail (`PLUK_LOG_KEEP_LINES`) turns into delivery loss: `rotationGaps` rises. `null` is no reading, not zero lag: the tail has not started or the log cannot be stat'd |
 | Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
 | Log writability | `logRotationFailures` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` — or their per-session twins — once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died. While the run dir itself is refused by the guard the file can never appear and the counter is unreachable from it — stderr/`--diagnostics` is then the only source (see Triage step 5) |
@@ -64,10 +66,16 @@ is alive — use a run dir per pipe when each needs to be scraped independently.
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness, liveness,
-capture-health, sink delivery, input and classification, output survival guard,
-classification coverage, or log writability objectives above (a capture-mode publisher whose `captureFailures` has risen by
+pipe-installed, capture-health, sink delivery, input and classification,
+output survival guard, classification coverage, or log writability objectives
+above (a capture-mode publisher whose `captureFailures` has risen by
 at least 10 since the stall began and is still rising between reads is treated
-as dead even while its process runs), or when lines keep arriving that long but none are
+as dead even while its process runs), or when the session's tmux pane has no
+pipe-pane open while tmux is alive — a stream-mode watcher stays fresh, live
+and error-free in that state while no input can ever reach it, and only tmux
+answering that the session is alive and unpiped counts (a missing session or
+an unanswerable tmux proves nothing, and a capture-mode publisher,
+`framesPolled` above 0, is exempt), or when lines keep arriving that long but none are
 well-formed pluk events (the log integrity objective — a corrupt log or a
 second writer interleaving it, see [attach-failure.md](attach-failure.md)), so
 a supervisor can restart the pipeline. Liveness is read
@@ -78,7 +86,9 @@ dir is alive (see the Publisher attribution row above for that bound). Delivery
 completeness is the one objective it cannot see (a rotation gap delivers new
 bytes, so the log is not silent): run the subscriber with
 `pluk subscribe <session> --exit-on-gap` to exit 1 the moment `rotationGaps`
-rises.
+rises. Delivery timeliness is not enforced either — a subscriber that is
+alive but behind keeps delivering bytes, so the log is never silent: watch
+`bytesBehindTail` in the snapshot or `--diagnostics` output instead.
 
 ## Triage
 
@@ -113,6 +123,7 @@ rises.
    | `eventsFiltered` | `--filter` is dropping the types you expect |
    | `malformedLines` (subscribe) | The log contains lines that are not pluk events — a log-integrity objective breach, often two watchers answering one session or a foreign process appending to the same log; `--stall-after` exits 1 while it keeps rising |
    | `rotationGaps` (subscribe) | The subscriber fell more than the kept lines behind a log rotation, so lines between its last delivered event and the kept tail were never delivered; consume events faster or raise the rotation size, and run with `--exit-on-gap` to turn a rise into exit 1. `logRotations` alone rising is normal |
+  | `bytesBehindTail` (subscribe) | Bytes written to the log but not yet read, sampled when the counter is reported: the subscriber is behind the writer right now. 0 when caught up; `null` when the tail has not started or the log cannot be stat'd. Sustained non-zero while the log grows means events are delivered late, not yet lost — once the lag passes the kept rotation tail it becomes a `rotationGaps` rise. Consume faster or reduce log volume; `linesRead` flat while `bytesBehindTail` grows means the tail is stuck, not slow |
    | `linesSeen` stuck at 0 (watch, stream mode) | Nothing reaches stdin; re-attach so `pipe-pane` is re-established |
    | `linesRead` = 0 (subscribe) | Log is empty or the subscriber reads the wrong run dir |
 5. Is the watcher itself alive and classifying? `pluk watch <session>` keeps a
@@ -186,6 +197,10 @@ rises.
    `logs/<session>.jsonl` grows means the subscriber is stuck or reads another
    run dir; no `stats/subscribe.json` in the expected run dir means it reads a
    different one. A rising `rotationGaps` means it fell behind a rotation.
+   `bytesBehindTail` in the snapshot (or `--diagnostics`) is the live lag
+   reading: non-zero while the log grows means the subscriber is draining
+   slower than the writer — events are delivered late even though every
+   other counter is healthy.
    Concurrent subscribers on one run dir overwrite the shared file — the
    shared file's freshness only proves that *some* subscriber in the run dir
    is alive, so exact checks need the per-session files (or a run dir per
@@ -214,8 +229,15 @@ rises.
      keeps the shared file fresh. On the fallback the column can only prove
      that *some* watcher in the run dir is alive (see the Publisher
      attribution row).
-   - A missing row means the session was never attached under this run dir;
-     check for a different `--run-dir` / `PLUK_RUN_DIR` on either side.
+   - `MONITORING` reading `capture` is a healthy capture-mode watcher: tmux
+     is alive, no pipe-pane is open (capture mode polls `tmux capture-pane`
+     instead), and the session's own snapshot is fresh. A session run only
+     with `pluk watch --capture` has no `logs/<session>.jsonl`, so its row is
+     built from that snapshot — `no events`, 0 events, the snapshot's
+     `updated_at` as LAST ACTIVITY.
+   - A missing row means the session was never attached or watched under
+     this run dir; check for a different `--run-dir` / `PLUK_RUN_DIR` on
+     either side.
    - Exit 1 with a `cannot read logs dir` warning means the run dir itself is
      unreadable; see [run-dir-refused.md](run-dir-refused.md). Exit 0 with
      "No active pluk sessions found." really does mean nothing is monitored.
@@ -227,7 +249,7 @@ rises.
 
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
-| No events, log not growing | Pipe-pane not active | `tmux list-panes -t "=<session>:" -F '#{pane_pipe}'` should print `1`; re-run `pluk attach <session>` |
+| No events, log not growing | Pipe-pane not active | `tmux list-panes -t "=<session>:" -F '#{pane_pipe}'` should print `1`; re-run `pluk attach <session>`. `pluk subscribe <session> --stall-after=<secs>` exits 1 for this once the silence reaches the stall window (the pipe-installed objective) |
 | Events never match | Wrong `--cli` classifier | Re-attach or re-run `pluk watch` with the right `--cli` (or `--patterns-dir`) |
 | TUI agent shows no state changes | Pipe-pane stream has no line feeds | Use `pluk watch --capture` to classify whole frames |
 | Subscriber sees nothing, log grows | Different `--run-dir` / `PLUK_RUN_DIR` | Align the run directory on both sides |

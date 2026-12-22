@@ -39,14 +39,25 @@ ${paintStdout(ANSI_CYAN, 'Usage:')}
 
 ${paintStdout(ANSI_CYAN, 'Commands:')}
   attach      Create tmux session, start AI CLI, wire pluk + rationguard
-  sessions    List active pluk-monitored sessions
+  sessions    List active pluk-monitored sessions (alias: ls)
   subscribe   Tail a pluk JSONL log file (from pluk watch or any other publisher)
-  watch       Classify stdin line-by-line, or poll whole tmux frames (--capture)
+  watch       Classify stdin line-by-line, or poll whole tmux frames (--capture) (alias: classify)
   send        Send text to a tmux session (inject rebuttals, commands)
   clean       Prune ended sessions' logs and per-session stats snapshots older than a retention age
   patterns    Show loaded patterns for a CLI
   version     Print version
   --help, -h  Show this usage (also works after a subcommand)
+
+${paintStdout(ANSI_CYAN, 'Exit codes:')}
+  0  success — also watch/subscribe stopped by SIGINT or SIGTERM, and a
+     subscribe whose stdout reader closed the pipe (EPIPE)
+  1  runtime failure, or a bad invocation the flag parser cannot see:
+     unknown command, missing <session> (attach/subscribe/send) or --text
+     (send), unreadable logs/ (sessions), failed tmux send (send), sustained
+     capture-pane failure (watch --capture), --stall-after breach or
+     --exit-on-gap rotation gap (subscribe), files that could not be pruned (clean)
+  2  usage error in the flags themselves: unknown or wrong-subcommand flag,
+     missing, empty or invalid flag value, or clean without a retention age
 
 ${paintStdout(ANSI_CYAN, 'Examples:')}
   ${paintStdout(ANSI_DIM, '# One command: tmux + claude + pluk + rationguard')}
@@ -575,8 +586,10 @@ function cmdSessions(args: string[]): void {
     const rgLabel = watchers === null
       ? paintStdout(ANSI_DIM, '?')
       : paintStdout(watchers === 1 ? ANSI_GREEN : ANSI_DIM, String(watchers));
-    const monitoringLabel = s.monitoring === 'ok'
-      ? paintStdout(ANSI_GREEN, 'ok')
+    // 'capture' is a healthy capture-mode watcher (no pipe by design, its own
+    // stats twin fresh, #692), so it reads green like 'ok'.
+    const monitoringLabel = s.monitoring === 'ok' || s.monitoring === 'capture'
+      ? paintStdout(ANSI_GREEN, s.monitoring)
       : paintStdout(ANSI_DIM, s.monitoring);
     const stateColor = s.state === 'working' ? ANSI_GREEN : s.state === 'idle' ? ANSI_CYAN : ANSI_DIM;
     console.log(

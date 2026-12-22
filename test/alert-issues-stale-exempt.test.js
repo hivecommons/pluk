@@ -19,6 +19,7 @@ const ALERTS = [
   ['auto-release.yml', 'Alert that the release is stalled'],
   ['auto-release.yml', 'Alert that the release pipeline failed'],
   ['fossa.yml', 'Alert when FOSSA_API_KEY is not configured'],
+  ['test.yml', 'Open or update the failure issue'],
   ['mutation.yml', 'Alert that the nightly produced no report'],
 ];
 
@@ -48,7 +49,7 @@ const run = (script, labelFails) => spawnSync('bash', ['-e', '-c', `
 `], { env, encoding: 'utf8' });
 
 test('every gh issue create in the workflows is a stale-exempt alert step', () => {
-  const files = ['publish.yml', 'auto-release.yml', 'fossa.yml', 'mutation.yml'];
+  const files = ['publish.yml', 'auto-release.yml', 'fossa.yml', 'test.yml', 'mutation.yml'];
   const creates = files.flatMap((f) => read(f).match(/^\s+gh issue create .*$/gm) ?? []);
   assert.equal(creates.length, ALERTS.length);
   for (const line of creates) assert.match(line, /--label lifecycle\/frozen/);

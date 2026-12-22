@@ -73,17 +73,24 @@ scanner          claude    working   ●     2s ago        1204    ok          1
 helper           claude    idle      ●     45s ago       892     no-pipe     0
 goose-exp        goose     idle      ○     3m ago        156     dead        0
 quiet            claude    no events ○     unknown       0       dead        0
+cap1             claude    no events ●     8s ago        0       capture     0
 ```
 
 A row with state `no events` is a session whose log exists but has produced no
 parseable event yet (a quiet session, or a capture that never started) — it is
-listed rather than omitted, so a missing row always means "never attached under
-this run dir". When the run dir's `logs/` directory cannot be read (permissions,
-a foreign-owned path), `pluk sessions` warns on stderr naming the directory and
-exits 1 instead of reporting an empty fleet; a run dir with no `logs/` directory
-yet is the normal empty state and exits 0.
+listed rather than omitted. Sessions with no log at all are listed too when a
+`<run-dir>/stats/watch-<session>.json` snapshot proves a watcher publishes for
+them: a session'd `pluk watch --capture` polls tmux and never writes
+`logs/<session>.jsonl` (its events go to stdout), so its row — `no events`,
+0 events, the snapshot's `updated_at` as last activity — is built from that
+snapshot instead. A missing row therefore still means "never attached or
+watched under this run dir". When the run dir's `logs/` directory cannot be
+read (permissions, a foreign-owned path), `pluk sessions` warns on stderr
+naming the directory and exits 1 instead of reporting an empty fleet; a run
+dir with no `logs/` directory yet is the normal empty state and exits 0
+(unless capture-only sessions left stats snapshots behind).
 
-`MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and the session's own `<run-dir>/stats/watch-<session>.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence); when no per-session snapshot exists (a watcher too old to write one) the shared `<run-dir>/stats/watch.json` is the fallback. It is `no-pipe` when tmux is alive but no pipe is open, `stale` when the pipe is open but the snapshot that applies is missing or older than that, and `dead` when the tmux session is gone. The shared `watch.json` is rewritten by every watcher in the run dir, so judging each row on the session's own snapshot keeps a live sibling watcher from masking a hung one; on the fallback, `stale` means no watcher in this run dir is publishing.
+`MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and the session's own `<run-dir>/stats/watch-<session>.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence); when no per-session snapshot exists (a watcher too old to write one) the shared `<run-dir>/stats/watch.json` is the fallback. It is `capture` when tmux is alive, no pipe is open, but the session's own snapshot is fresh — a capture-mode watcher, which polls tmux and opens no pipe-pane (the shared `watch.json` cannot earn this label: a sibling watcher rewrites it). It is `no-pipe` when tmux is alive without a pipe and no fresh snapshot of the session's own, `stale` when the pipe is open but the snapshot that applies is missing or older than that, and `dead` when the tmux session is gone. The shared `watch.json` is rewritten by every watcher in the run dir, so judging each row on the session's own snapshot keeps a live sibling watcher from masking a hung one; on the fallback, `stale` means no watcher in this run dir is publishing.
 
 After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 1 and for the session's own `stats/watch-<session>.json` to be written after wiring started. The shared `stats/watch.json` does not count here: every watcher in the run dir rewrites it, so a live sibling watcher could otherwise mask this session's watcher never starting. If that does not happen it keeps its exit code, prints a warning pointing to [runbooks/attach-failure.md](runbooks/attach-failure.md) and omits the "Session ready" hint.
 
@@ -161,9 +168,9 @@ tmux attach -t my-agent
 | Command | What it does |
 |---------|-------------|
 | `pluk attach <session>` | Create tmux + start CLI + wire pluk (+ rationguard) |
-| `pluk sessions` | List active pluk-monitored sessions |
+| `pluk sessions` | List active pluk-monitored sessions (`pluk ls` is an alias) |
 | `pluk subscribe <session>` | Tail a pluk JSONL log (like `tail -f`) |
-| `pluk watch <session>` | Classify stdin line-by-line |
+| `pluk watch <session>` | Classify stdin line-by-line (`pluk classify` is an alias) |
 | `pluk send <session> --text="..." --enter` | Send text to a tmux session |
 | `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive in tmux is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
 | `pluk patterns --cli=claude` | Show loaded patterns for a CLI |
@@ -173,6 +180,29 @@ tmux attach -t my-agent
 Unknown, misspelled, or wrong-subcommand `--flags` exit 2 (`unknown flag --name for "pluk <cmd>" (see pluk <cmd> --help)`) instead of being silently ignored. For example, `pluk sessions --cli=claude` is rejected: `--cli` belongs to `attach`, `watch`, and `patterns`, not `sessions`. Run `pluk --help` for the per-command flag lists.
 
 Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requires a non-empty value`) instead of silently reinterpreting them. For example, `--pane=" "` and `--rationguard-bin=" "` are rejected. The one exception is `--run-dir=`, where empty or whitespace-only means "use the default run dir" (so `--run-dir="$PLUK_RUN_DIR"` works with the variable unset).
+
+An unknown *command* is not a flag error: `pluk frobnicate` prints `Unknown command: frobnicate` plus the usage and exits **1** — a different code than the exit 2 an unknown flag produces, so a wrapper script can tell a mistyped command from a mistyped flag. Missing required positionals (a session for `attach`, `subscribe` and `send`; text for `send`) exit 1 too, as does every runtime failure.
+
+### Exit codes
+
+The whole contract in one place, for supervisor and wrapper-script authors (also shown by `pluk --help`):
+
+| Exit | When |
+|------|------|
+| 0 | Any command that completes successfully — including `pluk` with no arguments or `--help` (usage only), `sessions` on a run dir whose `logs/` directory does not exist yet (the normal empty state), `watch` with an unknown `--cli` (warns and emits only `raw_output`), `watch`/`subscribe` stopped by SIGINT or SIGTERM, `attach` without `--rationguard` once the session is wired, and `subscribe` whose stdout reader closed the pipe (EPIPE — the consumer got what it wanted) |
+| 1 | Unknown command (`Unknown command: <name>` plus usage — not 2, so a wrapper can tell a mistyped command from a mistyped flag) |
+| 1 | Missing required positional: `attach`, `subscribe` or `send` without a session, `send` without text |
+| 1 | `attach`: an unsafe session name, a CLI or tmux startup failure, `--dir` that is not an existing directory, `--rationguard` with no runnable rationguard — or, once the watcher is running, the watcher's own exit code is forwarded |
+| 1 | `subscribe`: the log cannot be opened, a `--stall-after` breach, a rotation gap with `--exit-on-gap`, or a stdout write failure other than EPIPE |
+| 1 | `watch --capture`: sustained `tmux capture-pane` failure (60 consecutive failed polls or 60 s, whichever comes first) |
+| 1 | `sessions`: the run dir's `logs/` directory exists but cannot be read (table and `--json` alike) |
+| 1 | `send`: the tmux send failed |
+| 1 | `clean`: at least one selected file could not be removed |
+| 1 | Any unexpected error caught at the top level (reported on stderr) |
+| 2 | Unknown, misspelled, or wrong-subcommand `--flag` |
+| 2 | A value flag with an empty or whitespace-only value (except `--run-dir=`), a bare value-taking flag without `=<value>`, or a boolean flag given a non-`true`/`false` value |
+| 2 | Invalid flag values: `--filter` with an unknown or empty event type, `--diagnostics` or `--stall-after` not a positive number of seconds, `--capture` not a positive integer of milliseconds, `--rebuttal` other than `log`\|`send`, `--command`/`--cli-args` with an unterminated quote, `clean --older-than` not a positive integer |
+| 2 | `clean` with neither `--older-than` nor a positive integer `PLUK_LOG_RETENTION_DAYS` |
 
 ### Attach Flags
 
@@ -202,7 +232,7 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `watch` | `--patterns-dir=<dir>` | Load pattern files from this directory; a missing or unreadable `<cli>.patterns` is reported once on stderr and the bundled set is used |
 | `patterns` | `--patterns-dir=<dir>` | Show the patterns loaded from this directory (same lookup and stderr warning as `watch`) |
 | `subscribe` | `--from-beginning` | Replay the existing log from the start instead of only new lines |
-| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures` (at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count), `emitErrors`, `classifyErrors`, `inputErrors`, `outputErrors` or `logRotationFailures` rising between reads: a watcher discarding its input, classified events or sink writes, swallowing output and process faults, or a session log that can no longer be rotated and grows without bound); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
+| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures` (at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count), `emitErrors`, `classifyErrors`, `inputErrors`, `outputErrors` or `logRotationFailures` rising between reads: a watcher discarding its input, classified events or sink writes, swallowing output and process faults, or a session log that can no longer be rotated and grows without bound), or the session's tmux pane having no pipe-pane open while tmux is alive — the same fact the `MONITORING` column of `pluk sessions` reports as `no-pipe`: a stream-mode watcher stays fresh, live and error-free in that state while no input can ever reach it, and only tmux answering that the session is alive and unpiped counts (a capture-mode watcher, `framesPolled` above 0, is exempt since it polls `tmux capture-pane` instead); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
 | `subscribe` | `--exit-on-gap` | Exit 1 with an error the moment a log rotation gets ahead of the subscriber (`rotationGaps` rises: its last delivered line was rotated away, so the lines in between were never delivered). The kept tail is still delivered first; restart with `--from-beginning` to replay the whole log. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
@@ -220,7 +250,9 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 `pluk watch` and `pluk subscribe` deliberately swallow input errors,
 output-sink write failures, absorbed exceptions and malformed log lines so the pipe-pane process never dies. `pluk subscribe`
 only tails the JSONL log and never runs `capture-pane` itself; with
-`--stall-after` it detects a capture-mode watcher that cannot read its pane.
+`--stall-after` it detects a capture-mode watcher that cannot read its pane,
+and a live tmux session whose pane has no pipe-pane open (a stream-mode
+watcher that is healthy but inputless).
 `pluk watch --capture` tolerates
 failed polls only up to a bound: after 60 consecutive failures or 60 s of
 continuous failure it exits 1, so supervisors should treat that exit as a tmux
@@ -233,13 +265,17 @@ It writes one JSON line per period, plus a final one on exit, to **stderr** —
 stdout stays pure event JSONL:
 
 ```json
-{"pluk_diagnostics":1,"command":"watch","ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4,"patternMatches":{"IDLE_PATTERN":8,"WORKING_PATTERNS":22,"RATE_LIMIT_PATTERN":0,"LOGIN_PATTERN":0,"TRUST_DIALOG_PATTERN":0,"BYPASS_PATTERN":0,"TOOL_START_PATTERN":0,"TOOL_END_PATTERN":0,"ERROR_PATTERN":1,"MODEL_PATTERN":0,"SESSION_END_PATTERN":0},"classifierMisses":780}
+{"pluk_diagnostics":1,"command":"watch","pid":4213,"ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4,"patternMatches":{"IDLE_PATTERN":8,"WORKING_PATTERNS":22,"RATE_LIMIT_PATTERN":0,"LOGIN_PATTERN":0,"TRUST_DIALOG_PATTERN":0,"BYPASS_PATTERN":0,"TOOL_START_PATTERN":0,"TOOL_END_PATTERN":0,"ERROR_PATTERN":1,"MODEL_PATTERN":0,"SESSION_END_PATTERN":0},"classifierMisses":780}
 ```
 
 Only fixed counter categories are reported — never the session name, raw
 terminal output or any other user-provided value — and nothing is sent off-box.
 Each line also carries `ts`, the ISO 8601 wall-clock time it was written, so a
-redirected stderr stream can be aligned with an incident timeline.
+redirected stderr stream can be aligned with an incident timeline, and `pid`,
+the reporting process's own id, exactly as the stats snapshots publish it —
+not user-provided — so health lines from several pluk processes sharing one
+redirected stderr can be attributed to the process that wrote them and joined
+with its `stats/<command>-<session>.json`.
 The `watch` line also carries the classification coverage counters —
 `classifierMisses`, plus `patternMatches` with one fixed key per detector —
 with the same keys and semantics as the stats snapshot described below, so a
@@ -249,6 +285,12 @@ the health stream itself instead of only by polling the stats file (#655).
 For `subscribe`, `logRotations` counts resumes after an in-place log rotation
 and `rotationGaps` counts the ones where the last delivered line had already
 been rotated away, so lines in between were never delivered.
+`bytesBehindTail` is the delivery-lag signal: bytes written to the log but
+not yet read, sampled when the line is written. It is 0 when caught up and
+`null` before the tail has started or when the log cannot be stat'd; a value
+that stays above 0 while the log grows means the subscriber is alive but
+draining slower than the writer, so events are delivered late while every
+other counter stays healthy.
 The same counters are available programmatically via `watch(...).stats()` and
 `Subscriber#stats()`. Library callers of `startDiagnostics` that pass a finite
 period above 2147483.647 seconds (about 24.9 days) have it capped at that value
@@ -309,8 +351,9 @@ in the run dir, so its freshness only proves that *some* subscriber is alive —
 the per-session twin is what lets an operator (or a supervisor script) check
 one subscriber without a live sibling masking a dead one.
 It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
-`logRotations`, `rotationGaps`), so a subscriber started by another process
-can be inspected without restarting it or finding where its stderr goes.
+`logRotations`, `rotationGaps`, `bytesBehindTail`), so a subscriber started
+by another process can be inspected without restarting it or finding where
+its stderr goes.
 `statsWriteFailures` counts failed writes of this file itself (for example an
 unwritable run dir), also shown in `subscribe --diagnostics`: when it is above
 0, a stale `updated_at` means the subscriber cannot write its stats, not that
@@ -494,7 +537,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `subscribe` | `(session: string, callback: (event: PlukEvent) => void, opts?: Omit<SubscriberOptions, 'session'>) => Subscriber` | Factory: constructs a `Subscriber`, registers the callback on its `event` event and starts the tail. |
 | `Subscriber` | class | `EventEmitter` tailing `logs/<session>.jsonl` with `tail -f` behavior, surviving the watcher's in-place log rotation. `new Subscriber(opts: SubscriberOptions)`; `start(): Promise<void>`; `stop()`; `stats(): SubscriberStats`; `reportError(err)` emits `error` only when someone listens (an unlistened `error` event would throw); the `logFile` getter exposes the tailed path. Events: `event` (`PlukEvent`), `error`. |
 | `SubscriberOptions` | type | Options for `Subscriber`/`subscribe`: see the table below. |
-| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`. |
+| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`, `bytesBehindTail` (delivery lag in bytes: 0 when caught up, `null` before the tail has started or when the log cannot be stat'd). |
 
 `SubscriberOptions` fields:
 
@@ -506,7 +549,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `fromBeginning` | boolean | `false` | Read the existing log from byte 0 instead of only new lines (a log that did not exist at start is always read from the beginning) |
 | `verbose` | boolean | `false` | Progress lines on stderr |
 | `fileWaitTimeoutMs` | number | `60000` | How long `start()` waits for the log file to appear before erroring |
-| `stallAfterMs` | number | — | Off by default. When set: report an error when no bytes arrive for this long and the publisher's stats snapshot is stale, its pid is gone or its health counters keep rising; when lines keep arriving but none are well-formed pluk events; or when input flows while no pattern matches (CLI output-format drift) |
+| `stallAfterMs` | number | — | Off by default. When set: report an error when no bytes arrive for this long and the publisher's stats snapshot is stale, its pid is gone or its health counters keep rising; when the session's tmux pane has no pipe-pane open while tmux is alive (a stream-mode watcher is healthy but inputless; a capture watcher, `framesPolled` above 0, is exempt); when lines keep arriving but none are well-formed pluk events; or when input flows while no pattern matches (CLI output-format drift) |
 | `exitOnRotationGap` | boolean | `false` | Report an error and stop the tail when a log rotation got ahead of the subscriber: its last delivered line is no longer in the kept tail, so lines in between were never delivered |
 
 #### Watching
@@ -548,9 +591,9 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 
 | Export | Signature | Purpose |
 |--------|-----------|---------|
-| `discoverSessions` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionInfo[]` | List the sessions that have logs under a run dir. |
+| `discoverSessions` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionInfo[]` | List the sessions that have logs under a run dir, plus capture-mode sessions known only from their `stats/watch-<session>.json` snapshot. |
 | `discoverSessionsWithStatus` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionDiscovery` | The same list plus the status of the reads behind it, so "nothing is monitored" can be told from "the run dir cannot be read". |
-| `SessionInfo` | type | One row: `session`, `cli`, `state`, `lastActivity`, `lastActivityAgo`, `eventCount`, `logFile`, `tmuxAlive`, `panePiped` (a pipe-pane is open), `monitoring` (`'ok'`, `'no-pipe'`, `'stale'`, `'dead'`), `rationguardWatchers` (count of this user's rationguard watchers for the session, or `null` when pgrep could not answer). |
+| `SessionInfo` | type | One row: `session`, `cli`, `state`, `lastActivity`, `lastActivityAgo`, `eventCount`, `logFile`, `tmuxAlive`, `panePiped` (a pipe-pane is open), `monitoring` (`'ok'`, `'capture'`, `'no-pipe'`, `'stale'`, `'dead'`), `rationguardWatchers` (count of this user's rationguard watchers for the session, or `null` when pgrep could not answer). |
 | `SessionDiscovery` | type | `sessions: SessionInfo[]`, `logsDir`, and optional `logsDirError` (the logs dir exists but could not be read) and `tmuxError` (`tmux list-sessions` failed, so every session reads as not tmux-alive). |
 | `DiscoverSessionsOptions` | type | `activeOnly?: boolean` — list only sessions whose tmux session still exists. |
 
@@ -687,6 +730,9 @@ Inject text into a running tmux session — used by rationguard to send rebuttal
 # Send text and press Enter
 pluk send my-agent --text="check the build logs" --enter
 
+# The session can also be passed as a flag instead of a positional
+pluk send --session=my-agent --text="check the build logs" --enter
+
 # Send literal text (no key interpretation)
 pluk send my-agent --text="hello world" --literal
 
@@ -703,6 +749,8 @@ In addition to the `pluk <command>` subcommand form, three standalone binaries a
 | `pluk-subscribe` | `pluk subscribe` |
 | `pluk-classify` | `pluk watch` |
 | `pluk-send` | `pluk send` |
+
+Two subcommand aliases dispatch to the same code as their canonical spellings: `pluk ls` is an alias of `pluk sessions`, and `pluk classify` is an alias of `pluk watch` (the `pluk-classify` bin — the form `@hivecommons/rationguard` shells out to — dispatches to that same `classify` command).
 
 ## Supported CLIs
 
