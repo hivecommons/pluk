@@ -232,7 +232,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `watch` | `--patterns-dir=<dir>` | Load pattern files from this directory; a missing or unreadable `<cli>.patterns` is reported once on stderr and the bundled set is used |
 | `patterns` | `--patterns-dir=<dir>` | Show the patterns loaded from this directory (same lookup and stderr warning as `watch`) |
 | `subscribe` | `--from-beginning` | Replay the existing log from the start instead of only new lines |
-| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures` (at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count), `emitErrors`, `classifyErrors`, `inputErrors`, `outputErrors` or `logRotationFailures` rising between reads: a watcher discarding its input, classified events or sink writes, swallowing output and process faults, or a session log that can no longer be rotated and grows without bound); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
+| `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures` (at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count), `emitErrors`, `classifyErrors`, `inputErrors`, `outputErrors` or `logRotationFailures` rising between reads: a watcher discarding its input, classified events or sink writes, swallowing output and process faults, or a session log that can no longer be rotated and grows without bound), or the session's tmux pane having no pipe-pane open while tmux is alive — the same fact the `MONITORING` column of `pluk sessions` reports as `no-pipe`: a stream-mode watcher stays fresh, live and error-free in that state while no input can ever reach it, and only tmux answering that the session is alive and unpiped counts (a capture-mode watcher, `framesPolled` above 0, is exempt since it polls `tmux capture-pane` instead); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
 | `subscribe` | `--exit-on-gap` | Exit 1 with an error the moment a log rotation gets ahead of the subscriber (`rotationGaps` rises: its last delivered line was rotated away, so the lines in between were never delivered). The kept tail is still delivered first; restart with `--from-beginning` to replay the whole log. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
@@ -250,7 +250,9 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 `pluk watch` and `pluk subscribe` deliberately swallow input errors,
 output-sink write failures, absorbed exceptions and malformed log lines so the pipe-pane process never dies. `pluk subscribe`
 only tails the JSONL log and never runs `capture-pane` itself; with
-`--stall-after` it detects a capture-mode watcher that cannot read its pane.
+`--stall-after` it detects a capture-mode watcher that cannot read its pane,
+and a live tmux session whose pane has no pipe-pane open (a stream-mode
+watcher that is healthy but inputless).
 `pluk watch --capture` tolerates
 failed polls only up to a bound: after 60 consecutive failures or 60 s of
 continuous failure it exits 1, so supervisors should treat that exit as a tmux
@@ -283,6 +285,12 @@ the health stream itself instead of only by polling the stats file (#655).
 For `subscribe`, `logRotations` counts resumes after an in-place log rotation
 and `rotationGaps` counts the ones where the last delivered line had already
 been rotated away, so lines in between were never delivered.
+`bytesBehindTail` is the delivery-lag signal: bytes written to the log but
+not yet read, sampled when the line is written. It is 0 when caught up and
+`null` before the tail has started or when the log cannot be stat'd; a value
+that stays above 0 while the log grows means the subscriber is alive but
+draining slower than the writer, so events are delivered late while every
+other counter stays healthy.
 The same counters are available programmatically via `watch(...).stats()` and
 `Subscriber#stats()`. Library callers of `startDiagnostics` that pass a finite
 period above 2147483.647 seconds (about 24.9 days) have it capped at that value
@@ -343,8 +351,9 @@ in the run dir, so its freshness only proves that *some* subscriber is alive —
 the per-session twin is what lets an operator (or a supervisor script) check
 one subscriber without a live sibling masking a dead one.
 It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
-`logRotations`, `rotationGaps`), so a subscriber started by another process
-can be inspected without restarting it or finding where its stderr goes.
+`logRotations`, `rotationGaps`, `bytesBehindTail`), so a subscriber started
+by another process can be inspected without restarting it or finding where
+its stderr goes.
 `statsWriteFailures` counts failed writes of this file itself (for example an
 unwritable run dir), also shown in `subscribe --diagnostics`: when it is above
 0, a stale `updated_at` means the subscriber cannot write its stats, not that
@@ -528,7 +537,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `subscribe` | `(session: string, callback: (event: PlukEvent) => void, opts?: Omit<SubscriberOptions, 'session'>) => Subscriber` | Factory: constructs a `Subscriber`, registers the callback on its `event` event and starts the tail. |
 | `Subscriber` | class | `EventEmitter` tailing `logs/<session>.jsonl` with `tail -f` behavior, surviving the watcher's in-place log rotation. `new Subscriber(opts: SubscriberOptions)`; `start(): Promise<void>`; `stop()`; `stats(): SubscriberStats`; `reportError(err)` emits `error` only when someone listens (an unlistened `error` event would throw); the `logFile` getter exposes the tailed path. Events: `event` (`PlukEvent`), `error`. |
 | `SubscriberOptions` | type | Options for `Subscriber`/`subscribe`: see the table below. |
-| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`. |
+| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`, `bytesBehindTail` (delivery lag in bytes: 0 when caught up, `null` before the tail has started or when the log cannot be stat'd). |
 
 `SubscriberOptions` fields:
 
@@ -540,7 +549,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `fromBeginning` | boolean | `false` | Read the existing log from byte 0 instead of only new lines (a log that did not exist at start is always read from the beginning) |
 | `verbose` | boolean | `false` | Progress lines on stderr |
 | `fileWaitTimeoutMs` | number | `60000` | How long `start()` waits for the log file to appear before erroring |
-| `stallAfterMs` | number | — | Off by default. When set: report an error when no bytes arrive for this long and the publisher's stats snapshot is stale, its pid is gone or its health counters keep rising; when lines keep arriving but none are well-formed pluk events; or when input flows while no pattern matches (CLI output-format drift) |
+| `stallAfterMs` | number | — | Off by default. When set: report an error when no bytes arrive for this long and the publisher's stats snapshot is stale, its pid is gone or its health counters keep rising; when the session's tmux pane has no pipe-pane open while tmux is alive (a stream-mode watcher is healthy but inputless; a capture watcher, `framesPolled` above 0, is exempt); when lines keep arriving but none are well-formed pluk events; or when input flows while no pattern matches (CLI output-format drift) |
 | `exitOnRotationGap` | boolean | `false` | Report an error and stop the tail when a log rotation got ahead of the subscriber: its last delivered line is no longer in the kept tail, so lines in between were never delivered |
 
 #### Watching

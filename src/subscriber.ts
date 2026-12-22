@@ -1,4 +1,5 @@
 import { type FileHandle, open, readFile, stat } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
@@ -6,6 +7,7 @@ import { type PlukEvent, type PlukEventType, parseEvent } from './event.js';
 import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { sanitizeField } from './ansi.js';
 import { log } from './diagnostics.js';
+import { tmuxPanePipeActive } from './tmux.js';
 
 const POLL_INTERVAL_MS = 200;
 const READ_CHUNK_BYTES = 16384;
@@ -21,6 +23,7 @@ const SNAPSHOT_STALE_REASON = 'stale or missing publisher snapshot (stats/watch-
 const SNAPSHOT_OTHER_SESSION_REASON = 'the publisher snapshot is attributed to another session';
 const PATTERN_DRIFT_REASON = 'input is flowing but no pattern matches — the monitored CLI output format may have drifted';
 const SNAPSHOT_NO_PID_REASON = 'the publisher snapshot has no pid';
+const NO_PIPE_REASON = 'the tmux session is alive but no pipe-pane is open on its pane, so no input can ever reach the watcher — re-run pluk attach';
 /**
  * Failed capture polls in an unbroken run before `captureFailures` counts as a
  * dead publisher. The run only grows across snapshot reads in which nearly
@@ -66,6 +69,16 @@ export interface SubscriberStats extends SubscriberRotationStats {
   eventsFiltered: number;
   /** Events emitted to listeners. */
   eventsEmitted: number;
+  /**
+   * Delivery lag: bytes written to the log but not yet read, sampled when
+   * the snapshot is taken (the 30 s stats tick and every `--diagnostics`
+   * line). 0 when caught up; null before the tail has started or when the
+   * log cannot be stat'd. A subscriber that stays alive but perpetually
+   * behind the writer is otherwise indistinguishable from a healthy one —
+   * every other counter keeps advancing while events are delivered
+   * arbitrarily late.
+   */
+  bytesBehindTail: number | null;
 }
 
 export interface SubscriberOptions {
@@ -82,7 +95,10 @@ export interface SubscriberOptions {
    * `stats/watch.json`) is stale or its pid is not running, or the publisher
    * is discarding its input (rising capture/emit/classify/input errors, or
    * input flowing while no pattern matches for a further full stall window,
-   * unlike the error counters, where one rise between reads is enough) — or
+   * unlike the error counters, where one rise between reads is enough), or
+   * the session's tmux pane has no pipe-pane open while tmux is alive (a
+   * stream-mode watcher stays fresh and error-free in that state, yet no
+   * input can ever reach it) — or
    * when lines keep arriving for this long but none are well-formed pluk
    * events (`malformedLines` rising: a corrupt or interleaved log). Off by
    * default.
@@ -107,7 +123,13 @@ export class Subscriber extends EventEmitter {
   private fileWaitTimeoutMs: number;
   private stallAfterMs: number | undefined;
   private exitOnRotationGap: boolean;
-  private counters: SubscriberStats = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
+  private counters: Omit<SubscriberStats, 'bytesBehindTail'> = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
+  /**
+   * The tail's current byte offset into the log, null until the tail
+   * starts. Mirrors the local `position` of {@link start} so {@link stats}
+   * can sample the delivery lag at any time.
+   */
+  private readPosition: number | null = null;
   private eventCount = 0;
   /**
    * Last non-blank line consumed — the resume marker after a rotation. When
@@ -135,6 +157,14 @@ export class Subscriber extends EventEmitter {
   /** `updated_at` of the last snapshot the drift check judged, so a re-read of the same snapshot is not mistaken for idle input. */
   private lastSnapshotAt: number | undefined;
   /**
+   * `updated_at` of the last snapshot the pane-pipe check queried tmux for.
+   * The check runs at most once per snapshot: a live publisher rewrites it
+   * every 30 s, so a detached pipe is still caught within one cadence, while
+   * a healthy quiet session — the steady state of a supervised idle agent —
+   * does not spawn tmux on every 200 ms poll of the stall window.
+   */
+  private pipeCheckedSnapshotAt: number | undefined;
+  /**
    * Set when a rotation re-read found no complete line yet: the next bytes
    * that show up must go through the resume path again so the kept tail is
    * still checked against {@link lastLine} rather than replayed from byte 0.
@@ -151,9 +181,26 @@ export class Subscriber extends EventEmitter {
   private malformedFirstAt = 0;
   private malformedLastAt = 0;
 
-  /** Snapshot of the health counters accumulated so far. */
+  /** Snapshot of the health counters accumulated so far, plus the delivery lag sampled now. */
   stats(): SubscriberStats {
-    return { ...this.counters };
+    return { ...this.counters, bytesBehindTail: this.sampleBytesBehindTail() };
+  }
+
+  /**
+   * Bytes written to the log but not yet read: the log's current size minus
+   * the tail's read position, sampled at call time. Null before the tail
+   * has started or when the log cannot be stat'd (deleted mid-tail, run dir
+   * gone): no lag reading is better than a wrong one.
+   */
+  private sampleBytesBehindTail(): number | null {
+    if (this.readPosition === null) return null;
+    try {
+      // An in-place rotation can leave the file momentarily shorter than
+      // the stale offset; that is caught up, not negative lag.
+      return Math.max(0, statSync(this.logFile).size - this.readPosition);
+    } catch {
+      return null;
+    }
   }
 
   constructor(opts: SubscriberOptions) {
@@ -228,6 +275,7 @@ export class Subscriber extends EventEmitter {
       let decoder = new StringDecoder('utf8');
       this.head = await readHead(fh);
       if (!fromStart && position > 0) position = await this.seedResumeMarker(fh, position);
+      this.readPosition = position;
       let lastDataAt = Date.now();
       this.log(`tailing from position ${position}${this.filterSet ? ` (filter: ${[...this.filterSet].join(',')})` : ''}`);
 
@@ -306,6 +354,7 @@ export class Subscriber extends EventEmitter {
           this.head = Buffer.from(buf.subarray(0, Math.min(bytesRead, HEAD_FINGERPRINT_BYTES)));
         }
         position += bytesRead;
+        this.readPosition = position;
         const chunk = partial + decoder.write(buf.subarray(0, bytesRead));
         const lines = chunk.split('\n');
         partial = lines.pop() ?? '';
@@ -349,6 +398,7 @@ export class Subscriber extends EventEmitter {
       // what was read and its head is unchanged.
       if (text.includes('\n') && (await fh.stat()).size >= position && !(await this.headChanged(fh))) break;
     }
+    this.readPosition = position;
 
     const decoder = new StringDecoder('utf8');
     const lines = decoder.write(text).split('\n');
@@ -420,7 +470,11 @@ export class Subscriber extends EventEmitter {
    * its output format, so the bundled patterns match nothing and the log goes
    * silent while the publisher stays fresh, live and error-free). Anything
    * unreadable counts as dead: the caller only asks after the log has already
-   * been silent for the stall window.
+   * been silent for the stall window. Finally, with the snapshot otherwise
+   * healthy, it fails when the session's tmux pane has no pipe-pane open
+   * while tmux is alive ({@link publisherPipeDetached}): a stream-mode
+   * watcher is healthy-but-inputless in that state, so the log would stay
+   * silent forever with every check above green.
    *
    * The session's own `stats/watch-<session>.json` is preferred: the shared
    * `stats/watch.json` is replaced by every watcher in the run dir, so a live
@@ -524,7 +578,41 @@ export class Subscriber extends EventEmitter {
         this.driftSince = undefined;
       }
     }
+    // The one dependency every check above skips: the pipe-pane itself. A
+    // detached (or never-installed) pipe leaves the watcher perfectly healthy
+    // — fresh snapshot, live pid, flat counters, no drift (drift needs
+    // *advancing* input) — while no input can ever arrive, so the silence
+    // stall would poll green forever (#695). Only ask once the snapshot is
+    // otherwise healthy, and only a positive answer from tmux counts.
+    if (rising === null && updated !== this.pipeCheckedSnapshotAt) {
+      this.pipeCheckedSnapshotAt = updated;
+      if (this.publisherPipeDetached(snap)) return NO_PIPE_REASON;
+    }
     return rising;
+  }
+
+  /**
+   * True when the session's tmux pane has no pipe-pane open while the
+   * publisher snapshot describes a stream-mode watcher: no input can ever
+   * reach it, so for delivery purposes the publisher is dead even though it
+   * keeps republishing a fresh, healthy snapshot. Uses the same seam
+   * `pluk sessions` uses for its MONITORING column (`no-pipe`).
+   *
+   * A capture-mode watcher (`framesPolled` above zero) is exempt: it polls
+   * `tmux capture-pane` and never has a pipe-pane, so a missing pipe is its
+   * healthy state, not a breach. A query tmux cannot answer — no tmux
+   * installed, no such session, a wedged server after the query timeout —
+   * throws and proves nothing (a gone session already breaches the
+   * freshness and liveness objectives once the watcher's EOF'd stdin ends
+   * it), so only a live session that tmux reports as unpiped counts.
+   */
+  private publisherPipeDetached(snap: { framesPolled?: unknown }): boolean {
+    if (typeof snap.framesPolled === 'number' && snap.framesPolled > 0) return false;
+    try {
+      return !tmuxPanePipeActive(this.session);
+    } catch {
+      return false;
+    }
   }
 
   /**
