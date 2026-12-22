@@ -531,6 +531,43 @@ ERROR_PATTERN='^\s*Error:|^\s*FATAL'
 
 See `patterns/*.patterns` in this repo for complete, real-world examples.
 
+## Consumer Integration
+
+pluk supports two integration modes and commits to both:
+
+1. **Shelled-out CLI.** The consumer installs pluk (globally, or pinned on
+   `PATH`) and invokes `pluk attach` / `pluk watch` / `pluk send` /
+   `pluk subscribe` as external processes, reading the JSONL logs they
+   produce. This is how [Hive](https://github.com/hivecommons/hive) and
+   [Crux](https://github.com/hivecommons/crux) use pluk.
+2. **Bundled dependency.** The consumer declares `@hivecommons/pluk` in its
+   npm `dependencies` and uses the `pluk` binary and library that ship with
+   it — install-and-go, with no separate pluk install for the end user. This
+   is how
+   [@hivecommons/rationguard](https://www.npmjs.com/package/@hivecommons/rationguard)
+   delivers rebuttals.
+
+The compatibility surface is the same in both modes: the versioned JSONL
+event envelope ([Event Schema](#event-schema)) and the user-facing semantics
+of `attach`, `watch`, `send` and `subscribe`.
+
+Bundling has one consequence consumers must plan for: a released consumer
+carries the pluk version it was published with. Behavioral fixes in pluk —
+send timeouts, new terminal backends, stats snapshots — reach a bundling
+consumer only after that consumer bumps its dependency and cuts its own
+release.
+
+**Minimum-support policy:**
+
+- Patch releases (`0.x.y` → `0.x.y+1`) do not change send or attach behavior;
+  a bundled consumer can take them without retesting delivery.
+- Behavioral changes to send or attach semantics land in minor releases
+  (`0.x` → `0.x+1`) and are called out in the changelog, so bundled consumers
+  can review, bump and retest deliberately.
+- When a release changes send or attach semantics, release preparation
+  notifies the repositories that bundle pluk; see
+  [CONTRIBUTING.md](CONTRIBUTING.md#releases) for the checklist step.
+
 ## Works With
 
 - **[Hive](https://github.com/hivecommons/hive)** — its container image installs pluk, and every agent's tmux session is piped through `pluk watch --include-raw` into a per-session JSONL log under `/var/run/pluk/logs/`
