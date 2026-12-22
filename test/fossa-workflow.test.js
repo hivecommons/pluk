@@ -136,3 +136,38 @@ test('a missing FOSSA_API_KEY off pull_request alerts on an issue and fails the 
     assert.match(result.stdout, /actions\/runs\/7/);
   }
 });
+
+// The recovery half of the alert above: once a scan actually runs on a
+// non-PR event, FOSSA_API_KEY is configured again, so the open alert must
+// close — an open issue means scanning is currently down, and the next
+// outage opens a fresh issue instead of appending to a recovered thread
+// (#677). The event gate mirrors the alert step's so a fork PR's read-only
+// GITHUB_TOKEN never attempts the write.
+test('a running scan on a non-PR event closes the open not-configured alert', () => {
+  assert.match(
+    workflow,
+    /name: Close the not-configured alert once a scan runs\n\s+if: env\.FOSSA_API_KEY != '' && github\.event_name != 'pull_request'/,
+  );
+  const closeScript = step(workflow, 'Close the not-configured alert once a scan runs');
+  const env = {
+    ...process.env,
+    GITHUB_REPOSITORY: 'hivecommons/pluk',
+    GITHUB_RUN_ID: '7',
+    GITHUB_WORKFLOW: 'FOSSA license scan',
+    GITHUB_REF_NAME: 'main',
+    GITHUB_SERVER_URL: 'https://github.com',
+  };
+  for (const existing of ['', '42']) {
+    const result = spawnSync('bash', ['-e', '-c', `
+      gh() { if [ "$2" = list ]; then echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }
+      ${closeScript}
+    `], { env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    if (existing) {
+      assert.match(result.stdout, /^gh issue close 42 --repo hivecommons\/pluk --comment Recovered: FOSSA_API_KEY is set/);
+      assert.match(result.stdout, /actions\/runs\/7/);
+    } else {
+      assert.equal(result.stdout, '');
+    }
+  }
+});
