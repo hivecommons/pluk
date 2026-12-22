@@ -43,7 +43,7 @@ ${paintStdout(ANSI_CYAN, 'Commands:')}
   subscribe   Tail a pluk JSONL log file (from pluk watch or any other publisher)
   watch       Classify stdin line-by-line, or poll whole tmux frames (--capture)
   send        Send text to a tmux session (inject rebuttals, commands)
-  clean       Prune ended sessions' logs older than a retention age
+  clean       Prune ended sessions' logs and per-session stats snapshots older than a retention age
   patterns    Show loaded patterns for a CLI
   version     Print version
   --help, -h  Show this usage (also works after a subcommand)
@@ -665,7 +665,7 @@ function cmdClean(args: string[]): void {
     const verb = result.dryRun ? 'would prune' : 'pruned';
     console.log(
       `${paintStdout(ANSI_BOLD, 'pluk clean:')} ${verb} ${result.pruned.length}, kept ${result.kept}, failed ${result.failures.length}` +
-        ` (ended sessions, logs at least ${result.olderThanDays}d old; run dir ${result.runDir})`,
+        ` (ended sessions, logs and per-session stats snapshots at least ${result.olderThanDays}d old; run dir ${result.runDir})`,
     );
     for (const failure of result.failures) {
       log('warn', `could not remove ${failure.file} (see --json for the errno code)`);
