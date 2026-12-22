@@ -105,7 +105,8 @@ spending time on the rest of this section.
    the fix, following the existing entries in `changelog.d/`.
 3. Bump the version in `package.json`, roll the fragments into a non-empty
    `## X.Y.Z` section of `CHANGELOG.md`, and land the fix through the normal
-   PR process.
+   PR process (the routine procedure is documented in
+   [Cutting a release](../CONTRIBUTING.md#cutting-a-release)).
 4. On merge, `auto-release.yml` tags `vX.Y.Z` and dispatches `publish.yml`,
    which runs the test suite against that tag and publishes automatically.
    If tagging or dispatch fails, see `publish-failure.md`.

@@ -94,9 +94,45 @@ PR #225, which added `omp`, is a complete worked example.
 3. Run `npm test` locally.
 4. Open a PR that explains the user-visible change and links any issue it fixes.
 
+## Cutting a release
+
+Releases are cut by hand and published by automation. One PR — the *release roll* — folds the accumulated `changelog.d/` fragments into `CHANGELOG.md` and bumps `package.json`; once it merges, tagging and publishing need no further human steps.
+
+### What is unreleased
+
+Between releases, user-visible changes land as `changelog.d/` fragments (see [Making changes](#making-changes)). Unrolled fragments accumulating in `changelog.d/` is normal — they are changes that have merged but not yet shipped. To see what the next release would carry:
+
+```sh
+git fetch --tags
+git log --oneline $(git describe --tags --abbrev=0)..HEAD   # merged, unreleased commits
+ls changelog.d/
+```
+
+### The release roll
+
+1. Pick the next version `X.Y.Z`. While the project is `0.x`, user-visible changes have shipped as minor bumps (`0.12.0` → `0.13.0`).
+2. Add a `## X.Y.Z - YYYY-MM-DD` section to the top of `CHANGELOG.md`, just under the `# Changelog` heading, with Keep-a-Changelog subheadings (`### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, `### Security`) as the content requires.
+3. Move each fragment's bullets from `changelog.d/<category>-<slug>.md` under the subheading its filename prefix names (`fixed-…` → `### Fixed`, and so on), editing them to read as one section, and **delete every fragment file you rolled**. A fragment left behind after its bullets were rolled ships the same change twice — again in the next version's section. Fragments that merge while the roll PR is open can be rolled too (re-check `changelog.d/` just before merging) or left to ride the next version.
+4. Bump `"version"` in `package.json` to `X.Y.Z`.
+5. Open one PR carrying the roll and the bump (past rolls used titles like `chore(release): prepare 0.13.0`, e.g. #605). It passes the normal Test matrix like any other PR; the release gates described below run only after the merge.
+
+### What happens on merge
+
+On the push to `main`, [`auto-release.yml`](.github/workflows/auto-release.yml) checks that the tag `vX.Y.Z` does not already exist and that `CHANGELOG.md` has a non-empty `## X.Y.Z` section, then tags the merge commit and dispatches [`publish.yml`](.github/workflows/publish.yml) on the tag. `publish.yml` verifies the tag matches `package.json` and is reachable from `main`, re-runs the test suite (a single leg: Node 22 on ubuntu-latest — the full matrix is the PR gate, see [CI checks and branch protection](#ci-checks-and-branch-protection)), smoke-tests the packed tarball in a scratch project, publishes to npm via Trusted Publishing (there is no `NPM_TOKEN`), and creates the GitHub release with the `## X.Y.Z` section as its notes.
+
+Confirm the ship with:
+
+```sh
+npm view @hivecommons/pluk@latest version
+```
+
+### When it stalls
+
+A version bump **without** a rolled, non-empty `## X.Y.Z` section does not fail anything: `auto-release.yml` skips tagging, finishes green, and opens a `Release stalled: vX.Y.Z has no CHANGELOG section` issue — the release train then waits silently until the roll lands on `main` (the next push to `main` tags and dispatches). An already-existing `vX.Y.Z` tag also finishes green without publishing. Any failure in the version check, tagging, publish or release steps opens a `Release pipeline failed` issue instead. Both are triaged in [runbooks/publish-failure.md](runbooks/publish-failure.md); withdrawing a version that already reached npm is [runbooks/release-rollback.md](runbooks/release-rollback.md).
+
 ## Operations
 
-For failed publishes, bad releases, or silent monitored sessions, see the [runbooks](runbooks/README.md).
+To cut a release, see [Cutting a release](#cutting-a-release). For failed publishes, bad releases, or silent monitored sessions, see the [runbooks](runbooks/README.md).
 
 ## Developer Certificate of Origin
 
