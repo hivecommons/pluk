@@ -80,10 +80,40 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           title="Test workflow failed on main"
-          body="$GITHUB_WORKFLOW failed on ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. main is red until this is fixed, and every PR's tests run against the broken commit."
+          body="$GITHUB_WORKFLOW failed on ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/test-failure.md). main is red until this is fixed, and every PR's tests run against the broken commit."
           num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$num" ]; then
             gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            # lifecycle/frozen keeps the stale bot from closing a still-live
+            # alert (#688); if the label is gone, alert without it rather than not at all.
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --label lifecycle/frozen \
+              || { echo "::warning::could not apply the lifecycle/frozen label; opening the alert without it, so the stale bot may close it"; gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; }
+          fi
+
+  # The recovery half of the notify job (#677, the convention publish.yml,
+  # fossa.yml and scorecard.yml follow): a green push to main proves main
+  # itself tests green again, so close the open alert — an open issue always
+  # means main is currently red, and the next outage opens a fresh issue
+  # instead of appending to a recovered thread. Mirrors the notify job's
+  # event gate (push-only): a green pull_request run tests the PR's merge of
+  # main, not main itself, so it must not close the alert — and like notify
+  # it reports as skipped on PR runs and stays noise-free.
+  close-alert:
+    name: Close the failure issue on recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: test
+    if: github.event_name == 'push' && success()
+    permissions:
+      issues: write
+    steps:
+      - name: Close the recovered failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Test workflow failed on main"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: $GITHUB_WORKFLOW succeeded on ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
