@@ -372,6 +372,9 @@ test('watch counts an unreadable oversized log as logRotationFailures', async t 
     assert.equal(signal, null, 'a throwing rotation check must never kill watch');
     assert.equal(code, 0);
     assert.equal(stderr, '', 'rotation failures are swallowed, not reported');
+    // Restore read access first: the test process cannot read a mode-000
+    // file either, so checking the contents without it fails with EACCES.
+    chmodSync(logFile, 0o644);
     assert.equal(readFileSync(logFile, 'utf-8'), original, 'the unreadable log is left untouched');
   } finally {
     chmodSync(logFile, 0o644);
