@@ -94,6 +94,13 @@ rises.
    ls -l "${PLUK_RUN_DIR:-${TMPDIR:-/tmp}/pluk-$(id -u)}"/logs/             # without it
    ```
    Subscribers must use the same run directory as the publisher.
+   The default location is volatile storage: `$XDG_RUNTIME_DIR`
+   (`/run/user/<uid>` under systemd) is a tmpfs wiped on reboot and removed
+   on full logout, and `<tmpdir>` (`/tmp`) is tmpfs or age-cleaned by
+   systemd-tmpfiles on many distros. An empty `logs/` after a reboot or full
+   logout means the state was destroyed, not that nothing was monitored;
+   point `PLUK_RUN_DIR` at persistent storage before an incident if the
+   logs and stats need to survive one.
 2. Did `pluk subscribe` exit with `Timeout waiting for <path>`? The log did not
    appear within 60 s: the session was never attached, the name differs, or the
    run directory differs. See [attach-failure.md](attach-failure.md).

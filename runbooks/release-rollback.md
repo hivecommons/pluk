@@ -82,6 +82,13 @@ spending time on the rest of this section.
       pluk sessions [--run-dir=<path>]
       ```
       or list `<run-dir>/logs/*.jsonl` for each run dir in use.
+      Both read the run dir's logs, whose default location is volatile
+      storage (wiped on reboot, removed on full logout — see the
+      `PLUK_RUN_DIR` row in the README): if the host was rebooted as part of
+      the incident or its recovery, the list is empty and which sessions
+      were monitored during the bad release can no longer be reconstructed
+      from it. Operators who need this list after the fact must have
+      pointed `PLUK_RUN_DIR` at persistent storage before the incident.
    2. Re-run `pluk attach <session>` with the original options for each one.
       Re-attaching to an existing session is safe and idempotent (see the
       Recovery section of [attach-failure.md](attach-failure.md)): it

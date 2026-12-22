@@ -142,7 +142,7 @@ tmux attach -t my-agent
 
 | Variable | Default | What it does |
 |----------|---------|---------------|
-| `PLUK_RUN_DIR` | `$XDG_RUNTIME_DIR/pluk`, else `<tmpdir>/pluk-<uid>` | Directory for session metadata and JSONL event logs |
+| `PLUK_RUN_DIR` | `$XDG_RUNTIME_DIR/pluk`, else `<tmpdir>/pluk-<uid>` | Directory for session metadata and JSONL event logs. The default is volatile storage: `$XDG_RUNTIME_DIR` (`/run/user/<uid>` under systemd) is a tmpfs wiped on reboot and removed on full logout, and `<tmpdir>` (`/tmp`) is tmpfs or age-cleaned by systemd-tmpfiles on many distros, so logs and stats there are silently destroyed by a reboot or full logout. Point `PLUK_RUN_DIR` at persistent storage if you need the logs and stats after the fact (incident forensics, rollback fleet enumeration) |
 | `PLUK_LOG_MAX_BYTES` | `10485760` (10 MiB) | Positive integer byte cap for a session's event log: once exceeded, the log is trimmed to the newest lines that fit under it |
 | `PLUK_LOG_FORMAT` | `text` | Set exactly `json` for one `{"ts":"...","level":"info","message":"..."}` JSON object per pluk stderr diagnostic (`ts` is ISO 8601 wall-clock time, so a redirected log can be aligned with an incident timeline); other values retain human-readable text. `--diagnostics` health summaries are always JSON and unaffected by this variable |
 | `PLUK_LOG_KEEP_LINES` | `5000` | Positive integer; keep up to this many trailing lines across rotation, within the `PLUK_LOG_MAX_BYTES` cap |
