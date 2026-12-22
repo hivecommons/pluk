@@ -221,8 +221,15 @@ rises.
      keeps the shared file fresh. On the fallback the column can only prove
      that *some* watcher in the run dir is alive (see the Publisher
      attribution row).
-   - A missing row means the session was never attached under this run dir;
-     check for a different `--run-dir` / `PLUK_RUN_DIR` on either side.
+   - `MONITORING` reading `capture` is a healthy capture-mode watcher: tmux
+     is alive, no pipe-pane is open (capture mode polls `tmux capture-pane`
+     instead), and the session's own snapshot is fresh. A session run only
+     with `pluk watch --capture` has no `logs/<session>.jsonl`, so its row is
+     built from that snapshot — `no events`, 0 events, the snapshot's
+     `updated_at` as LAST ACTIVITY.
+   - A missing row means the session was never attached or watched under
+     this run dir; check for a different `--run-dir` / `PLUK_RUN_DIR` on
+     either side.
    - Exit 1 with a `cannot read logs dir` warning means the run dir itself is
      unreadable; see [run-dir-refused.md](run-dir-refused.md). Exit 0 with
      "No active pluk sessions found." really does mean nothing is monitored.
