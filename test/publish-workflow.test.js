@@ -111,7 +111,7 @@ test('the pipeline verifies the registry outcome after publishing', () => {
 test('registry verification retries propagation and fails when the version never appears', () => {
   const script = step(workflow, 'Registry serves the version');
   const run = (view) => spawnSync('bash', ['-e', '-c', `
-    views=0
+    counter="$(mktemp)"; echo 0 > "$counter"
     npm() {
       if [ "$1" = view ]; then ${view}; return $?; fi
       return 0
@@ -128,7 +128,8 @@ test('registry verification retries propagation and fails when the version never
 
   // Slow propagation: green on the second attempt, after waiting once.
   const slowMirror = [
-    'views=$((views+1))',
+    // npm runs in a $(...) subshell, so the attempt count lives in a file.
+    'views=$(( $(cat "$counter") + 1 )); echo "$views" > "$counter"',
     'if [ "$views" -ge 2 ]; then printf \'0.9.0\\n\'; else printf \'0.8.0\\n\'; fi',
   ].join('; ');
   result = run(slowMirror);
