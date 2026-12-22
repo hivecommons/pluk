@@ -41,6 +41,15 @@ npm run build && node --test test/patterns-semantics.test.js
 
 `node --test` accepts multiple files, so a subset works the same way. To run the whole suite without the coverage thresholds, use `node scripts/run-tests.mjs --no-coverage` — the same escape hatch the mutation run uses so a result is decided by assertions, not a coverage dip. Run plain `npm test` before opening a PR; it is the exact build + full suite + coverage gate that CI runs.
 
+### Mutation testing
+
+`npm run test:mutation` (`stryker run`, configured by `stryker.config.json`) runs the mutation suite locally. Two things to know before you start it:
+
+- **A local run is unsharded.** It mutates all of `src/**/*.ts` in one process with `coverageAnalysis: "off"`, so the whole test suite replays per mutant. The nightly [Mutation workflow](.github/workflows/mutation.yml) shards per source file for exactly this reason, and its shards take 40-95 minutes each — expect a full local run to cost roughly the shards' combined time (hours), not one shard's. To measure only what you touched, pass the same flag the workflow uses, e.g. `npx stryker run --mutate src/patterns.ts` (a `file:start-end` line range also works, as with the `mutation-shard-cut` shards).
+- **The score is advisory, not a gate.** `thresholds.break` is null (`high` 80, `low` 60), so no score fails the run — the same posture as the nightly workflow. The clear-text reporter prints the score table to the terminal; the JSON report lands in `reports/mutation/mutation.json` (`reports/` is gitignored).
+
+Local runs are incremental: results are cached in `reports/stryker-incremental.json` and the next run re-measures only mutants whose code changed, which makes a scoped re-run after an edit much cheaper. The nightly workflow passes `--force` to bypass the cache and measure fresh; a local run without it reuses the cache.
+
 ## Making changes
 
 - Keep changes focused and add tests for behavior changes.
