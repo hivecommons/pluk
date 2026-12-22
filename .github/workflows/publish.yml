@@ -154,7 +154,10 @@ jobs:
           if [ -n "$num" ]; then
             gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            # lifecycle/frozen keeps the stale bot from closing a still-live
+            # alert (#688); if the label is gone, alert without it rather than not at all.
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --label lifecycle/frozen \
+              || { echo "::warning::could not apply the lifecycle/frozen label; opening the alert without it, so the stale bot may close it"; gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; }
           fi
 
   # The recovery half of the notify job: a green pipeline closes the open

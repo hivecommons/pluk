@@ -1,0 +1,76 @@
+// Guards the failure-alert issues against the stale bot (#688). stale.yml
+// calls the infra reusable stale workflow, which marks an inactive issue
+// stale after 90 days and closes it 90 days later unless it carries an
+// exempt label. An alert issue tracks a failure that may still be live with
+// no further activity (a failed publish whose tag already exists is never
+// touched again), so every alert must open with lifecycle/frozen: a label
+// that exists in the repo and is in the reusable workflow's default
+// exempt_labels. If the label cannot be applied, the alert must still open.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { step } from './helpers/workflow-steps.js';
+
+const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8');
+
+const ALERTS = [
+  ['publish.yml', 'Open or update the failure issue'],
+  ['auto-release.yml', 'Alert that the release is stalled'],
+  ['auto-release.yml', 'Alert that the release pipeline failed'],
+  ['fossa.yml', 'Alert when FOSSA_API_KEY is not configured'],
+];
+
+const env = {
+  ...process.env,
+  TAG: 'v0.10.0',
+  GITHUB_REF_NAME: 'v0.10.0',
+  GITHUB_REPOSITORY: 'hivecommons/pluk',
+  GITHUB_RUN_ID: '7',
+  GITHUB_WORKFLOW: 'Publish',
+  GITHUB_SERVER_URL: 'https://github.com',
+};
+
+// `labelFails` makes the mocked `gh issue create` reject any --label, as gh
+// does when the label does not exist in the repository.
+const run = (script, labelFails) => spawnSync('bash', ['-e', '-c', `
+  gh() {
+    if [ "$2" = list ]; then return 0; fi
+    printf 'gh %s\\n' "$*"
+    case " $* " in *" --label "*) ${labelFails ? 'echo "could not add label" >&2; return 1' : 'return 0'};; esac
+  }
+  ${script}
+`], { env, encoding: 'utf8' });
+
+test('every gh issue create in the workflows is a stale-exempt alert step', () => {
+  const files = ['publish.yml', 'auto-release.yml', 'fossa.yml'];
+  const creates = files.flatMap((f) => read(f).match(/^\s+gh issue create .*$/gm) ?? []);
+  assert.equal(creates.length, ALERTS.length);
+  for (const line of creates) assert.match(line, /--label lifecycle\/frozen/);
+});
+
+test('stale.yml keeps lifecycle/frozen exempt', () => {
+  const stale = read('stale.yml');
+  const exempt = stale.match(/exempt_labels:\s*['"]?([^'"\n]+)/);
+  // No input means the reusable workflow's default list, which includes it.
+  if (exempt) assert.ok(exempt[1].split(',').map((l) => l.trim()).includes('lifecycle/frozen'), exempt[1]);
+});
+
+for (const [file, name] of ALERTS) {
+  test(`${file} "${name}" opens the alert with the stale-exempt label`, () => {
+    const r = run(step(read(file), name), false);
+    const creates = r.stdout.match(/^gh issue create .*$/gm) ?? [];
+    assert.equal(creates.length, 1, r.stdout);
+    assert.match(creates[0], /--label lifecycle\/frozen/);
+    assert.match(creates[0], /actions\/runs\/7/);
+  });
+
+  test(`${file} "${name}" still opens the alert when the label cannot be applied`, () => {
+    const r = run(step(read(file), name), true);
+    const creates = r.stdout.match(/^gh issue create .*$/gm) ?? [];
+    assert.equal(creates.length, 2, r.stdout);
+    assert.doesNotMatch(creates[1], /--label/);
+    assert.match(creates[1], /actions\/runs\/7/);
+    assert.match(r.stdout, /::warning::could not apply the lifecycle\/frozen label/);
+  });
+}
