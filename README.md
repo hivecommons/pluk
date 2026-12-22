@@ -441,6 +441,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 |--------|-----------|---------|
 | `parseEvent` | `(line: string) => PlukEvent \| null` | Parse one JSONL log line into a `PlukEvent`, validating the envelope shape. Returns `null` for malformed JSON, non-objects, arrays, or objects missing a string `type`/`ts` and a `data` record of strings — anything a consumer that dereferences `event.data[...]` could not safely read. Use this to read pluk's JSONL logs instead of a blind `JSON.parse` cast. |
 | `createEvent` | `(session: string, pane: string, source: string, seq: number, type: PlukEventType, data: Record<string, string>) => PlukEvent` | Build a versioned `v: 1` event envelope in the [Event Schema](#event-schema) shape (timestamp and pid filled in). |
+| `EVENT_VERSION` | constant (`number`) | The envelope schema version `createEvent` stamps into `v` (currently `1`). Subscribers skip lines whose `v` is greater than this value; see [Schema version bumps](#schema-version-bumps) for the bump process. |
 | `PlukEvent` | type | The envelope interface: `v`, `ts`, `seq`, `pid`, `session`, `pane`, `source`, `type`, `data`. |
 | `PlukEventType` | type | Union of the event types listed under [Event Types](#event-types). |
 
