@@ -1,0 +1,2 @@
+- The README, `pluk --help` and the bug-report form's Command dropdown now document the `pluk ls` and `pluk classify` subcommand aliases (of `pluk sessions` and `pluk watch`) and the `--session=<session>` flag form of `pluk send`, so tooling that uses those spellings is no longer undocumented surface (#679).
+- Added `test/cli-alias-docs.test.js`, a drift test that parses the alias pairs out of the `src/cli.ts` dispatch switch and fails `npm test` when one is missing from any documented surface, so the docs and the dispatch cannot drift apart again.
