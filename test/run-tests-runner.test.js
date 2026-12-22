@@ -123,12 +123,12 @@ test('cli-support-matrix skips its src/attach.ts text guards under PLUK_UNDER_ST
   assert.match(sandboxed.stdout, /^# pass [1-9]/m, 'the README/bundled-patterns tests still run');
 });
 
-// Same shape for the src/subscriber.ts line-range guard in
+// Same shape for the src/ line-range cut guard in
 // test/mutation-workflow.test.js: it parses the real source with the
 // TypeScript compiler, so against the instrumented sandbox copy it reports a
-// straddling node and fails every subscriber shard's dry run.
-test('mutation-workflow skips its src/subscriber.ts line-range guard under PLUK_UNDER_STRYKER', {
-  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'spawns the subscriber.ts line-range guard against instrumented source',
+// straddling node and fails every shard's dry run.
+test('mutation-workflow skips its src/ line-range cut guard under PLUK_UNDER_STRYKER', {
+  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'spawns the src/ line-range cut guard against instrumented source',
 }, () => {
   const run = (env) => {
     const childEnv = { ...process.env, ...env };
@@ -145,7 +145,7 @@ test('mutation-workflow skips its src/subscriber.ts line-range guard under PLUK_
 
   const sandboxed = run({ PLUK_UNDER_STRYKER: '1' });
   assert.equal(sandboxed.status, 0, sandboxed.stdout + sandboxed.stderr);
-  assert.match(sandboxed.stdout, /^# skipped 1$/m, 'only the subscriber.ts line-range guard should skip');
+  assert.match(sandboxed.stdout, /^# skipped 1$/m, 'only the src/ line-range cut guard should skip');
   assert.match(sandboxed.stdout, /^# pass [1-9]/m, 'the select-step and synthetic straddle tests still run');
 });
 

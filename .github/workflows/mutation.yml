@@ -1,19 +1,21 @@
 # Advisory mutation-testing report (#405, #420). Report-only: stryker
 # thresholds.break is null and every Stryker job is continue-on-error, so no
 # score can fail a build. It runs only on its nightly schedule and on manual
-# dispatch, never on a pull request: individual shards take 40-60 minutes
-# (the unsplit cli.ts has never finished at all), which is runner cost a
-# report-only check does not need to spend on every PR. (Until
-# kubestellar/infra#166 the cost also blocked admission -- pluk was not in
-# tide.context_options, so Tide counted these contexts as required and held
-# green PRs for up to an hour; that is fixed on the Prow side, and the job
-# comment below records it. The nightly-only trigger is a cost call, not an
-# admission workaround.) Each source file is mutated in its own matrix job
-# because the command runner replays the whole suite (30-50 s) per mutant,
-# so a single job for the whole tree (or even for one large file) never
-# finished inside its timeout and no report was ever written. The nightly
-# run mutates every file from scratch (no incremental restore, so a result
-# is always a fresh measurement). A ratchet is a separate decision.
+# dispatch, never on a pull request: individual shards take 40-95 minutes,
+# which is runner cost a report-only check does not need to spend on every
+# PR. (Until kubestellar/infra#166 the cost also blocked admission -- pluk
+# was not in tide.context_options, so Tide counted these contexts as required
+# and held green PRs for up to an hour; that is fixed on the Prow side, and
+# the job comment below records it. The nightly-only trigger is a cost call,
+# not an admission workaround.) Each source file is mutated in its own matrix
+# job because the command runner replays the whole suite (30-50 s) per
+# mutant, so a single job for the whole tree (or even for one large file)
+# never finished inside its timeout and no report was ever written; a file
+# too large for one runner window carries a `mutation-shard-cut` comment in
+# the source and runs as several line-range shards instead (src/cli.ts,
+# src/attach.ts and src/subscriber.ts do today). The nightly run mutates
+# every file from scratch (no incremental restore, so a result is always a
+# fresh measurement). A ratchet is a separate decision.
 name: Mutation (advisory)
 
 on:
@@ -41,16 +43,26 @@ jobs:
         id: files
         run: |
           list=$(git ls-files 'src/*.ts' 'src/**/*.ts' | { grep -v '\.test\.ts$' || true; })
-          # subscriber.ts is the one shard that has never finished; mutate it as two
-          # line ranges so each job stays well inside the window a runner survives.
-          # The cut is the line of the `mutation-shard-cut` comment in the source, so
-          # editing subscriber.ts moves the cut with it and never needs this file.
-          if printf '%s\n' "$list" | grep -qx 'src/subscriber.ts'; then
-            cut=$(grep -n 'mutation-shard-cut' src/subscriber.ts | cut -d: -f1)
-            [ "$(printf '%s\n' "$cut" | grep -c .)" = 1 ] || { echo "::error file=src/subscriber.ts::expected exactly one mutation-shard-cut comment"; exit 1; }
-            list=$(printf '%s\n' "$list" | sed "s|^src/subscriber\\.ts\$|src/subscriber.ts:1-$cut\\nsrc/subscriber.ts:$((cut + 1))-9999|")
-          fi
-          files=$(printf '%s\n' "$list" | sed '/^$/d' | sort -u | jq -R . | jq -sc .)
+          # Any tracked source file may carry one or more `mutation-shard-cut`
+          # comments; each cut line splits that file into its own Stryker
+          # --mutate line-range shards, so a file too large for one runner
+          # window is split in the source rather than by a hardcoded list in
+          # this workflow. The cut is the line of the comment, so editing a
+          # file moves its cuts with it and never needs this workflow.
+          # test/mutation-workflow.test.js fails `npm test` when a cut lands
+          # inside a statement or class member: Stryker drops the mutants of
+          # any node that crosses a --mutate range boundary.
+          shards=$(printf '%s\n' "$list" | while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            if grep -q 'mutation-shard-cut' "$f"; then
+              awk -v file="$f" 'BEGIN { prev = 1 }
+                /mutation-shard-cut/ { print file ":" prev "-" NR; prev = NR + 1 }
+                END { print file ":" prev "-9999" }' "$f"
+            else
+              printf '%s\n' "$f"
+            fi
+          done)
+          files=$(printf '%s\n' "$shards" | sed '/^$/d' | sort -u | jq -R . | jq -sc .)
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "Mutating: $files"
           [ "$files" != "[]" ] || echo "No tracked src files; skipping mutation run."
@@ -64,15 +76,22 @@ jobs:
     # optional (kubestellar/infra#166 marks the `mutation (...)` family
     # optional org-wide for hivecommons; before that fix these contexts were
     # required for pluk and held green PRs -- see the header). Stryker
-    # replays the whole suite per mutant, so a shard's cost
-    # tracks its mutant count and the two big files dominate: observed shards
-    # run 38-56 minutes (src/watch.ts, the src/subscriber.ts halves), and an
-    # unsplit src/cli.ts never finished inside the old 170-minute window. 85
-    # minutes is ~1.5x the slowest shard ever seen to complete, so anything
-    # that still runs past it is pathological; the Summary step already
-    # reports "Not measured" when Stryker is cut off, which is the honest
-    # outcome for a shard that size.
-    timeout-minutes: 90
+    # replays the whole suite per mutant, so a shard's cost tracks its
+    # mutant count. Observed complete runtimes (nightly 2026-12-21, whole
+    # -file shards under the pre-bound workflow): src/cli.ts 158 min and
+    # src/attach.ts 116 min -- both larger than every bound this workflow
+    # has ever had, which is why those two files now carry a
+    # mutation-shard-cut and run as two half shards (~60-95 min expected) --
+    # while every other shard completed in 39-62 min. Night-to-night
+    # variance is over 2x: on 2026-12-22, the first run under the former
+    # 85-minute bound, six of twenty shards -- including shards that had
+    # completed in 39-62 min the night before -- were killed at the step
+    # timeout before Stryker wrote any report (#662). 240 minutes is ~2.5x
+    # the slowest expected post-split shard, which absorbs that variance
+    # while staying inside the 360-minute hosted-runner job cap; anything
+    # still running past it is pathological, and the summary job reports
+    # the shard as not measured instead of letting a green run hide it.
+    timeout-minutes: 250
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -93,7 +112,7 @@ jobs:
 
       - name: Stryker (${{ matrix.file }}, fresh measurement)
         id: stryker
-        timeout-minutes: 85
+        timeout-minutes: 240
         continue-on-error: true
         env:
           FILE: ${{ matrix.file }}
@@ -123,3 +142,72 @@ jobs:
           path: reports/
           if-no-files-found: ignore
           retention-days: 14
+
+      # Every Stryker job is continue-on-error, so a shard killed at the step
+      # timeout still ends "success" and only its own Summary step says "Not
+      # measured". Record the outcome where the summary job below can count
+      # it, so the run level cannot hide an unmeasured part of the codebase
+      # (#662).
+      - name: Record shard outcome
+        if: always()
+        env:
+          FILE: ${{ matrix.file }}
+          OUTCOME: ${{ steps.stryker.outcome }}
+          INDEX: ${{ strategy.job-index }}
+        run: |
+          mkdir -p shard-outcome
+          printf '%s\t%s\n' "$OUTCOME" "$FILE" > "shard-outcome/$INDEX"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: mutation-outcome-${{ github.run_id }}-${{ strategy.job-index }}
+          path: shard-outcome/
+          retention-days: 14
+
+  # Run-level visibility for the advisory gate: the per-shard jobs above
+  # cannot fail the run, so the only honest top-line signal is a count of how
+  # many shards actually produced a score (#662).
+  summary:
+    needs: [select, mutation]
+    if: ${{ !cancelled() && needs.select.outputs.files != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        continue-on-error: true
+        with:
+          path: shard-outcomes
+          pattern: mutation-outcome-${{ github.run_id }}-*
+          merge-multiple: true
+
+      - name: Run-level mutation summary
+        env:
+          FILES: ${{ needs.select.outputs.files }}
+        run: |
+          expected=$(printf '%s' "$FILES" | jq 'length')
+          measured=0
+          recorded=0
+          outcomes=$(find shard-outcomes -type f 2>/dev/null || true)
+          for f in $outcomes; do
+            recorded=$((recorded + 1))
+            if [ "$(cut -f1 "$f")" = success ]; then measured=$((measured + 1)); fi
+          done
+          {
+            echo "## Mutation run summary (advisory)"
+            if [ "$measured" -ge "$expected" ]; then
+              echo "All $expected shards measured."
+            else
+              echo "**$((expected - measured)) of $expected shards not measured** -- the per-shard jobs are continue-on-error, so a green run above does not mean the whole of \`src/\` was measured:"
+              for f in $outcomes; do
+                outcome=$(cut -f1 "$f")
+                file=$(cut -f2 "$f")
+                if [ "$outcome" != success ]; then
+                  echo "- \`$file\`: Stryker exited \`$outcome\`; no score reported"
+                fi
+              done
+              if [ "$recorded" -lt "$expected" ]; then
+                echo "- $((expected - recorded)) shard(s) recorded no outcome at all (job cut off before the record step)"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
