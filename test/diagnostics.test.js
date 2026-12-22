@@ -196,7 +196,10 @@ test('startDiagnostics writes periodic and final JSON lines with fixed keys only
     // Wall-clock ts (#606): ISO 8601 with millisecond precision, like event.ts.
     assert.match(p.ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, 'diagnostics lines carry a wall-clock ts');
     assert.ok(!Number.isNaN(Date.parse(p.ts)));
-    assert.deepEqual(Object.keys(p).sort(), ['command', 'final', 'linesRead', 'pluk_diagnostics', 'ts', 'uptime_s']);
+    // The reporting process's pid (#694): matches the stats snapshots, so
+    // interleaved health lines from sibling pluk processes can be attributed.
+    assert.equal(p.pid, process.pid, 'diagnostics lines carry the reporting process pid');
+    assert.deepEqual(Object.keys(p).sort(), ['command', 'final', 'linesRead', 'pid', 'pluk_diagnostics', 'ts', 'uptime_s']);
   }
   assert.equal(parsed.at(-1).final, true);
   assert.ok(parsed.slice(0, -1).every(p => p.final === false));
@@ -221,6 +224,7 @@ test('pluk watch --diagnostics prints a final summary on stderr and keeps stdout
   assert.equal(diag.length, 1, `expected one final summary, stderr: ${res.stderr}`);
   assert.equal(diag[0].command, 'watch');
   assert.equal(diag[0].final, true);
+  assert.equal(diag[0].pid, res.pid, 'the summary names the process that wrote it, joinable with its stats snapshot');
   assert.match(diag[0].ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, 'final summary carries a wall-clock ts');
   assert.equal(diag[0].linesSeen, 2);
   assert.equal(diag[0].eventsEmitted, events.length);
