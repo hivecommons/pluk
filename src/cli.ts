@@ -429,7 +429,16 @@ function cmdWatch(args: string[]): void {
     }
   }
 
-  const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats(), statsWriteFailures, diagnosticsWriteFailures }), diagnosticsFlag);
+  // Classification coverage (#655): the stats snapshots above deliberately
+  // include ...watcher.classificationStats() because a watcher whose patterns
+  // stop matching stays green on every other stated objective — linesSeen
+  // rises, every failure counter stays flat — and the stderr health stream is
+  // what an operator actually reads during an incident. Without these keys
+  // here, spotting pattern drift means polling the stats file separately.
+  // Same fixed keys as the stats publication, bounded by PATTERN_KEYS.
+  const stopDiagnostics = startDiagnostics('watch', () => ({
+    ...watcher.stats(), ...watcher.classificationStats(), statsWriteFailures, diagnosticsWriteFailures,
+  }), diagnosticsFlag);
   process.on('exit', stopDiagnostics);
 
   // Same as subscribe: a SIGTERM from an operator or supervisor must run the
