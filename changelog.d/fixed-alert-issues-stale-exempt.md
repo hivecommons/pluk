@@ -1,0 +1,1 @@
+- The failure-alert issues opened by the publish, auto-release and FOSSA workflows now carry the `lifecycle/frozen` label, so the stale bot no longer marks and auto-closes an unresolved alert after ~180 days of inactivity; if the label cannot be applied, the alert still opens without it and the run logs a warning (#688).

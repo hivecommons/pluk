@@ -160,8 +160,12 @@ rises.
    re-attach (`pluk patterns --patterns-dir=<dir>` checks the set).
    `logRotationFailures`
    above 0 means the session log could not be rotated (often an unwritable
-   `logs/<session>.jsonl`) and keeps growing past `PLUK_LOG_MAX_BYTES`; fix its
-   ownership and mode (`0600`, owned by you) and re-attach. `statsWriteFailures`
+   `logs/<session>.jsonl`, sometimes one that can no longer be read back —
+   unreadable mode, or a size past Node's single-read buffer limit from a
+   `PLUK_LOG_MAX_BYTES` set too high) and keeps growing past
+   `PLUK_LOG_MAX_BYTES`; fix its ownership and mode (`0600`, owned by you),
+   or lower `PLUK_LOG_MAX_BYTES` below that read limit, and re-attach.
+   `statsWriteFailures`
    (in `--diagnostics` output, and in the file once writes recover) above 0 means
    the watcher is alive but could not write this file, so a stale file does not
    prove it died; check the run dir is writable. Concurrent watchers on one
