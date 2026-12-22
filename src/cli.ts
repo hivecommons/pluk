@@ -7,7 +7,8 @@ import { startDiagnostics, log, MAX_INTERVAL_MS } from './diagnostics.js';
 import { PLUK_EVENT_TYPES, type PlukEventType } from './event.js';
 import { listAvailableCLIs, bundledPatternsDir, getPatterns, getPatternsWithProvenance, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
 import { discoverSessionsWithStatus } from './sessions.js';
-import { resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
+import { pruneEndedSessionLogs, logRetentionDays } from './retention.js';
+import { ensurePrivateDirectory, isRefusalError, resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
 import { attach, SESSION_BACKENDS, splitShellWords } from './attach.js';
 import { controlAttach, controlHasSession } from './control.js';
 import { tmuxAttach } from './tmux.js';
@@ -19,8 +20,9 @@ import { COMMAND_FLAGS, parseArgs } from './cli-args.js';
 
 /**
  * How often a running `pluk watch` checks its log file for rotation. The same
- * tick republishes stats/watch.json, so it is tied to the cadence that
- * `pluk sessions` uses for its freshness threshold.
+ * tick republishes stats/watch.json (stats/classify.json for the session-less
+ * pipe), so it is tied to the cadence that `pluk sessions` uses for its
+ * freshness threshold.
  */
 const LOG_ROTATE_CHECK_INTERVAL_MS = LOCAL_STATS_INTERVAL_MS;
 
@@ -30,10 +32,11 @@ function usage(): void {
 ${paintStdout(ANSI_CYAN, 'Usage:')}
   pluk attach <session> [--cli=claude] [--rationguard] [--rationguard-bin=<cmd>] [--rebuttal=send] [--dangerous] [--verbose] [--command=<cmd>] [--cli-args=<args>] [--run-dir=<path>] [--no-raw] [--dir=<path>] [--no-open] [--backend=tmux|libghostty]
   pluk open <session> [--run-dir=<path>]
-  pluk sessions [--run-dir=<path>] [--json]
+  pluk sessions [--run-dir=<path>] [--json] [--active]
   pluk subscribe <session> [--run-dir=<path>] [--filter=type1,type2] [--from-beginning] [--verbose] [--diagnostics[=secs]] [--stall-after=<secs>] [--exit-on-gap]
   pluk watch <session> [--cli=claude] [--filter=type1,type2] [--include-raw] [--capture[=ms]] [--diagnostics[=secs]] [--patterns-dir=<dir>] [--pane=<pane>] [--run-dir=<path>]
   pluk send <session> [--session=<session>] --text="<text>" [--enter] [--literal] [--run-dir=<path>]
+  pluk clean [--older-than=<days>] [--dry-run] [--run-dir=<path>] [--json]
   pluk patterns [--cli=claude] [--patterns-dir=<dir>]
   pluk version
 
@@ -44,6 +47,7 @@ ${paintStdout(ANSI_CYAN, 'Commands:')}
   subscribe   Tail a pluk JSONL log file (from pluk watch or any other publisher)
   watch       Classify stdin line-by-line, or poll whole rendered frames (--capture)
   send        Send text to a session (inject rebuttals, commands)
+  clean       Prune ended sessions' logs older than a retention age
   patterns    Show loaded patterns for a CLI
   version     Print version
   --help, -h  Show this usage (also works after a subcommand)
@@ -290,15 +294,17 @@ function cmdWatch(args: string[]): void {
   // it; the counting rationale is at reportStats below.
   let statsWriteFailures = 0;
 
-  // Two skip reasons, only one of which is silent. Without a session
-  // positional the "stdin" label is only a placeholder: this watch is not
-  // writing to any <run-dir>/logs file, so it must not rotate one and the
-  // skip stays quiet. An unsafe session label is different: this watch is
-  // meant to pair with a log file, so skipping rotation and stats/watch.json
-  // publication is a real degradation — without a warning, `pluk sessions`
-  // reports the watcher as stale forever while events keep flowing, and the
-  // log grows past PLUK_LOG_MAX_BYTES with nothing explaining either. The
-  // skip itself stays: an unsafe label must not become a path segment.
+  // Two no-log paths, only one of which is silent about rotation. Without a
+  // session positional the "stdin" label is only a placeholder: this watch is
+  // not writing to any <run-dir>/logs file, so it must not rotate one and the
+  // skip stays quiet — but it still publishes a snapshot, under the dedicated
+  // stats/classify.json (#643, see the block below). An unsafe session label
+  // is different: this watch is meant to pair with a log file, so skipping
+  // rotation and stats/watch.json publication is a real degradation — without
+  // a warning, `pluk sessions` reports the watcher as stale forever while
+  // events keep flowing, and the log grows past PLUK_LOG_MAX_BYTES with
+  // nothing explaining either. The skip itself stays: an unsafe label must not
+  // become a path segment.
   let logPathArmed = false;
   if (positional[0] !== undefined) {
     try {
@@ -315,6 +321,24 @@ function cmdWatch(args: string[]): void {
     // any setup failure here skips rotation and stats exactly as before.
     try {
       const runDir = resolveRunDir(flags['run-dir']);
+      // A refused run dir (foreign-owned, symlinked, or a non-directory —
+      // e.g. `/tmp/pluk-<uid>` pre-created by root via `sudo`) fails every
+      // stats write inside writeLocalStats, which swallows the reason, so
+      // the only symptoms would be a missing stats/watch-<session>.json and
+      // a `pluk sessions` row that reads stale forever while events keep
+      // flowing. Probe the guard once and say why, mirroring the
+      // unsafe-label warning above; arming itself is unchanged, so
+      // statsWriteFailures keeps counting in --diagnostics and writes
+      // recover if the dir is later fixed. Generic write failures (an
+      // unreadable or read-only run dir that passes the guard) stay silent
+      // as before — those can recover on their own.
+      try {
+        ensurePrivateDirectory(runDir);
+      } catch (err) {
+        if (isRefusalError(err)) {
+          log('warn', `${(err as Error).message}. Stats publication cannot succeed while the guard trips, so "pluk sessions" reports this watcher as stale while events keep flowing (see runbooks/run-dir-refused.md).`);
+        }
+      }
       const logFile = join(runDir, 'logs', `${session}.jsonl`);
       // A failed rotation stays off stderr (pipe-pane must not get noisy), so
       // count it here: an unwritable log would otherwise grow without bound
@@ -351,6 +375,37 @@ function cmdWatch(args: string[]): void {
       });
     } catch {
       // Skip rotation/stats publication; the event stream keeps flowing.
+    }
+  } else if (positional[0] === undefined) {
+    // The session-less classify pipe (`pluk-classify`, `pluk watch` with no
+    // session positional) writes no log file, so there is nothing to rotate —
+    // but its health counters still need a durable home (#643). A consumer
+    // that reads only stdout, which is exactly how rationguard uses this
+    // pipe, cannot see the stderr warnings for a patterns-dir fallback, a
+    // detector disabled by an invalid regex, or events lost to a closed
+    // output pipe, and the process still exits 0 — so publish the same
+    // counters a session'd watcher publishes, on the same 30 s cadence, under
+    // the dedicated stats/classify.json. Never stats/watch.json: that file is
+    // the freshness fallback for session'd watchers, and a session-less
+    // writer would mask a dead watcher there. Best-effort like the armed
+    // block: an unusable run dir must not kill a pipe that keeps classifying.
+    try {
+      const runDir = resolveRunDir(flags['run-dir']);
+      const reportStats = (): void => {
+        if (!writeLocalStats('classify', {
+          ...watcher.stats(), ...watcher.classificationStats(), statsWriteFailures,
+          patternsSource: provenance.source, detectorsDisabled: provenance.detectorsDisabled,
+        }, runDir)) statsWriteFailures++;
+      };
+      reportStats();
+      const statsInterval = setInterval(reportStats, LOG_ROTATE_CHECK_INTERVAL_MS);
+      statsInterval.unref();
+      process.on('exit', () => {
+        clearInterval(statsInterval);
+        reportStats();
+      });
+    } catch {
+      // Skip stats publication; the event stream keeps flowing.
     }
   }
 
@@ -450,7 +505,7 @@ function cmdOpen(args: string[]): void {
 function cmdSessions(args: string[]): void {
   const { flags } = parseArgs(args, COMMAND_FLAGS['sessions']!, 'sessions');
   const runDir = flags['run-dir'] ?? process.env['PLUK_RUN_DIR'];
-  const { sessions, logsDirError, tmuxError } = discoverSessionsWithStatus(runDir);
+  const { sessions, logsDirError, tmuxError } = discoverSessionsWithStatus(runDir, { activeOnly: flags['active'] === 'true' });
 
   // The runbooks send operators here during incidents, so "cannot read" must
   // not look like "nothing monitored": an unreadable logs dir warns on stderr
@@ -589,6 +644,44 @@ function cmdSend(args: string[]): void {
   }
 }
 
+function cmdClean(args: string[]): void {
+  const { flags } = parseArgs(args, COMMAND_FLAGS['clean']!, 'clean');
+  const runDir = flags['run-dir'] ?? process.env['PLUK_RUN_DIR'];
+
+  let olderThanDays: number | undefined;
+  if (flags['older-than'] !== undefined) {
+    olderThanDays = Number(flags['older-than']);
+    if (!Number.isInteger(olderThanDays) || olderThanDays <= 0) {
+      log('error', `--older-than expects a positive integer number of days`);
+      process.exit(2);
+    }
+  } else {
+    olderThanDays = logRetentionDays();
+  }
+  if (olderThanDays === undefined) {
+    log('error', `pluk clean needs a retention age: pass --older-than=<days> or set PLUK_LOG_RETENTION_DAYS to a positive integer`);
+    process.exit(2);
+  }
+
+  const result = pruneEndedSessionLogs({ runDir, olderThanDays, dryRun: flags['dry-run'] === 'true' });
+
+  if (flags['json'] === 'true') {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    const verb = result.dryRun ? 'would prune' : 'pruned';
+    console.log(
+      `${paintStdout(ANSI_BOLD, 'pluk clean:')} ${verb} ${result.pruned.length}, kept ${result.kept}, failed ${result.failures.length}` +
+        ` (ended sessions, logs at least ${result.olderThanDays}d old; run dir ${result.runDir})`,
+    );
+    for (const failure of result.failures) {
+      log('warn', `could not remove ${failure.file} (see --json for the errno code)`);
+    }
+  }
+  // A sweep that could not remove everything it selected must not report
+  // success to the scheduler that invoked it.
+  if (result.failures.length > 0) process.exit(1);
+}
+
 // Dedicated bin names are pinned to one subcommand; the generic `pluk` bin
 // reads it from argv. Keep this the only place that mapping lives.
 const BIN_COMMANDS: Record<string, string> = {
@@ -650,6 +743,9 @@ function main(): void {
         break;
       case 'send':
         cmdSend(rest);
+        break;
+      case 'clean':
+        cmdClean(rest);
         break;
       case 'patterns':
         cmdPatterns(rest);

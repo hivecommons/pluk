@@ -11,7 +11,8 @@ to an idle agent, so rate limits, errors and stalls go unnoticed.
 ## Objectives
 
 Targets for the pipeline (attach, watch, JSONL log, subscribe, and the rationguard
-watcher that consumes it), expressed in
+watcher that consumes it; the session-less classify pipe has its own section
+below), expressed in
 signals pluk already emits. A breach means open this runbook.
 
 | Objective | Signal | Target |
@@ -28,13 +29,35 @@ signals pluk already emits. A breach means open this runbook.
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period; `pluk subscribe --exit-on-gap` exits 1 the moment it rises, so a supervisor can restart the consumer, with `--from-beginning` to replay the lost lines |
 | Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
 | Log writability | `logRotationFailures` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
-| Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` — or their per-session twins — once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died |
+| Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` — or their per-session twins — once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died. While the run dir itself is refused by the guard the file can never appear and the counter is unreachable from it — stderr/`--diagnostics` is then the only source (see Triage step 5) |
 | Detection/rebuttal liveness | `rationguardWatchers` in `pluk sessions --json` (`RATIONGUARD` column): this user's processes matching `rationguard watch <session>` | Exactly 1 for every session attached with `--rationguard`, always while attached. `?` can also mean a watcher is running under a bin pluk cannot identify (custom `--rationguard-bin` not set in `PLUK_RATIONGUARD_BIN` for this shell): check `pgrep -af 'watch <session>'`. 0 means the session runs with no excuse detection and no rebuttals; see [attach-failure.md](attach-failure.md) |
 
 The table above covers detection and delivery of events to consumers. The
 other half of the rationguard rebuttal path — transporting the rebuttal to the
 agent over `pluk send` — has its own objectives in
 [send-failure.md](send-failure.md).
+
+### Session-less classify pipe
+
+`pluk watch` with no session positional — the `pluk-classify` bin, the form
+`@hivecommons/rationguard` shells out to — writes no JSONL log, so it
+publishes no `stats/watch.json` (a session-less writer would keep that file
+fresh while a session'd watcher is dead). It publishes its own snapshot at
+`<run-dir>/stats/classify.json` — initially, every 30 s, and on exit — with
+the same health counters a session'd watcher publishes. A consumer that reads
+only the pipe's stdout cannot see its stderr, so the snapshot is the only
+durable signal for a degraded classify run that still exits 0:
+
+| Objective | Signal | Target |
+| --- | --- | --- |
+| Classify freshness | Age of `updated_at` in `<run-dir>/stats/classify.json` | Under 60 s while the pipe runs; the file is rewritten every 30 s, so 60 s is two missed writes. The file outlives the process, so a stale file means the pipe exited or hung unless `statsWriteFailures` is above 0 |
+| Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/classify.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which a stdout-only consumer never sees, so this is the only durable signal |
+| Input, classification, sink and output health | `classifyErrors`, `inputErrors`, `emitErrors`, `outputErrors` in `stats/classify.json` | 0 over any period; a rising `outputErrors` means events are classified but not delivered (for example a closed consumer pipe) |
+| Stats writability | `statsWriteFailures` in `stats/classify.json` | 0; above 0, a stale snapshot does not prove the pipe died |
+
+Concurrent session-less pipes sharing a run dir replace the same
+`stats/classify.json`, so its freshness only proves that *some* classify pipe
+is alive — use a run dir per pipe when each needs to be scraped independently.
 
 Consumers that cannot poll the snapshot can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
@@ -97,11 +120,29 @@ rises.
    `updated_at` is within the last 60 s (see Objectives) and `pid` is running;
    a stale file means the watcher exited or hung (the file outlives the process)
    unless `statsWriteFailures` is above 0 (see below). No file at all, while
-   events keep flowing, means the session label failed pluk's safe-name check
-   (letters, numbers, `_`, `-` only — a tmux name containing a space counts):
-   the watcher warned on its stderr at startup and skipped rotation and stats
-   publication rather than derive a log path from the unsafe label; rename the
-   session and re-wire the pipe-pane.
+   events keep flowing, has two causes — the watcher warned on its stderr at
+   startup for both, but pipe-pane discards that stderr, so tell them apart
+   through the run dir itself:
+   - The session label failed pluk's safe-name check (letters, numbers, `_`,
+     `-` only — a tmux name containing a space counts): the watcher skipped
+     rotation and stats publication rather than derive a log path from the
+     unsafe label; rename the session and re-wire the pipe-pane.
+   - The run dir was refused by pluk's ownership/symlink guard (a
+     foreign-owned dir — `/tmp/pluk-<uid>` or `$XDG_RUNTIME_DIR/pluk`
+     pre-created by another user or by root via `sudo` — a symlinked path, or
+     a non-directory where the run dir should be): every stats write fails
+     inside the watcher, so no snapshot can ever appear, and
+     `statsWriteFailures` cannot be read from the file either — writes never
+     recover while the guard trips, so stderr/`--diagnostics` is the only
+     place the counter appears, and only for a watcher run manually with a
+     visible stderr. Check the owner and type of the resolved run dir against
+     `id -u`:
+     ```sh
+     ls -ldn "<run-dir>"
+     ```
+     and fix it per [run-dir-refused.md](run-dir-refused.md) (point pluk at a
+     directory you own with `--run-dir` or `PLUK_RUN_DIR`; do not loosen the
+     guard).
    ```sh
    cat "<run-dir>/stats/watch-<session>.json"; kill -0 "$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "<run-dir>/stats/watch-<session>.json")" && echo alive
    ```
@@ -189,6 +230,7 @@ rises.
 | Subscriber resumes after a gap | Log rotated at `PLUK_LOG_MAX_BYTES`, keeping `PLUK_LOG_KEEP_LINES` lines | Expected; if history is needed, raise the limits in your shell and re-run `pluk attach`, which forwards them to a fresh pipe-pane watcher (a hand-wired `pipe-pane` must prefix them onto its command) |
 | `Refusing to use ...` | Run-dir ownership or symlink check | See [run-dir-refused.md](run-dir-refused.md) |
 | No `stats/watch.json`, `pluk sessions` says stale, events still flow | Session label failed pluk's safe-name check, so the watcher skipped rotation and stats publication (it warned on stderr at startup) | Rename the session to letters/numbers/`_`/`-` and re-wire the pipe-pane |
+| No `stats/watch.json`, `pluk sessions` says stale, events still flow, and the run dir is foreign-owned, symlinked, or a non-directory | Run dir refused by the ownership/symlink guard; every stats write fails inside the watcher (it warned on stderr at startup) | Check `ls -ldn <run-dir>` against `id -u` and fix per [run-dir-refused.md](run-dir-refused.md) |
 
 ## Recovery
 

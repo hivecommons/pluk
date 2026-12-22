@@ -137,6 +137,16 @@ export interface SessionDiscovery {
   tmuxError?: string;
 }
 
+export interface DiscoverSessionsOptions {
+  /**
+   * `pluk sessions --active`: list only sessions that are still running, on
+   * tmux or behind a control socket. Ended sessions' logs are skipped before their content is read,
+   * so a run dir holding hundreds of stale capped logs costs one readdir
+   * instead of a full-archive read.
+   */
+  activeOnly?: boolean;
+}
+
 function readLastEvents(filePath: string, maxEvents: number): PlukEvent[] {
   const events: PlukEvent[] = [];
   try {
@@ -210,7 +220,7 @@ function countEvents(filePath: string): number {
  * as "never attached", which is a different answer than "present but
  * eventless".
  */
-export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
+export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessionsOptions = {}): SessionDiscovery {
   const dir = resolveRunDir(runDir);
   const logsDir = join(dir, 'logs');
 
@@ -255,9 +265,12 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
   for (const file of files) {
     const session = sanitizeField(file.replace('.jsonl', ''));
     const filePath = join(logsDir, file);
-    const events = readLastEvents(filePath, MAX_TAIL_EVENTS);
     const control = controlled.get(session);
     const tmuxAlive = control !== undefined || tmuxSessions.has(session);
+    // --active skips ended sessions before reading their logs; the name is
+    // derived from the filename, so liveness is known without that I/O.
+    if (opts.activeOnly === true && !tmuxAlive) continue;
+    const events = readLastEvents(filePath, MAX_TAIL_EVENTS);
     const panePiped = control ? control.piped === true : tmuxAlive && isPanePiped(session);
     const backend = control ? { backend: control.backend ?? 'unknown' } : tmuxAlive ? { backend: 'tmux' } : {};
     const monitoring = !tmuxAlive ? 'dead' : !panePiped ? 'no-pipe' : watchFreshFor(session) ? 'ok' : 'stale';
@@ -330,6 +343,6 @@ export function discoverSessionsWithStatus(runDir?: string): SessionDiscovery {
  * {@link discoverSessionsWithStatus} to tell "nothing monitored" from "cannot
  * read the run dir".
  */
-export function discoverSessions(runDir?: string): SessionInfo[] {
-  return discoverSessionsWithStatus(runDir).sessions;
+export function discoverSessions(runDir?: string, opts: DiscoverSessionsOptions = {}): SessionInfo[] {
+  return discoverSessionsWithStatus(runDir, opts).sessions;
 }

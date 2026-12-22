@@ -72,6 +72,20 @@ export function controlSessions(names: string[], runDir?: string): Map<string, C
 }
 
 /**
+ * The named sessions not known to have ended: the ones that answer, and the
+ * ones whose host exists but did not. For callers that delete an ended
+ * session's data, where a host that is only slow must not read as ended.
+ */
+export function controlSessionsNotEnded(names: string[], runDir?: string): Set<string> {
+  try {
+    const ended = ({ ok, exited, code }: ControlReply): boolean => (ok ? exited === true : code === 'ECONNREFUSED' || code === 'ENOENT');
+    return new Set([...controlInfo(names, runDir)].filter(([, reply]) => !ended(reply)).map(([name]) => name));
+  } catch {
+    return new Set(names.filter(name => hasControlSocket(name, runDir)));
+  }
+}
+
+/**
  * True when the session is alive behind a control socket. A socket left by a
  * killed host refuses connections and reads as absent; a host that does not
  * answer throws, like tmuxHasSession on a wedged server.

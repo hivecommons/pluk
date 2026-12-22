@@ -3,11 +3,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { controlCall, controlCapture, controlHasSession, controlNewSession, controlSessions } from '../dist/control.js';
-import { watch } from '../dist/index.js';
+import { controlCall, controlCapture, controlHasSession, controlNewSession, controlSessions, controlSessionsNotEnded } from '../dist/control.js';
+import { discoverSessions, watch } from '../dist/index.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 let scratch;
@@ -96,6 +96,40 @@ test('sessions mixes hosts and warns only about the ones on tmux', async () => {
   assert.deepEqual(rows(up), { here: ['libghostty', 'no-pipe'], ended: [undefined, 'dead'], onmux: ['tmux', 'no-pipe'] });
   const down = pluk(['sessions', `--run-dir=${dir}`], stubTmux('exit 1').bin);
   assert.match(down.stderr, /every session on tmux shows as not alive/);
+});
+
+test('clean and sessions --active know sessions behind a control socket', async () => {
+  const dir = runDir();
+  await cannedHost(dir, 'here', '{"ok":true,"exited":false,"backend":"libghostty"}\n');
+  await cannedHost(dir, 'ended', '{"ok":true,"exited":true}\n');
+  await cannedHost(dir, 'garbled', 'not json\n');
+  const old = new Date(Date.now() - 30 * 86_400_000);
+  for (const name of ['here', 'ended', 'garbled', 'gone']) {
+    const log = join(dir, 'logs', `${name}.jsonl`);
+    writeFileSync(log, '');
+    utimesSync(log, old, old);
+  }
+  const { bin } = stubTmux('exit 1');
+  const active = pluk(['sessions', '--active', '--json', `--run-dir=${dir}`], bin);
+  assert.deepEqual(JSON.parse(active.stdout).map(s => s.session), ['here']);
+  pluk(['clean', '--older-than=7', `--run-dir=${dir}`], bin);
+  // A host that is there but gives no usable answer may still be running.
+  assert.deepEqual(readdirSync(join(dir, 'logs')).sort(), ['garbled.jsonl', 'here.jsonl']);
+  assert.deepEqual([...controlSessionsNotEnded(['here', 'ended', 'none'], dir)], ['here']);
+});
+
+test('when hosts cannot be asked at all, sessions falls back to tmux and clean keeps their logs', async () => {
+  const dir = runDir();
+  await cannedHost(dir, 'here', '{"ok":true,"exited":false}\n');
+  writeFileSync(join(dir, 'logs', 'here.jsonl'), '');
+  const execPath = process.execPath;
+  process.execPath = '/nonexistent/node';
+  try {
+    assert.deepEqual([...controlSessionsNotEnded(['here', 'none'], dir)], ['here']);
+    assert.deepEqual(discoverSessions(dir).map(s => [s.session, s.tmuxAlive]), [['here', false]]);
+  } finally {
+    process.execPath = execPath;
+  }
 });
 
 test('host errors are passed on, with a fallback when there is no text', async () => {

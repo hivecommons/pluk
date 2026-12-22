@@ -110,6 +110,18 @@ export function ensurePrivateLogFile(file: string): void {
   chmodSync(file, PRIVATE_FILE_MODE);
 }
 
+/**
+ * Whether an error is one of the deliberate refusals thrown by
+ * {@link ensurePrivateDirectory} or {@link ensurePrivateLogFile} (every
+ * "Refusing to use ..." guard), as opposed to a generic filesystem failure
+ * (EACCES, EROFS) that could recover on its own. Callers use this to warn
+ * about a run dir pluk will not use without also warning about transient
+ * write failures.
+ */
+export function isRefusalError(err: unknown): boolean {
+  return err instanceof Error && err.message.startsWith('Refusing to use ');
+}
+
 function envPositiveInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;

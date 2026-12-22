@@ -23,6 +23,13 @@ emits. A breach means open this runbook.
 | Totals continuity | `sendTotalsReset` in `<run-dir>/stats/send.json` | Absent; when present, the totals restarted from 0 because the previous snapshot existed but could not be read |
 | Snapshot writability | `statsWriteFailures` in `<run-dir>/stats/send.json`, plus a `could not write stats/send.json` warning on the sending process's stderr | 0; above 0 (or a warning printed), the snapshot is stale — a stale `updated_at` means the write path failed, not that no sends occurred |
 
+`<run-dir>` is the run dir the failing command itself selects: `pluk send`
+resolves it from `--run-dir=<path>`, else `PLUK_RUN_DIR`, else the default
+(`$XDG_RUNTIME_DIR/pluk`, else `<tmpdir>/pluk-<uid>`); attach's CLI-launch
+keys land in attach's selected run dir. A `pluk send` invoked without
+`--run-dir`/`PLUK_RUN_DIR` therefore publishes in the *default* run dir, not
+the one attach printed — scrape the tree the failing command actually writes.
+
 `tmuxSendFailures` is latest-invocation only: it is process-local, rewritten
 after each `send-keys` call, and a later successful `pluk send` resets it to 0
 (triage step 6). `sendFailuresTotal` (with `sendAttemptsTotal`) is cumulative
@@ -36,6 +43,16 @@ seconds before the lock is reclaimed. Deleting `stats/send.json` restarts the
 totals; a snapshot that existed but could not be read or parsed restarts them
 too, and marks that restart with `sendTotalsReset` so a flat `sendFailuresTotal`
 across a reset is not mistaken for transport health.
+
+`pid` is the process that wrote the snapshot — the last one-shot `pluk send`,
+or the attach process typing its launch keys — and it exits when that send
+completes. It is **not** a liveness signal for the send path: a dead `pid`
+with a fresh `updated_at` is the normal state of a completed send, and a live
+one may be a coincidental recycled pid. This is the opposite of the watch and
+subscribe snapshots, where `pid` is the publisher liveness check (see
+[session-monitoring-failure.md](session-monitoring-failure.md)); the send path
+has no long-lived process to check, so judge it by the exit code and the
+counters above, never by `pid`.
 
 ## Triage
 
@@ -71,6 +88,9 @@ across a reset is not mistaken for transport health.
 6. Check the send snapshot `<run-dir>/stats/send.json` (same run dir as the
    failing command): `tmuxSendFailures` > 0 with a fresh `updated_at` confirms
    tmux rejected the send-keys attempt rather than the agent ignoring the text.
+   The run dir is the one the failing `pluk send` selected — `--run-dir=<path>`
+   if given, else `PLUK_RUN_DIR`, else the default (`$XDG_RUNTIME_DIR/pluk`,
+   else `<tmpdir>/pluk-<uid>`); attach's launch keys write attach's run dir.
    It is the latest process only, so a later successful `pluk send` resets it to 0;
    `sendFailuresTotal` does not reset (a `sendTotalsReset` marker in the snapshot
    means the totals restarted because the previous snapshot was unreadable).

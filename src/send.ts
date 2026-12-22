@@ -13,7 +13,7 @@ export interface SendOptions {
   text: string;
   enter?: boolean;
   literal?: boolean;
-  /** Run dir holding the session's control socket and the send stats; defaults like every other command. */
+  /** Run dir holding the session's control socket and `stats/send.json`; resolved as `--run-dir` > `PLUK_RUN_DIR` > default. */
   runDir?: string;
 }
 

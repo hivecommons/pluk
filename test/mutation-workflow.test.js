@@ -23,8 +23,10 @@ function commitAll(cwd, message) {
   git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', message);
 }
 
-// Base branch: two sources, one test file. PR branch: edits a.ts, deletes
-// b.ts, adds c.ts with its test, touches a non-src file and a nested test.
+// The mutation run is advisory and nightly-only (see the workflow header), so
+// the select step always lists every tracked source file from scratch; there is
+// no pull-request diff to build a base against.
+// Two sources, one nested source, one test file, one non-src file.
 function repo() {
   const cwd = mkdtempSync(join(tmpdir(), 'pluk-mutation-select-'));
   git(cwd, 'init', '-q', '-b', 'main');
@@ -35,27 +37,15 @@ function repo() {
   writeFileSync(join(cwd, 'src', 'nested', 'deep.ts'), 'export const d = 1;\n');
   writeFileSync(join(cwd, 'README.md'), 'base\n');
   commitAll(cwd, 'base');
-  // The workflow diffs against origin/<base_ref>; point origin at the repo itself.
-  git(cwd, 'remote', 'add', 'origin', cwd);
-  git(cwd, 'fetch', '-q', 'origin');
-
-  git(cwd, 'checkout', '-q', '-b', 'feature');
-  writeFileSync(join(cwd, 'src', 'a.ts'), 'export const a = 2;\n');
-  rmSync(join(cwd, 'src', 'b.ts'));
-  writeFileSync(join(cwd, 'src', 'c.ts'), 'export const c = 1;\n');
-  writeFileSync(join(cwd, 'src', 'c.test.ts'), 'c\n');
-  writeFileSync(join(cwd, 'src', 'nested', 'deep.test.ts'), 'deep\n');
-  writeFileSync(join(cwd, 'README.md'), 'changed\n');
-  commitAll(cwd, 'feature');
   return cwd;
 }
 
-function select(cwd, env) {
+function select(cwd) {
   const output = join(cwd, 'github-output');
   writeFileSync(output, '');
   const r = spawnSync('bash', ['-euo', 'pipefail', '-c', step(workflow, 'Select files to mutate (one matrix entry per file)')], {
     cwd,
-    env: { ...isolatedEnv, GITHUB_OUTPUT: output, ...env },
+    env: { ...isolatedEnv, GITHUB_OUTPUT: output },
     encoding: 'utf8',
   });
   assert.equal(r.status, 0, r.stderr);
@@ -64,43 +54,62 @@ function select(cwd, env) {
   return { files: JSON.parse(out.files), stdout: r.stdout };
 }
 
-test('mutation select step: pull_request mutates changed src files only, never deleted or test files', () => {
+// The `on:` block runs from its own line to the next line that starts in
+// column 0, and its trigger names are the two-space-indented keys.
+function onTriggerNames(text) {
+  const start = text.indexOf('\non:\n');
+  assert.notEqual(start, -1, 'workflow must declare an on: block');
+  const block = text.slice(start + 'on:\n'.length).split(/^\S/m)[0];
+  return [...block.matchAll(/^  ([a-z_]+):/gm)].map((m) => m[1]);
+}
+
+test('mutation workflow runs nightly and on manual dispatch only, never on a pull request', () => {
+  // A pull_request trigger is not advisory in practice: a Prow/Tide status
+  // requires every context on the head until it is declared optional, so the
+  // 40-60 minute shards blocked admission on a report-only check.
+  assert.deepEqual(onTriggerNames(workflow), ['schedule', 'workflow_dispatch']);
+  assert.match(workflow, /^on:\n  schedule:\n    - cron: "0 5 \* \* \*"\n  workflow_dispatch:\n/m);
+  assert.doesNotMatch(workflow, /pull_request/);
+});
+
+test('mutation run stays advisory: continue-on-error on every Stryker job and a null break threshold', () => {
+  // Removing the PR trigger must not quietly turn a report into a gate.
+  assert.equal(
+    workflow.match(/^\s+continue-on-error: true$/gm)?.length,
+    2,
+    'both the mutation job and its Stryker step must stay continue-on-error',
+  );
+  const { thresholds } = JSON.parse(readFileSync(new URL('../stryker.config.json', import.meta.url), 'utf8'));
+  assert.equal(thresholds.break, null);
+});
+
+test('mutation select step is the single nightly path: no pull-request selection logic left behind', () => {
+  const script = step(workflow, 'Select files to mutate (one matrix entry per file)');
+  assert.doesNotMatch(script, /EVENT_NAME|BASE_REF|pull_request|git diff/);
+  assert.doesNotMatch(workflow, /EVENT_NAME|BASE_REF/);
+  assert.match(script, /git ls-files 'src\/\*\.ts' 'src\/\*\*\/\*\.ts'/);
+});
+
+test('mutation select step: lists every tracked src file, sorted, without test or non-src files', () => {
   const cwd = repo();
   try {
-    const { files, stdout } = select(cwd, { EVENT_NAME: 'pull_request', BASE_REF: 'main' });
-    // b.ts was deleted on the branch: Stryker cannot --mutate a path that no
-    // longer exists, so it must not become a matrix entry (#464).
-    assert.deepEqual(files, ['src/a.ts', 'src/c.ts']);
-    assert.match(stdout, /Mutating: \["src\/a\.ts","src\/c\.ts"\]/);
-    assert.doesNotMatch(stdout, /No changed src files/);
+    const { files, stdout } = select(cwd);
+    assert.deepEqual(files, ['src/a.ts', 'src/b.ts', 'src/nested/deep.ts']);
+    assert.match(stdout, /Mutating: \["src\/a\.ts","src\/b\.ts","src\/nested\/deep\.ts"\]/);
+    assert.doesNotMatch(stdout, /skipping mutation run/);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test('mutation select step: pull_request with no src changes emits [] and the skip notice', () => {
+test('mutation select step: when no src file is tracked it emits [] and the skip notice', () => {
   const cwd = repo();
   try {
-    git(cwd, 'checkout', '-q', 'main');
-    git(cwd, 'checkout', '-q', '-b', 'docs-only');
-    writeFileSync(join(cwd, 'README.md'), 'docs only\n');
-    writeFileSync(join(cwd, 'src', 'a.test.ts'), 'a changed\n');
-    commitAll(cwd, 'docs only');
-    const { files, stdout } = select(cwd, { EVENT_NAME: 'pull_request', BASE_REF: 'main' });
+    rmSync(join(cwd, 'src'), { recursive: true, force: true });
+    commitAll(cwd, 'drop src');
+    const { files, stdout } = select(cwd);
     assert.deepEqual(files, []);
-    assert.match(stdout, /No changed src files; skipping mutation run\./);
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
-});
-
-test('mutation select step: schedule/dispatch mutates every tracked src file, sorted, without tests', () => {
-  const cwd = repo();
-  try {
-    for (const EVENT_NAME of ['schedule', 'workflow_dispatch']) {
-      const { files } = select(cwd, { EVENT_NAME, BASE_REF: '' });
-      assert.deepEqual(files, ['src/a.ts', 'src/c.ts', 'src/nested/deep.ts'], EVENT_NAME);
-    }
+    assert.match(stdout, /No tracked src files; skipping mutation run\./);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -109,15 +118,10 @@ test('mutation select step: schedule/dispatch mutates every tracked src file, so
 test('mutation select step: splits src/subscriber.ts into two line-range matrix entries', () => {
   const cwd = repo();
   try {
-    git(cwd, 'checkout', '-q', 'main');
-    git(cwd, 'checkout', '-q', '-b', 'subscriber-edit');
     writeFileSync(join(cwd, 'src', 'subscriber.ts'), 'export const sub = 1;\n\n// mutation-shard-cut\nexport const sub2 = 2;\n');
     commitAll(cwd, 'touch subscriber');
-    const { files: prFiles } = select(cwd, { EVENT_NAME: 'pull_request', BASE_REF: 'main' });
-    assert.deepEqual(prFiles, ['src/subscriber.ts:1-3', 'src/subscriber.ts:4-9999']);
-
-    const { files: schedFiles } = select(cwd, { EVENT_NAME: 'schedule', BASE_REF: '' });
-    assert.deepEqual(schedFiles, [
+    const { files } = select(cwd);
+    assert.deepEqual(files, [
       'src/a.ts',
       'src/b.ts',
       'src/nested/deep.ts',
@@ -132,13 +136,11 @@ test('mutation select step: splits src/subscriber.ts into two line-range matrix 
 test('mutation select step: fails when src/subscriber.ts has no mutation-shard-cut comment', () => {
   const cwd = repo();
   try {
-    git(cwd, 'checkout', '-q', 'main');
-    git(cwd, 'checkout', '-q', '-b', 'subscriber-no-cut');
     writeFileSync(join(cwd, 'src', 'subscriber.ts'), 'export const sub = 1;\n');
     commitAll(cwd, 'subscriber without cut');
     const r = spawnSync('bash', ['-e', '-c', step(workflow, 'Select files to mutate (one matrix entry per file)')], {
       cwd,
-      env: { ...isolatedEnv, GITHUB_OUTPUT: join(cwd, 'github-output'), EVENT_NAME: 'pull_request', BASE_REF: 'main' },
+      env: { ...isolatedEnv, GITHUB_OUTPUT: join(cwd, 'github-output') },
       encoding: 'utf8',
     });
     assert.notEqual(r.status, 0);
