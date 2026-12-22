@@ -92,7 +92,7 @@ dir with no `logs/` directory yet is the normal empty state and exits 0
 
 `MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and the session's own `<run-dir>/stats/watch-<session>.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence); when no per-session snapshot exists (a watcher too old to write one) the shared `<run-dir>/stats/watch.json` is the fallback. It is `capture` when tmux is alive, no pipe is open, but the session's own snapshot is fresh — a capture-mode watcher, which polls tmux and opens no pipe-pane (the shared `watch.json` cannot earn this label: a sibling watcher rewrites it). It is `no-pipe` when tmux is alive without a pipe and no fresh snapshot of the session's own, `stale` when the pipe is open but the snapshot that applies is missing or older than that, and `dead` when the tmux session is gone. The shared `watch.json` is rewritten by every watcher in the run dir, so judging each row on the session's own snapshot keeps a live sibling watcher from masking a hung one; on the fallback, `stale` means no watcher in this run dir is publishing.
 
-After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 1 and for the session's own `stats/watch-<session>.json` to be written after wiring started. The shared `stats/watch.json` does not count here: every watcher in the run dir rewrites it, so a live sibling watcher could otherwise mask this session's watcher never starting. If that does not happen it keeps its exit code, prints a warning pointing to [runbooks/attach-failure.md](runbooks/attach-failure.md) and omits the "Session ready" hint.
+After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 1 and for the session's own `stats/watch-<session>.json` to be written after wiring started. The shared `stats/watch.json` does not count here: every watcher in the run dir rewrites it, so a live sibling watcher could otherwise mask this session's watcher never starting. If that does not happen it keeps its exit code, prints a warning pointing to [runbooks/attach-failure.md](runbooks/attach-failure.md) and omits the "Session ready" hint. Pass `--require-capture` to turn that outcome — and the missing-pluk-binary skip that leaves the pipe-pane unwired — into exit 1 with the warning, so a scripted caller that checks the exit status sees the session is running unmonitored instead of a success.
 
 `RATIONGUARD` (JSON key `rationguardWatchers`) is the number of rationguard watcher processes you own for that session, found with the same `pgrep -u <uid> -f` pattern `pluk attach --rationguard` uses to stop stale watchers. A session attached with `--rationguard` should show `1`: `0` means excuse detection and rebuttals have stopped (most often because the attaching terminal closed) and more than `1` means two watchers answer it. `?` (JSON `null`) means `pgrep` could not be run.
 
@@ -218,6 +218,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `--cli-args="..."` | Extra arguments to pass to the CLI |
 | `--no-open` | Don't attach: without `--rationguard`, leave the session detached and print the attach hint; with `--rationguard`, don't open a new window (macOS) or print the hint (elsewhere) |
 | `--no-raw` | Suppress `raw_output` events from the watcher `attach` starts (on by default for `attach`, unlike plain `pluk watch`, which requires `--include-raw` to emit them) |
+| `--require-capture` | Exit 1 when capture is not confirmed — the post-wire verification failed, or no pluk binary was found so the pipe-pane was never wired — instead of warning and exiting 0. The session keeps running either way; this only makes the unmonitored state visible to a caller that checks the exit status (a script, supervisor or agent wiring monitored sessions). With `--rationguard`, attach exits before starting the watcher. Off by default |
 | `--verbose` | Show debug output |
 
 ### Watch, Subscribe, Sessions and Clean Flags
@@ -285,6 +286,12 @@ the health stream itself instead of only by polling the stats file (#655).
 For `subscribe`, `logRotations` counts resumes after an in-place log rotation
 and `rotationGaps` counts the ones where the last delivered line had already
 been rotated away, so lines in between were never delivered.
+`bytesBehindTail` is the delivery-lag signal: bytes written to the log but
+not yet read, sampled when the line is written. It is 0 when caught up and
+`null` before the tail has started or when the log cannot be stat'd; a value
+that stays above 0 while the log grows means the subscriber is alive but
+draining slower than the writer, so events are delivered late while every
+other counter stays healthy.
 The same counters are available programmatically via `watch(...).stats()` and
 `Subscriber#stats()`. Library callers of `startDiagnostics` that pass a finite
 period above 2147483.647 seconds (about 24.9 days) have it capped at that value
@@ -345,8 +352,9 @@ in the run dir, so its freshness only proves that *some* subscriber is alive —
 the per-session twin is what lets an operator (or a supervisor script) check
 one subscriber without a live sibling masking a dead one.
 It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
-`logRotations`, `rotationGaps`), so a subscriber started by another process
-can be inspected without restarting it or finding where its stderr goes.
+`logRotations`, `rotationGaps`, `bytesBehindTail`), so a subscriber started
+by another process can be inspected without restarting it or finding where
+its stderr goes.
 `statsWriteFailures` counts failed writes of this file itself (for example an
 unwritable run dir), also shown in `subscribe --diagnostics`: when it is above
 0, a stale `updated_at` means the subscriber cannot write its stats, not that
@@ -530,7 +538,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `subscribe` | `(session: string, callback: (event: PlukEvent) => void, opts?: Omit<SubscriberOptions, 'session'>) => Subscriber` | Factory: constructs a `Subscriber`, registers the callback on its `event` event and starts the tail. |
 | `Subscriber` | class | `EventEmitter` tailing `logs/<session>.jsonl` with `tail -f` behavior, surviving the watcher's in-place log rotation. `new Subscriber(opts: SubscriberOptions)`; `start(): Promise<void>`; `stop()`; `stats(): SubscriberStats`; `reportError(err)` emits `error` only when someone listens (an unlistened `error` event would throw); the `logFile` getter exposes the tailed path. Events: `event` (`PlukEvent`), `error`. |
 | `SubscriberOptions` | type | Options for `Subscriber`/`subscribe`: see the table below. |
-| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`. |
+| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`, `bytesBehindTail` (delivery lag in bytes: 0 when caught up, `null` before the tail has started or when the log cannot be stat'd). |
 
 `SubscriberOptions` fields:
 
