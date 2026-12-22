@@ -105,6 +105,7 @@ test('CLI JSON warnings preserve stdout events and structured health summaries',
   assert.equal(snapshot.linesSeen, 1);
   assert.equal(snapshot.patternMatches.ERROR_PATTERN, 1);
   assert.equal(snapshot.classifierMisses, 0);
+  assert.equal(snapshot.diagnosticsWriteFailures, 0);
   assert.ok(!JSON.stringify(snapshot).includes('secret-session'));
   // The session-attributed twin carries the same counters plus `session`, so
   // `subscribe --stall-after` can tell this watcher from a sibling (#575).
@@ -142,7 +143,7 @@ test('session-less watch publishes stats/classify.json and never the shared watc
   assert.equal(snapshot.classifierMisses, 1);
   assert.equal(snapshot.patternsSource, 'bundled');
   assert.equal(snapshot.detectorsDisabled, 0);
-  for (const key of ['classifyErrors', 'inputErrors', 'emitErrors', 'outputErrors', 'statsWriteFailures']) {
+  for (const key of ['classifyErrors', 'inputErrors', 'emitErrors', 'outputErrors', 'statsWriteFailures', 'diagnosticsWriteFailures']) {
     assert.equal(snapshot[key], 0, key);
   }
   assert.ok(!('session' in snapshot), 'a session-less snapshot is not attributed');
@@ -489,11 +490,13 @@ test('a subscriber snapshot carries statsWriteFailures and counts failed writes'
   }
   assert.ok(snapshot, 'pluk subscribe did not write stats/subscribe.json');
   assert.equal(snapshot.statsWriteFailures, 0);
+  assert.equal(snapshot.diagnosticsWriteFailures, 0);
   const attributed = JSON.parse(readFileSync(join(dir, 'stats', 'subscribe-s.json'), 'utf8'));
   assert.equal(attributed.session, 's');
   assert.equal(attributed.command, 'subscribe');
   assert.equal(attributed.pid, child.pid);
   assert.equal(attributed.statsWriteFailures, 0);
+  assert.equal(attributed.diagnosticsWriteFailures, 0);
   assert.deepEqual(readdirSync(join(dir, 'stats')).filter(name => !name.startsWith('.snapshot-')).sort(), ['subscribe-s.json', 'subscribe.json']);
 
   const blocked = join(dir, 'blocked');

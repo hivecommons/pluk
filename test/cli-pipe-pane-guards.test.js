@@ -174,7 +174,7 @@ test('watch --diagnostics writes a final watch summary to stderr only', async ()
   assert.equal(final.final, true);
   assert.equal(final.linesSeen, 2, 'watcher.stats() must be the live snapshot');
   assert.equal(final.eventsEmitted, outLines.length);
-  for (const key of ['framesPolled', 'captureFailures', 'classifyErrors', 'emitErrors', 'outputErrors', 'inputErrors', 'eventsFiltered']) {
+  for (const key of ['framesPolled', 'captureFailures', 'classifyErrors', 'emitErrors', 'outputErrors', 'inputErrors', 'eventsFiltered', 'diagnosticsWriteFailures']) {
     assert.equal(typeof final[key], 'number', `missing watch counter ${key}`);
   }
   assert.ok(!('session' in final), 'summary must not name the session');
@@ -226,6 +226,7 @@ test('subscribe --diagnostics=<seconds> emits periodic ticks and a final summary
     assert.equal(d.malformedLines, 1);
     assert.equal(d.eventsFiltered, 1);
     assert.equal(d.eventsEmitted, 1);
+    assert.equal(d.diagnosticsWriteFailures, 0, 'a healthy stderr must report no diagnostics write failures');
     assert.ok(!('session' in d), 'summary must not name the session');
   }
   // Diagnostics never reach stdout, which carries only the filtered event.
@@ -268,4 +269,79 @@ test('subscribe --diagnostics emits a final summary on SIGTERM', async () => {
   const outLines = stdout.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
   assert.equal(outLines.length, 1);
   assert.equal(outLines[0].type, 'state_change');
+});
+
+// --- 3. stderr reader goes away: the health channel must not kill or darken silently --
+//
+// The --diagnostics lines (and every log() warning) are written to stderr with
+// only a synchronous try/catch around them, but a dead stderr reader surfaces
+// as an asynchronous 'error' event on the stream. Pre-fix, that event was an
+// uncaught exception in subscribe (crash, exit 1, trace lost to the dead pipe)
+// and was absorbed into outputErrors in watch — misattributed as event loss
+// per the #587 semantics. Both must instead count it into the fixed
+// `diagnosticsWriteFailures` category (#649) and keep running.
+
+test('watch survives a dead stderr reader, counts it in its own category, and keeps classifying', async t => {
+  const dir = makeRunDir();
+  const child = spawnCli(['watch', 'stderr-gone-watch', '--cli=claude', '--include-raw', `--run-dir=${dir}`, '--diagnostics=1']);
+  // A failed assertion must not orphan the watcher (open pipes keep the
+  // test runner's event loop alive).
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  let stdout = '';
+  child.stdout.on('data', d => { stdout += d; });
+
+  const firstEvent = waitFor(child.stdout, out => out.includes('"type":'), 'first event');
+  child.stdin.write('esc to interrupt\n');
+  await firstEvent;
+
+  // Close our end of the stderr pipe: every later --diagnostics tick (1 s
+  // period) fails with EPIPE inside the child.
+  child.stderr.destroy();
+  // Let at least one diagnostics tick fail against the closed pipe, then
+  // prove the watcher is still classifying.
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal(child.exitCode, null, 'watcher must survive a dead stderr reader');
+  child.stdin.write('this line matches nothing\n');
+  await waitFor(child.stdout, out => out.includes('"type":'), 'event after stderr death');
+
+  const exit = onExit(child);
+  child.kill('SIGINT');
+  const { code, signal } = await exit;
+  assert.equal(signal, null, 'must not die from a signal');
+  assert.equal(code, 0);
+  // The exit-time snapshot must name the channel that died — and must not
+  // fold it into outputErrors, which would read as event loss.
+  const snap = JSON.parse(readFileSync(join(dir, 'stats', 'watch.json'), 'utf8'));
+  assert.ok(snap.diagnosticsWriteFailures >= 1, `expected diagnosticsWriteFailures >= 1 after the stderr reader died, got ${JSON.stringify(snap)}`);
+  assert.equal(snap.outputErrors, 0, `a dead stderr reader must not count as outputErrors, got ${JSON.stringify(snap)}`);
+});
+
+test('subscribe survives a dead stderr reader, keeps delivering, and counts it', async t => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'stderr-gone-sub.jsonl');
+  writeFileSync(log, eventLine({ ts: '2026-01-01T00:00:00.000Z', type: 'state_change', data: { to: 'idle' } }) + '\n');
+  const child = spawnCli(['subscribe', 'stderr-gone-sub', `--run-dir=${dir}`, '--from-beginning', '--diagnostics=1']);
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  let stdout = '';
+  child.stdout.on('data', d => { stdout += d; });
+
+  await waitFor(child.stdout, out => out.includes('"type":'), 'first event');
+  child.stderr.destroy();
+
+  // Let at least one --diagnostics tick (1 s period) fail against the closed
+  // pipe, then prove the subscriber is still tailing: pre-fix the unhandled
+  // stderr 'error' event crashed it with exit 1 and no output.
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal(child.exitCode, null, 'subscriber must survive a dead stderr reader');
+  appendFileSync(log, eventLine({ ts: '2026-01-01T00:00:02.000Z', type: 'state_change', data: { to: 'working' } }) + '\n');
+  await waitFor(child.stdout, out => out.includes('"to":"working"'), 'event delivered after stderr death');
+
+  const exit = onExit(child);
+  child.kill('SIGTERM');
+  const { code, signal } = await exit;
+  assert.equal(signal, null, 'must not die from a signal');
+  assert.equal(code, 0);
+  // The exit-time snapshot names the dark channel the subscriber survived.
+  const snap = JSON.parse(readFileSync(join(dir, 'stats', 'subscribe.json'), 'utf8'));
+  assert.ok(snap.diagnosticsWriteFailures >= 1, `expected diagnosticsWriteFailures >= 1 after the stderr reader died, got ${JSON.stringify(snap)}`);
 });

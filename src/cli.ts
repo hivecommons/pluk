@@ -150,7 +150,18 @@ function cmdSubscribe(args: string[]): void {
   // (a present-but-stale file with flat counters). Declared before the
   // diagnostics closure so both readers see the same counter (#628).
   let statsWriteFailures = 0;
-  const stopDiagnostics = startDiagnostics('subscribe', () => ({ ...sub.stats(), statsWriteFailures }), diagnosticsFlag);
+  // The diagnostics lines themselves (and every log() warning) go to stderr,
+  // and a dead stderr reader — the wrapper, service manager or log shipper
+  // that spawned the subscriber going away — surfaces as an asynchronous
+  // 'error' event on the stream, never a synchronous throw, so the try/catch
+  // around the diagnostics write cannot see it. Unhandled, that event is an
+  // uncaught exception that kills the subscriber mid-tail, with its crash
+  // trace written to the very pipe that is gone. Count it in a fixed category
+  // and keep tailing (#649): the stats snapshot then names the dark channel
+  // even though the health lines themselves cannot arrive.
+  let diagnosticsWriteFailures = 0;
+  process.stderr.on('error', () => { diagnosticsWriteFailures++; });
+  const stopDiagnostics = startDiagnostics('subscribe', () => ({ ...sub.stats(), statsWriteFailures, diagnosticsWriteFailures }), diagnosticsFlag);
 
   // A subscriber is often started by another process (a hive agent, a
   // wrapper, a service manager) whose stderr the operator cannot see, so its
@@ -160,7 +171,7 @@ function cmdSubscribe(args: string[]): void {
   // so a live sibling subscriber sharing the run dir cannot mask this one's
   // death in the shared file (#638), exactly as watch's session does (#575).
   const reportStats = (): void => {
-    if (!writeLocalStats('subscribe', { ...sub.stats(), statsWriteFailures }, runDir, session)) statsWriteFailures++;
+    if (!writeLocalStats('subscribe', { ...sub.stats(), statsWriteFailures, diagnosticsWriteFailures }, runDir, session)) statsWriteFailures++;
   };
   reportStats();
   const statsInterval = setInterval(reportStats, LOG_ROTATE_CHECK_INTERVAL_MS);
@@ -234,6 +245,17 @@ function cmdWatch(args: string[]): void {
   process.stdout.on('error', () => { outputErrors.count++; });
   // stdin errors are already counted as inputErrors by the watcher itself.
   process.stdin.on('error', () => {});
+  // stderr carries the --diagnostics health lines and every log() warning,
+  // and a dead stderr reader (a wrapper, service manager or log shipper that
+  // spawned pluk going away) surfaces here as an asynchronous 'error' event
+  // too — never a synchronous throw, so the try/catch around the diagnostics
+  // write cannot see it. The survival guards would absorb it into
+  // outputErrors, misattributing a dark health channel as event loss (the
+  // #587 semantics); count it in its own fixed category instead, so the
+  // snapshot distinguishes a lost diagnostics channel from a lost event sink
+  // while the watcher keeps classifying (#649).
+  let diagnosticsWriteFailures = 0;
+  process.stderr.on('error', () => { diagnosticsWriteFailures++; });
 
   const capture = flags['capture'];
   let captureIntervalMs: number | undefined;
@@ -348,7 +370,7 @@ function cmdWatch(args: string[]): void {
       const reportStats = (): void => {
         if (!writeLocalStats('watch', {
           ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
-          statsWriteFailures,
+          statsWriteFailures, diagnosticsWriteFailures,
           patternsSource: provenance.source, detectorsDisabled: provenance.detectorsDisabled,
         }, runDir, session)) statsWriteFailures++;
       };
@@ -388,7 +410,7 @@ function cmdWatch(args: string[]): void {
       const runDir = resolveRunDir(flags['run-dir']);
       const reportStats = (): void => {
         if (!writeLocalStats('classify', {
-          ...watcher.stats(), ...watcher.classificationStats(), statsWriteFailures,
+          ...watcher.stats(), ...watcher.classificationStats(), statsWriteFailures, diagnosticsWriteFailures,
           patternsSource: provenance.source, detectorsDisabled: provenance.detectorsDisabled,
         }, runDir)) statsWriteFailures++;
       };
@@ -404,7 +426,7 @@ function cmdWatch(args: string[]): void {
     }
   }
 
-  const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats(), statsWriteFailures }), diagnosticsFlag);
+  const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats(), statsWriteFailures, diagnosticsWriteFailures }), diagnosticsFlag);
   process.on('exit', stopDiagnostics);
 
   // Same as subscribe: a SIGTERM from an operator or supervisor must run the
