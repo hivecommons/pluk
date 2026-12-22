@@ -1,0 +1,2 @@
+- Documented every public export of `@hivecommons/pluk` in the README's Programmatic API section: a complete export-by-export reference with signatures and the option-object fields for `attach`, `send`, `subscribe` and `watch`, covering `parseEvent`, `pruneEndedSessionLogs`, the pattern-loading API and the rest of the previously undocumented surface (#661).
+- Added `test/api-reference.test.js`, a drift test that parses the export names from `src/index.ts` and fails `npm test` when one is missing from the README reference.
