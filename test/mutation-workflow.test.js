@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -76,8 +76,8 @@ test('mutation run stays advisory: continue-on-error on every Stryker job and a 
   // Removing the PR trigger must not quietly turn a report into a gate.
   assert.equal(
     workflow.match(/^\s+continue-on-error: true$/gm)?.length,
-    2,
-    'both the mutation job and its Stryker step must stay continue-on-error',
+    3,
+    'the mutation job, its Stryker step and the summary job artifact download must stay continue-on-error',
   );
   const { thresholds } = JSON.parse(readFileSync(new URL('../stryker.config.json', import.meta.url), 'utf8'));
   assert.equal(thresholds.break, null);
@@ -133,18 +133,35 @@ test('mutation select step: splits src/subscriber.ts into two line-range matrix 
   }
 });
 
-test('mutation select step: fails when src/subscriber.ts has no mutation-shard-cut comment', () => {
+test('mutation select step: a file without a mutation-shard-cut comment is listed whole', () => {
+  // The cut is opt-in per source file: only a file that carries the comment
+  // is split, so deleting a comment silently un-splits its file -- which the
+  // pinned-marker test below catches for the files too big for one shard.
   const cwd = repo();
   try {
     writeFileSync(join(cwd, 'src', 'subscriber.ts'), 'export const sub = 1;\n');
     commitAll(cwd, 'subscriber without cut');
-    const r = spawnSync('bash', ['-e', '-c', step(workflow, 'Select files to mutate (one matrix entry per file)')], {
-      cwd,
-      env: { ...isolatedEnv, GITHUB_OUTPUT: join(cwd, 'github-output') },
-      encoding: 'utf8',
-    });
-    assert.notEqual(r.status, 0);
-    assert.match(r.stdout, /expected exactly one mutation-shard-cut comment/);
+    const { files } = select(cwd);
+    assert.deepEqual(files, ['src/a.ts', 'src/b.ts', 'src/nested/deep.ts', 'src/subscriber.ts']);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('mutation select step: splits a file at every mutation-shard-cut comment (two cuts, three shards)', () => {
+  const cwd = repo();
+  try {
+    writeFileSync(join(cwd, 'src', 'multi.ts'), 'export const a = 1;\n// mutation-shard-cut\nexport const b = 1;\n// mutation-shard-cut\nexport const c = 1;\n');
+    commitAll(cwd, 'touch multi');
+    const { files } = select(cwd);
+    assert.deepEqual(files, [
+      'src/a.ts',
+      'src/b.ts',
+      'src/multi.ts:1-2',
+      'src/multi.ts:3-4',
+      'src/multi.ts:5-9999',
+      'src/nested/deep.ts',
+    ]);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -153,6 +170,83 @@ test('mutation select step: fails when src/subscriber.ts has no mutation-shard-c
 test('mutation job only runs when the select step produced files', () => {
   assert.match(workflow, /\n  mutation:\n    needs: select\n    if: needs\.select\.outputs\.files != '\[\]'\n/);
   assert.match(workflow, /file: \$\{\{ fromJSON\(needs\.select\.outputs\.files\) \}\}/);
+});
+
+// The per-shard jobs are continue-on-error, so a shard killed at the step
+// timeout still ends "success"; the run level needs its own count of how many
+// shards were actually measured (#662).
+test('mutation workflow records each shard outcome for a run-level summary job', () => {
+  assert.match(workflow, /\n  summary:\n    needs: \[select, mutation\]\n    if: \$\{\{ !cancelled\(\) && needs\.select\.outputs\.files != '\[\]' \}\}\n/);
+  const record = step(workflow, 'Record shard outcome');
+  assert.match(record, /mkdir -p shard-outcome/);
+  assert.match(record, /printf '%s\\t%s\\n' "\$OUTCOME" "\$FILE"/);
+  assert.match(workflow, /name: mutation-outcome-\$\{\{ github\.run_id \}\}-\$\{\{ strategy\.job-index \}\}/);
+  assert.match(workflow, /pattern: mutation-outcome-\$\{\{ github\.run_id \}\}-\*/);
+});
+
+function runSummaryStep(dir, files) {
+  const summaryFile = join(dir, 'summary.md');
+  writeFileSync(summaryFile, '');
+  const r = spawnSync('bash', ['-euo', 'pipefail', '-c', step(workflow, 'Run-level mutation summary')], {
+    cwd: dir,
+    env: { ...isolatedEnv, FILES: JSON.stringify(files), GITHUB_STEP_SUMMARY: summaryFile },
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  return readFileSync(summaryFile, 'utf8');
+}
+
+function outcomeDir(entries) {
+  const dir = mkdtempSync(join(tmpdir(), 'pluk-mutation-summary-'));
+  mkdirSync(join(dir, 'shard-outcomes'));
+  for (const [index, outcome, file] of entries) {
+    writeFileSync(join(dir, 'shard-outcomes', index), `${outcome}\t${file}\n`);
+  }
+  return dir;
+}
+
+test('run-level summary step counts shards whose Stryker step did not succeed', () => {
+  const dir = outcomeDir([
+    ['0', 'success', 'src/a.ts'],
+    ['1', 'success', 'src/b.ts'],
+    ['2', 'failure', 'src/cli.ts:1-446'],
+  ]);
+  try {
+    const text = runSummaryStep(dir, ['src/a.ts', 'src/b.ts', 'src/cli.ts:1-446']);
+    assert.match(text, /1 of 3 shards not measured/);
+    assert.match(text, /`src\/cli\.ts:1-446`: Stryker exited `failure`; no score reported/);
+    assert.doesNotMatch(text, /recorded no outcome/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('run-level summary step reports a fully measured run', () => {
+  const dir = outcomeDir([
+    ['0', 'success', 'src/a.ts'],
+    ['1', 'success', 'src/b.ts'],
+  ]);
+  try {
+    const text = runSummaryStep(dir, ['src/a.ts', 'src/b.ts']);
+    assert.match(text, /All 2 shards measured\./);
+    assert.doesNotMatch(text, /not measured/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('run-level summary step counts shards whose job died before recording an outcome', () => {
+  const dir = outcomeDir([
+    ['0', 'success', 'src/a.ts'],
+    ['1', 'failure', 'src/b.ts'],
+  ]);
+  try {
+    const text = runSummaryStep(dir, ['src/a.ts', 'src/b.ts', 'src/cli.ts:447-9999']);
+    assert.match(text, /2 of 3 shards not measured/);
+    assert.match(text, /1 shard\(s\) recorded no outcome at all/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // Stryker only mutates a node that lies entirely inside one --mutate line
@@ -182,22 +276,49 @@ function straddlingNodes(path, boundaries) {
   return found;
 }
 
-// Inside Stryker's sandbox ../src/subscriber.ts is the instrumented copy, whose
+// Inside Stryker's sandbox the src/ files are instrumented copies, whose
 // line layout differs from the real source, so the cut appears to straddle a
-// member and the dry run aborts before any subscriber mutant is measured. A
-// text guard cannot kill a mutant anyway; `npm test` still runs it (#425).
-test('mutation select step: the src/subscriber.ts line-range cut does not split a statement or class member', {
-  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/subscriber.ts, which Stryker instruments in its sandbox',
+// member and the dry run aborts before any mutant is measured. A text guard
+// cannot kill a mutant anyway; `npm test` still runs it (#425).
+test('mutation select step: the cut comment generalizes to any src file, and no cut splits a statement or class member', {
+  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/, which Stryker instruments in its sandbox',
 }, () => {
-  const url = new URL('../src/subscriber.ts', import.meta.url);
-  const boundaries = lineRangeBoundaries(url.pathname);
-  assert.equal(boundaries.length, 1, 'expected exactly one mutation-shard-cut comment in src/subscriber.ts');
-  assert.match(workflow, /grep -n 'mutation-shard-cut' src\/subscriber\.ts/);
-  assert.deepEqual(
-    straddlingNodes(url.pathname, boundaries),
-    [],
-    'Stryker drops mutants for nodes crossing a --mutate line range; move the mutation-shard-cut comment to a gap between members',
-  );
+  const script = step(workflow, 'Select files to mutate (one matrix entry per file)');
+  // The split mechanism must not hardcode a file list: any tracked source
+  // file carrying the comment is split at its own cut lines.
+  assert.match(script, /grep -q 'mutation-shard-cut'/);
+  assert.doesNotMatch(script, /subscriber\.ts/);
+
+  // These files provably cannot fit one runner window as a single shard
+  // (src/cli.ts needed 158 minutes and src/attach.ts 116 minutes whole on
+  // the 2026-12-21 nightly; src/subscriber.ts never completed whole at
+  // all), so each must keep at least one cut -- deleting the comment would
+  // silently put the shard back over the bound (#662).
+  for (const rel of ['src/attach.ts', 'src/cli.ts', 'src/subscriber.ts']) {
+    const path = new URL(`../${rel}`, import.meta.url).pathname;
+    const boundaries = lineRangeBoundaries(path);
+    assert.ok(boundaries.length >= 1, `${rel} must carry a mutation-shard-cut comment: whole, its shard exceeds the runner window`);
+    assert.deepEqual(
+      straddlingNodes(path, boundaries),
+      [],
+      `Stryker drops mutants for nodes crossing a --mutate line range; move the mutation-shard-cut comment in ${rel} to a gap between members`,
+    );
+  }
+
+  // Any other src file may carry cuts too; the straddle rule holds for all
+  // of them.
+  const srcDir = new URL('../src/', import.meta.url).pathname;
+  for (const name of readdirSync(srcDir, { recursive: true, encoding: 'utf8' })) {
+    if (!name.endsWith('.ts') || name.endsWith('.test.ts')) continue;
+    const path = join(srcDir, name);
+    const boundaries = lineRangeBoundaries(path);
+    if (boundaries.length === 0) continue;
+    assert.deepEqual(
+      straddlingNodes(path, boundaries),
+      [],
+      `Stryker drops mutants for nodes crossing a --mutate line range; move the mutation-shard-cut comment in ${name} to a gap between members`,
+    );
+  }
 });
 
 test('line-range guard flags a node that crosses the cut', () => {
