@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEvent, type PlukEvent } from './event.js';
-import { resolveRunDir } from './run-dir.js';
+import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { tmuxListSessionNames, tmuxPanePipeActive } from './tmux.js';
 import { LOCAL_STATS_INTERVAL_MS, readLocalStatsUpdatedAt } from './local-stats.js';
 import { sanitizeField } from './ansi.js';
@@ -30,12 +30,14 @@ export interface SessionInfo {
   /**
    * ok: pipe open and the session's own stats/watch-<session>.json fresh
    * (falling back to the shared stats/watch.json when no per-session snapshot
-   * exists, for watchers too old to write one); no-pipe: tmux alive without a
-   * pipe; stale: pipe open but the snapshot that applies (the session's own,
-   * else the shared fallback) missing or older than 2x the 30s cadence; dead:
-   * no tmux session.
+   * exists, for watchers too old to write one); capture: tmux alive without a
+   * pipe but the session's own snapshot fresh — a capture-mode watcher, which
+   * polls tmux and opens no pipe-pane; no-pipe: tmux alive without a pipe and
+   * no fresh snapshot of the session's own; stale: pipe open but the snapshot
+   * that applies (the session's own, else the shared fallback) missing or
+   * older than 2x the 30s cadence; dead: no tmux session.
    */
-  monitoring: 'ok' | 'no-pipe' | 'stale' | 'dead';
+  monitoring: 'ok' | 'capture' | 'no-pipe' | 'stale' | 'dead';
   /**
    * Running rationguard watcher processes for this session, owned by the
    * invoking user (the pattern `pluk attach --rationguard` reaps with).
@@ -206,17 +208,61 @@ function countEvents(filePath: string): number {
 }
 
 /**
+ * Sessions with a per-session watcher snapshot (`stats/watch-<session>.json`)
+ * — the capture-mode discovery path (#692). A session'd `pluk watch
+ * --capture` polls tmux and never writes `logs/<session>.jsonl` (only stream
+ * mode's pipe-pane `>>` redirection appends to it), yet it publishes the same
+ * 30 s snapshot a stream watcher does, so the twin is the only on-disk proof
+ * the session is monitored. Only `watch-` twins are scanned: the shared
+ * `watch.json` names no session, and a `subscribe-` twin names a subscriber's
+ * target, not a watcher of its own. Names are guarded with the same
+ * `validateSessionName` retention applies to the twins it prunes, so a stray
+ * `stats/watch-*.json` cannot become an unsafe row label.
+ */
+function watchTwinSessions(statsDir: string): Set<string> {
+  const sessions = new Set<string>();
+  let files: string[];
+  try {
+    files = readdirSync(statsDir);
+  } catch {
+    // No stats dir (or unreadable): no twins to discover, and the freshness
+    // checks below already read each snapshot independently.
+    return sessions;
+  }
+  for (const file of files) {
+    if (!file.endsWith('.json')) continue;
+    const stem = file.slice(0, -'.json'.length);
+    if (!stem.startsWith('watch-')) continue;
+    const session = stem.slice('watch-'.length);
+    // A real session is never empty (validateSessionName rejects ""), and a
+    // name that fails the safe-name check cannot have been published by a
+    // session'd watcher, so it names no session here.
+    if (session.length === 0) continue;
+    try {
+      validateSessionName(session);
+    } catch {
+      continue;
+    }
+    sessions.add(session);
+  }
+  return sessions;
+}
+
+/**
  * Discovers sessions plus the status of the reads behind them.
  *
  * A log file that exists but contains no parseable events is listed with
  * state `no events` rather than omitted: during a dead-capture or failed-start
  * incident — and for an attached-but-quiet session — an absent row would read
  * as "never attached", which is a different answer than "present but
- * eventless".
+ * eventless". Sessions with no log at all are listed too when a
+ * `stats/watch-<session>.json` twin proves a watcher is (or was) publishing
+ * for them — the capture-mode shape, whose events go to stdout (#692).
  */
 export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessionsOptions = {}): SessionDiscovery {
   const dir = resolveRunDir(runDir);
   const logsDir = join(dir, 'logs');
+  const twinSessions = watchTwinSessions(join(dir, 'stats'));
 
   let files: string[];
   try {
@@ -224,15 +270,19 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     // A missing logs dir is the "nothing has attached under this run dir yet"
-    // state, not a read failure.
+    // state for stream mode, not a read failure — but a capture-only run dir
+    // never creates logs/ (its watcher writes no log), so the stats twins
+    // still decide whether the fleet is empty before concluding it is (#692).
     if (code === 'ENOENT') {
-      return { sessions: [], logsDir };
+      if (twinSessions.size === 0) return { sessions: [], logsDir };
+      files = [];
+    } else {
+      return {
+        sessions: [],
+        logsDir,
+        logsDirError: `cannot read logs dir ${logsDir}: ${(err as Error).message}`,
+      };
     }
-    return {
-      sessions: [],
-      logsDir,
-      logsDirError: `cannot read logs dir ${logsDir}: ${(err as Error).message}`,
-    };
   }
 
   const { sessions: tmuxSessions, error: tmuxError } = getTmuxSessions();
@@ -242,11 +292,25 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
   // session's own snapshot when one exists, and only falls back to the shared
   // file for a watcher too old to write per-session snapshots (#634).
   const sharedWatchUpdatedAt = readLocalStatsUpdatedAt('watch', runDir);
-  const watchFreshFor = (session: string): boolean => {
-    const updatedAt = readLocalStatsUpdatedAt('watch', runDir, session) ?? sharedWatchUpdatedAt;
-    return updatedAt !== null && Date.now() - updatedAt <= 2 * LOCAL_STATS_INTERVAL_MS;
-  };
+  const ownWatchUpdatedAt = (session: string): number | null =>
+    readLocalStatsUpdatedAt('watch', runDir, session);
+  const freshAt = (updatedAt: number | null): boolean =>
+    updatedAt !== null && Date.now() - updatedAt <= 2 * LOCAL_STATS_INTERVAL_MS;
+  const ownWatchFresh = (session: string): boolean => freshAt(ownWatchUpdatedAt(session));
+  const watchFreshFor = (session: string): boolean =>
+    freshAt(ownWatchUpdatedAt(session) ?? sharedWatchUpdatedAt);
   const MAX_TAIL_EVENTS = 50;
+
+  // An unpiped pane is broken wiring only when nothing of the session's own
+  // says otherwise: a capture-mode watcher polls tmux and opens no pipe-pane,
+  // but it does keep the session's own snapshot fresh, so that snapshot —
+  // never the shared one, which any sibling watcher rewrites — promotes the
+  // row from `no-pipe` to `capture` (#692).
+  const monitoringFor = (session: string, tmuxAlive: boolean, panePiped: boolean): SessionInfo['monitoring'] => {
+    if (!tmuxAlive) return 'dead';
+    if (!panePiped) return ownWatchFresh(session) ? 'capture' : 'no-pipe';
+    return watchFreshFor(session) ? 'ok' : 'stale';
+  };
 
   for (const file of files) {
     const session = sanitizeField(file.replace('.jsonl', ''));
@@ -257,7 +321,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
     const events = readLastEvents(filePath, MAX_TAIL_EVENTS);
     const tmuxAlive = tmuxSessions.has(session);
     const panePiped = tmuxAlive && isPanePiped(session);
-    const monitoring = !tmuxAlive ? 'dead' : !panePiped ? 'no-pipe' : watchFreshFor(session) ? 'ok' : 'stale';
+    const monitoring = monitoringFor(session, tmuxAlive, panePiped);
 
     if (events.length === 0) {
       // Zero parseable events in the tail window means zero in the whole
@@ -307,6 +371,38 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
       tmuxAlive,
       panePiped,
       monitoring,
+      rationguardWatchers: countRationguardWatchers(session),
+    });
+  }
+
+  // Capture-mode sessions (#692): a `stats/watch-<session>.json` twin with no
+  // log still gets a row, so a live capture watcher's session stops reading
+  // as "never attached under this run dir". Its events go to stdout, so the
+  // row reports no events and points `logFile` at the path a log would
+  // occupy; the snapshot's `updated_at` — the same signal `subscribe
+  // --stall-after` and `attach`'s capture verification read — is the last
+  // activity shown.
+  const listed = new Set(results.map(r => r.session));
+  for (const session of twinSessions) {
+    if (listed.has(session)) continue;
+    // --active skips ended sessions here too; tmux membership is known
+    // without reading anything else.
+    if (opts.activeOnly === true && !tmuxSessions.has(session)) continue;
+    const tmuxAlive = tmuxSessions.has(session);
+    const panePiped = tmuxAlive && isPanePiped(session);
+    const updatedAt = ownWatchUpdatedAt(session);
+    const lastActivity = updatedAt !== null ? new Date(updatedAt).toISOString() : '';
+    results.push({
+      session,
+      cli: 'unknown',
+      state: 'no events',
+      lastActivity,
+      lastActivityAgo: lastActivity ? formatAgo(lastActivity) : 'unknown',
+      eventCount: 0,
+      logFile: join(logsDir, `${session}.jsonl`),
+      tmuxAlive,
+      panePiped,
+      monitoring: monitoringFor(session, tmuxAlive, panePiped),
       rationguardWatchers: countRationguardWatchers(session),
     });
   }
