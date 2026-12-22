@@ -39,9 +39,9 @@ ${paintStdout(ANSI_CYAN, 'Usage:')}
 
 ${paintStdout(ANSI_CYAN, 'Commands:')}
   attach      Create tmux session, start AI CLI, wire pluk + rationguard
-  sessions    List active pluk-monitored sessions
+  sessions    List active pluk-monitored sessions (alias: ls)
   subscribe   Tail a pluk JSONL log file (from pluk watch or any other publisher)
-  watch       Classify stdin line-by-line, or poll whole tmux frames (--capture)
+  watch       Classify stdin line-by-line, or poll whole tmux frames (--capture) (alias: classify)
   send        Send text to a tmux session (inject rebuttals, commands)
   clean       Prune ended sessions' logs and per-session stats snapshots older than a retention age
   patterns    Show loaded patterns for a CLI
