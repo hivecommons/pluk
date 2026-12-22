@@ -294,11 +294,11 @@ test('pluk sessions --active lists only sessions still alive in tmux', () => {
 
     const active = runCli(['sessions', '--active', '--json', `--run-dir=${dir}`], { bin: aliveBin });
     assert.equal(active.code, 0, active.stderr);
-    assert.deepEqual(JSON.parse(active.stdout).map(s => s.session), ['agent-live']);
+    assert.deepEqual(JSON.parse(active.stdout).sessions.map(s => s.session), ['agent-live']);
 
     // Without --active the listing (and its semantics) is unchanged.
     const all = runCli(['sessions', '--json', `--run-dir=${dir}`], { bin: aliveBin });
-    assert.deepEqual(JSON.parse(all.stdout).map(s => s.session).sort(), ['agent-gone', 'agent-live']);
+    assert.deepEqual(JSON.parse(all.stdout).sessions.map(s => s.session).sort(), ['agent-gone', 'agent-live']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
