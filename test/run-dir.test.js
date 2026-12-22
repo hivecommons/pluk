@@ -8,6 +8,7 @@ import {
   resolveRunDir,
   ensurePrivateDirectory,
   ensurePrivateLogFile,
+  isRefusalError,
   rotateLogFileIfNeeded,
   logMaxBytes,
   logKeepLines,
@@ -223,6 +224,31 @@ test('ensurePrivateLogFile refuses a log file owned by another user', () => {
     withFakeUid(() => {
       assert.throws(() => ensurePrivateLogFile(file), /not owned by current user/);
     });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// The guard's refusals are deliberate and durable (writes never recover
+// while they trip), so callers warn about them; generic filesystem failures
+// can recover and must stay distinguishable (#640).
+test('isRefusalError matches guard refusals, not generic write failures', () => {
+  const base = tempBase();
+  try {
+    const file = join(base, 'plainfile');
+    writeFileSync(file, 'x');
+    let refusal;
+    try {
+      ensurePrivateDirectory(file);
+    } catch (err) {
+      refusal = err;
+    }
+    assert.ok(refusal, 'ensurePrivateDirectory should have refused a non-directory');
+    assert.ok(isRefusalError(refusal));
+    assert.ok(!isRefusalError(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })));
+    assert.ok(!isRefusalError(new Error('ENOENT: no such file or directory')));
+    assert.ok(!isRefusalError('Refusing to use a bare string'));
+    assert.ok(!isRefusalError(undefined));
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
