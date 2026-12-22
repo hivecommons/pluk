@@ -1,4 +1,5 @@
 import { type FileHandle, open, readFile, stat } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
@@ -68,6 +69,16 @@ export interface SubscriberStats extends SubscriberRotationStats {
   eventsFiltered: number;
   /** Events emitted to listeners. */
   eventsEmitted: number;
+  /**
+   * Delivery lag: bytes written to the log but not yet read, sampled when
+   * the snapshot is taken (the 30 s stats tick and every `--diagnostics`
+   * line). 0 when caught up; null before the tail has started or when the
+   * log cannot be stat'd. A subscriber that stays alive but perpetually
+   * behind the writer is otherwise indistinguishable from a healthy one —
+   * every other counter keeps advancing while events are delivered
+   * arbitrarily late.
+   */
+  bytesBehindTail: number | null;
 }
 
 export interface SubscriberOptions {
@@ -112,7 +123,13 @@ export class Subscriber extends EventEmitter {
   private fileWaitTimeoutMs: number;
   private stallAfterMs: number | undefined;
   private exitOnRotationGap: boolean;
-  private counters: SubscriberStats = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
+  private counters: Omit<SubscriberStats, 'bytesBehindTail'> = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
+  /**
+   * The tail's current byte offset into the log, null until the tail
+   * starts. Mirrors the local `position` of {@link start} so {@link stats}
+   * can sample the delivery lag at any time.
+   */
+  private readPosition: number | null = null;
   private eventCount = 0;
   /**
    * Last non-blank line consumed — the resume marker after a rotation. When
@@ -164,9 +181,26 @@ export class Subscriber extends EventEmitter {
   private malformedFirstAt = 0;
   private malformedLastAt = 0;
 
-  /** Snapshot of the health counters accumulated so far. */
+  /** Snapshot of the health counters accumulated so far, plus the delivery lag sampled now. */
   stats(): SubscriberStats {
-    return { ...this.counters };
+    return { ...this.counters, bytesBehindTail: this.sampleBytesBehindTail() };
+  }
+
+  /**
+   * Bytes written to the log but not yet read: the log's current size minus
+   * the tail's read position, sampled at call time. Null before the tail
+   * has started or when the log cannot be stat'd (deleted mid-tail, run dir
+   * gone): no lag reading is better than a wrong one.
+   */
+  private sampleBytesBehindTail(): number | null {
+    if (this.readPosition === null) return null;
+    try {
+      // An in-place rotation can leave the file momentarily shorter than
+      // the stale offset; that is caught up, not negative lag.
+      return Math.max(0, statSync(this.logFile).size - this.readPosition);
+    } catch {
+      return null;
+    }
   }
 
   constructor(opts: SubscriberOptions) {
@@ -241,6 +275,7 @@ export class Subscriber extends EventEmitter {
       let decoder = new StringDecoder('utf8');
       this.head = await readHead(fh);
       if (!fromStart && position > 0) position = await this.seedResumeMarker(fh, position);
+      this.readPosition = position;
       let lastDataAt = Date.now();
       this.log(`tailing from position ${position}${this.filterSet ? ` (filter: ${[...this.filterSet].join(',')})` : ''}`);
 
@@ -319,6 +354,7 @@ export class Subscriber extends EventEmitter {
           this.head = Buffer.from(buf.subarray(0, Math.min(bytesRead, HEAD_FINGERPRINT_BYTES)));
         }
         position += bytesRead;
+        this.readPosition = position;
         const chunk = partial + decoder.write(buf.subarray(0, bytesRead));
         const lines = chunk.split('\n');
         partial = lines.pop() ?? '';
@@ -362,6 +398,7 @@ export class Subscriber extends EventEmitter {
       // what was read and its head is unchanged.
       if (text.includes('\n') && (await fh.stat()).size >= position && !(await this.headChanged(fh))) break;
     }
+    this.readPosition = position;
 
     const decoder = new StringDecoder('utf8');
     const lines = decoder.write(text).split('\n');
