@@ -72,6 +72,23 @@ jobs:
           team: Hive Commons
           branch: ${{ github.head_ref || github.ref_name }}
 
+      # The recovery half of the alert step above, and the mirror of its
+      # event gate: once a scan actually runs on a non-PR event, the key is
+      # configured again, so close the open alert — an open issue must mean
+      # scanning is currently down, and the next outage opens a fresh issue
+      # instead of appending to a recovered thread (#677). PR-only so a fork
+      # PR's read-only GITHUB_TOKEN never attempts the write.
+      - name: Close the not-configured alert once a scan runs
+        if: env.FOSSA_API_KEY != '' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="FOSSA license scanning is not configured"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: FOSSA_API_KEY is set and $GITHUB_WORKFLOW ran the license scan on ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+
       # `fossa analyze` above returns as soon as FOSSA accepts the upload; the
       # revision is then built asynchronously on FOSSA's side. A PR whose CI
       # starts inside that window fails `fossa test --diff <base>` with

@@ -101,3 +101,23 @@ test('auto-release alerts maintainers on a stalled or failed release', () => {
     assert.match(r.stdout, /actions\/runs\/7/);
   }
 });
+
+// The recovery half of the failure alert: a green run must close the open
+// pipeline-failure issue so an open issue always means a live failure, and a
+// closed issue is never reused by the next incident (#677). The per-version
+// stalled and publish-failure alerts are closed by publish.yml once the tag
+// publishes.
+test('a green auto-release run closes the open pipeline-failure issue', () => {
+  assert.match(workflow, /name: Close the failure issue on recovery\n\s+if: success\(\)/);
+  const env = { ...process.env, GITHUB_REPOSITORY: 'hivecommons/pluk', GITHUB_RUN_ID: '7', GITHUB_WORKFLOW: 'Auto Release', GITHUB_REF_NAME: 'main', GITHUB_SERVER_URL: 'https://github.com' };
+  for (const existing of ['', '42']) {
+    const r = spawnSync('bash', ['-e', '-c', `gh() { if [ "$2" = list ]; then echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }\n${step(workflow, 'Close the failure issue on recovery')}`], { env, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    if (existing) {
+      assert.match(r.stdout, /^gh issue close 42 --repo hivecommons\/pluk --comment Recovered: Auto Release succeeded on main/);
+      assert.match(r.stdout, /actions\/runs\/7/);
+    } else {
+      assert.equal(r.stdout, '');
+    }
+  }
+});
