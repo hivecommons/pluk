@@ -1,0 +1,2 @@
+- The README Event Schema section now documents the `data` payload keys every event type carries (`rate_limit`'s `cli`/`message`/`resets_at`, `tool_call_started`'s `tool`/`input_preview`, and so on), so a JSONL consumer can write subscriber filters and reaction rules from the README instead of reading `src/classifier.ts` (#660).
+- `test/event-schema-docs.test.js` pins that table against the payloads the classifier actually emits, so a new event type or `data` key cannot ship without its payload being documented.

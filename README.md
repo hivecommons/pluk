@@ -206,7 +206,7 @@ Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requir
 | `subscribe` | `--exit-on-gap` | Exit 1 with an error the moment a log rotation gets ahead of the subscriber (`rotationGaps` rises: its last delivered line was rotated away, so the lines in between were never delivered). The kept tail is still delivered first; restart with `--from-beginning` to replay the whole log. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
-| `sessions` | `--json` | Print the session list as JSON instead of a table; exits 1 (with `[]` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
+| `sessions` | `--json` | Print the session list as JSON instead of a table, as an object `{"sessions":[...]}` that also carries a `tmuxError` string when `tmux list-sessions` failed (tmux missing or the server down, so every row reads as not tmux-alive — the key is absent when the read was healthy), so a consumer can tell "all sessions dead" from "tmux unreachable"; exits 1 (with `{"sessions":[]}` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
 | `sessions` | `--active` | List only sessions whose tmux session still exists; ended sessions' logs are skipped without being read, so the listing stays cheap on a run dir that has accumulated stale logs |
 | `clean` | `--older-than=<days>` | Positive integer retention age: a session's log and per-session stats snapshots (`stats/watch-<session>.json`, `stats/subscribe-<session>.json`) are pruned only when the session no longer exists in tmux **and** the file's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
 | `clean` | `--dry-run` | Report which files a real run would prune, and the kept count, without deleting anything |
@@ -633,10 +633,33 @@ The JSONL event stream is pluk's stable telemetry surface. `pluk watch` and `plu
 | `data` | object | String-to-string map with event-specific details |
 
 ```json
-{"v":1,"ts":"2026-01-01T00:00:00.000Z","seq":1,"pid":4242,"session":"my-agent","pane":"my-agent","source":"pluk","type":"state_change","data":{"to":"idle"}}
+{"v":1,"ts":"2026-01-01T00:00:00.000Z","seq":1,"pid":4242,"session":"my-agent","pane":"my-agent","source":"pluk","type":"state_change","data":{"from":"working","to":"idle","cli":"claude"}}
 ```
 
 Existing fields and event types are not renamed or removed within a schema version; new event types and new `data` keys may be added, so consumers should ignore what they do not recognise. Counting events per `type` yields metrics such as classifier hits.
+
+### Per-event-type `data` keys
+
+Every `data` value is a string (an empty string when the classifier could not extract a value, e.g. `resets_at` with no recognizable reset time, `duration_ms` with no duration on the line, or `from` on `model_changed`). The keys each event type carries are:
+
+| Type | `data` keys |
+|------|-------------|
+| `raw_output` | `line` |
+| `state_change` | `from`, `to`, `cli` |
+| `rate_limit` | `cli`, `message`, `resets_at` |
+| `login_required` | `cli`, `prompt` |
+| `trust_dialog` | `prompt`, `auto_approved` |
+| `bypass_permissions` | `prompt`, `auto_approved` |
+| `tool_call_started` | `tool`, `input_preview` |
+| `tool_call_completed` | `tool`, `duration_ms` |
+| `error` | `message`, `severity` |
+| `model_changed` | `from`, `to` |
+| `session_ended` | `cli` |
+| `command_received` | `text`, `sender` |
+
+`cli` names the CLI whose pattern set classified the line (present whenever a pattern set is loaded, which is always for bundled and `--patterns-dir` sets). `auto_approved` is `'false'` until an approval is auto-granted. `tool_call_started.input_preview` is the ANSI-stripped line truncated to 120 graphemes. `command_received` is reserved for `pluk send` telemetry and not currently emitted, so no live event carries its keys.
+
+`test/event-schema-docs.test.js` pins this table against the payloads `src/classifier.ts` actually emits, so a new event type or `data` key cannot ship without its payload being documented.
 
 ## Send Command
 
