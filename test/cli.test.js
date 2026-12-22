@@ -117,6 +117,18 @@ test('--help and -h print usage and exit 0', () => {
   }
 });
 
+test('--help documents the exit-code contract (unknown command 1, bad flags 2)', () => {
+  // An unknown command exits 1 while an unknown flag exits 2 (#700); the
+  // usage text must say both, so a wrapper author can tell a mistyped
+  // command from a mistyped flag without reading src/cli.ts.
+  const { code, stdout } = runCli(['--help']);
+  assert.equal(code, 0);
+  assert.match(stdout, /Exit codes:/);
+  assert.match(stdout, /0  success/);
+  assert.match(stdout, /1  runtime failure[\s\S]*?unknown command/);
+  assert.match(stdout, /2  usage error[\s\S]*?unknown or wrong-subcommand flag/);
+});
+
 test('--help and -h after a subcommand print usage and exit 0 without touching tmux', () => {
   for (const argv of [['watch'], ['attach', 'my-agent'], ['subscribe'], ['send'], ['send', 'my-agent'], ['sessions']]) {
     for (const flag of ['--help', '-h']) {

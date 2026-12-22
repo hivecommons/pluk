@@ -161,9 +161,9 @@ tmux attach -t my-agent
 | Command | What it does |
 |---------|-------------|
 | `pluk attach <session>` | Create tmux + start CLI + wire pluk (+ rationguard) |
-| `pluk sessions` | List active pluk-monitored sessions |
+| `pluk sessions` | List active pluk-monitored sessions (`pluk ls` is an alias) |
 | `pluk subscribe <session>` | Tail a pluk JSONL log (like `tail -f`) |
-| `pluk watch <session>` | Classify stdin line-by-line |
+| `pluk watch <session>` | Classify stdin line-by-line (`pluk classify` is an alias) |
 | `pluk send <session> --text="..." --enter` | Send text to a tmux session |
 | `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive in tmux is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
 | `pluk patterns --cli=claude` | Show loaded patterns for a CLI |
@@ -173,6 +173,29 @@ tmux attach -t my-agent
 Unknown, misspelled, or wrong-subcommand `--flags` exit 2 (`unknown flag --name for "pluk <cmd>" (see pluk <cmd> --help)`) instead of being silently ignored. For example, `pluk sessions --cli=claude` is rejected: `--cli` belongs to `attach`, `watch`, and `patterns`, not `sessions`. Run `pluk --help` for the per-command flag lists.
 
 Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requires a non-empty value`) instead of silently reinterpreting them. For example, `--pane=" "` and `--rationguard-bin=" "` are rejected. The one exception is `--run-dir=`, where empty or whitespace-only means "use the default run dir" (so `--run-dir="$PLUK_RUN_DIR"` works with the variable unset).
+
+An unknown *command* is not a flag error: `pluk frobnicate` prints `Unknown command: frobnicate` plus the usage and exits **1** — a different code than the exit 2 an unknown flag produces, so a wrapper script can tell a mistyped command from a mistyped flag. Missing required positionals (a session for `attach`, `subscribe` and `send`; text for `send`) exit 1 too, as does every runtime failure.
+
+### Exit codes
+
+The whole contract in one place, for supervisor and wrapper-script authors (also shown by `pluk --help`):
+
+| Exit | When |
+|------|------|
+| 0 | Any command that completes successfully — including `pluk` with no arguments or `--help` (usage only), `sessions` on a run dir whose `logs/` directory does not exist yet (the normal empty state), `watch` with an unknown `--cli` (warns and emits only `raw_output`), `watch`/`subscribe` stopped by SIGINT or SIGTERM, `attach` without `--rationguard` once the session is wired, and `subscribe` whose stdout reader closed the pipe (EPIPE — the consumer got what it wanted) |
+| 1 | Unknown command (`Unknown command: <name>` plus usage — not 2, so a wrapper can tell a mistyped command from a mistyped flag) |
+| 1 | Missing required positional: `attach`, `subscribe` or `send` without a session, `send` without text |
+| 1 | `attach`: an unsafe session name, a CLI or tmux startup failure, `--dir` that is not an existing directory, `--rationguard` with no runnable rationguard — or, once the watcher is running, the watcher's own exit code is forwarded |
+| 1 | `subscribe`: the log cannot be opened, a `--stall-after` breach, a rotation gap with `--exit-on-gap`, or a stdout write failure other than EPIPE |
+| 1 | `watch --capture`: sustained `tmux capture-pane` failure (60 consecutive failed polls or 60 s, whichever comes first) |
+| 1 | `sessions`: the run dir's `logs/` directory exists but cannot be read (table and `--json` alike) |
+| 1 | `send`: the tmux send failed |
+| 1 | `clean`: at least one selected file could not be removed |
+| 1 | Any unexpected error caught at the top level (reported on stderr) |
+| 2 | Unknown, misspelled, or wrong-subcommand `--flag` |
+| 2 | A value flag with an empty or whitespace-only value (except `--run-dir=`), a bare value-taking flag without `=<value>`, or a boolean flag given a non-`true`/`false` value |
+| 2 | Invalid flag values: `--filter` with an unknown or empty event type, `--diagnostics` or `--stall-after` not a positive number of seconds, `--capture` not a positive integer of milliseconds, `--rebuttal` other than `log`\|`send`, `--command`/`--cli-args` with an unterminated quote, `clean --older-than` not a positive integer |
+| 2 | `clean` with neither `--older-than` nor a positive integer `PLUK_LOG_RETENTION_DAYS` |
 
 ### Attach Flags
 
@@ -234,13 +257,17 @@ It writes one JSON line per period, plus a final one on exit, to **stderr** —
 stdout stays pure event JSONL:
 
 ```json
-{"pluk_diagnostics":1,"command":"watch","ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4,"patternMatches":{"IDLE_PATTERN":8,"WORKING_PATTERNS":22,"RATE_LIMIT_PATTERN":0,"LOGIN_PATTERN":0,"TRUST_DIALOG_PATTERN":0,"BYPASS_PATTERN":0,"TOOL_START_PATTERN":0,"TOOL_END_PATTERN":0,"ERROR_PATTERN":1,"MODEL_PATTERN":0,"SESSION_END_PATTERN":0},"classifierMisses":780}
+{"pluk_diagnostics":1,"command":"watch","pid":4213,"ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4,"patternMatches":{"IDLE_PATTERN":8,"WORKING_PATTERNS":22,"RATE_LIMIT_PATTERN":0,"LOGIN_PATTERN":0,"TRUST_DIALOG_PATTERN":0,"BYPASS_PATTERN":0,"TOOL_START_PATTERN":0,"TOOL_END_PATTERN":0,"ERROR_PATTERN":1,"MODEL_PATTERN":0,"SESSION_END_PATTERN":0},"classifierMisses":780}
 ```
 
 Only fixed counter categories are reported — never the session name, raw
 terminal output or any other user-provided value — and nothing is sent off-box.
 Each line also carries `ts`, the ISO 8601 wall-clock time it was written, so a
-redirected stderr stream can be aligned with an incident timeline.
+redirected stderr stream can be aligned with an incident timeline, and `pid`,
+the reporting process's own id, exactly as the stats snapshots publish it —
+not user-provided — so health lines from several pluk processes sharing one
+redirected stderr can be attributed to the process that wrote them and joined
+with its `stats/<command>-<session>.json`.
 The `watch` line also carries the classification coverage counters —
 `classifierMisses`, plus `patternMatches` with one fixed key per detector —
 with the same keys and semantics as the stats snapshot described below, so a
@@ -265,8 +292,11 @@ snapshot, so a sibling watcher sharing the run dir cannot mask a dead
 publisher. It includes the existing health counters plus `patternMatches` and
 `classifierMisses`, and `logRotations` / `logRotationFailures`: in-place
 session log rotations done, and rotation attempts that threw (for example an
-unwritable log). Failures stay off stderr, so a rising `logRotationFailures`
-is the only sign that the log is no longer bounded by `PLUK_LOG_MAX_BYTES`
+unwritable or unreadable log, or one past Node's single-read buffer limit —
+a `PLUK_LOG_MAX_BYTES` above that limit keeps the log growing while every
+rotation check fails the same way). Failures stay off stderr, so a rising
+`logRotationFailures` is the only sign that the log is no longer bounded by
+`PLUK_LOG_MAX_BYTES`
 (`pluk subscribe --stall-after=<secs>` treats exactly that rise as a dead
 publisher and exits 1).
 `statsWriteFailures` counts failed writes of this file itself (for example an
@@ -283,9 +313,10 @@ Library callers can inspect these additional counters with
 `watch(...).classificationStats()`; `stats()` remains unchanged.
 
 `pluk watch` with no session positional — the `pluk-classify` bin, the form
-`@hivecommons/rationguard` shells out to — publishes the same counters to
-`<run-dir>/stats/classify.json` initially, every 30 seconds, and on normal
-exit, including `patternsSource` and `detectorsDisabled`: a `--patterns-dir`
+`@hivecommons/rationguard` invokes from its bundled dependency — publishes
+the same counters to `<run-dir>/stats/classify.json` initially, every
+30 seconds, and on normal exit, including `patternsSource` and
+`detectorsDisabled`: a `--patterns-dir`
 fallback to the bundled set, a detector disabled by an invalid regex, and
 events lost to a closed output pipe (`outputErrors`, `emitErrors`) are
 otherwise visible only on stderr, which a stdout-only consumer never sees,
@@ -684,6 +715,9 @@ Inject text into a running tmux session — used by rationguard to send rebuttal
 # Send text and press Enter
 pluk send my-agent --text="check the build logs" --enter
 
+# The session can also be passed as a flag instead of a positional
+pluk send --session=my-agent --text="check the build logs" --enter
+
 # Send literal text (no key interpretation)
 pluk send my-agent --text="hello world" --literal
 
@@ -700,6 +734,8 @@ In addition to the `pluk <command>` subcommand form, three standalone binaries a
 | `pluk-subscribe` | `pluk subscribe` |
 | `pluk-classify` | `pluk watch` |
 | `pluk-send` | `pluk send` |
+
+Two subcommand aliases dispatch to the same code as their canonical spellings: `pluk ls` is an alias of `pluk sessions`, and `pluk classify` is an alias of `pluk watch` (the `pluk-classify` bin — the form `@hivecommons/rationguard` shells out to — dispatches to that same `classify` command).
 
 ## Supported CLIs
 
@@ -747,6 +783,43 @@ ERROR_PATTERN='^\s*Error:|^\s*FATAL'
 ```
 
 See `patterns/*.patterns` in this repo for complete, real-world examples.
+
+## Consumer Integration
+
+pluk supports two integration modes and commits to both:
+
+1. **Shelled-out CLI.** The consumer installs pluk (globally, or pinned on
+   `PATH`) and invokes `pluk attach` / `pluk watch` / `pluk send` /
+   `pluk subscribe` as external processes, reading the JSONL logs they
+   produce. This is how [Hive](https://github.com/hivecommons/hive) and
+   [Crux](https://github.com/hivecommons/crux) use pluk.
+2. **Bundled dependency.** The consumer declares `@hivecommons/pluk` in its
+   npm `dependencies` and uses the `pluk` binary and library that ship with
+   it — install-and-go, with no separate pluk install for the end user. This
+   is how
+   [@hivecommons/rationguard](https://www.npmjs.com/package/@hivecommons/rationguard)
+   delivers rebuttals.
+
+The compatibility surface is the same in both modes: the versioned JSONL
+event envelope ([Event Schema](#event-schema)) and the user-facing semantics
+of `attach`, `watch`, `send` and `subscribe`.
+
+Bundling has one consequence consumers must plan for: a released consumer
+carries the pluk version it was published with. Behavioral fixes in pluk —
+send timeouts, new terminal backends, stats snapshots — reach a bundling
+consumer only after that consumer bumps its dependency and cuts its own
+release.
+
+**Minimum-support policy:**
+
+- Patch releases (`0.x.y` → `0.x.y+1`) do not change send or attach behavior;
+  a bundled consumer can take them without retesting delivery.
+- Behavioral changes to send or attach semantics land in minor releases
+  (`0.x` → `0.x+1`) and are called out in the changelog, so bundled consumers
+  can review, bump and retest deliberately.
+- When a release changes send or attach semantics, release preparation
+  notifies the repositories that bundle pluk; see
+  [CONTRIBUTING.md](CONTRIBUTING.md#releases) for the checklist step.
 
 ## Works With
 
