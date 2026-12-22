@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PATTERN_KEYS } from '../dist/patterns.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 
@@ -176,6 +177,20 @@ test('watch --diagnostics writes a final watch summary to stderr only', async ()
   assert.equal(final.eventsEmitted, outLines.length);
   for (const key of ['framesPolled', 'captureFailures', 'classifyErrors', 'emitErrors', 'outputErrors', 'inputErrors', 'eventsFiltered']) {
     assert.equal(typeof final[key], 'number', `missing watch counter ${key}`);
+  }
+  // Classification coverage (#655): during pattern drift linesSeen rises
+  // while every failure counter stays flat, so the health stream must carry
+  // the coverage counters too — an operator should not have to poll the
+  // stats file separately to see that no detector is matching.
+  assert.equal(final.classifierMisses, 1, `the nonmatching line must count as a classifier miss, got ${JSON.stringify(final)}`);
+  assert.deepEqual(
+    Object.keys(final.patternMatches).sort(),
+    Object.keys(PATTERN_KEYS).sort(),
+    'patternMatches carries one fixed counter per detector',
+  );
+  assert.equal(final.patternMatches.WORKING_PATTERNS, 1, "'esc to interrupt' must count as a working match");
+  for (const id of Object.keys(PATTERN_KEYS)) {
+    assert.equal(typeof final.patternMatches[id], 'number', `missing classification counter ${id}`);
   }
   assert.ok(!('session' in final), 'summary must not name the session');
 });
