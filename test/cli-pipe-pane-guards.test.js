@@ -269,3 +269,82 @@ test('subscribe --diagnostics emits a final summary on SIGTERM', async () => {
   assert.equal(outLines.length, 1);
   assert.equal(outLines[0].type, 'state_change');
 });
+
+// --- 3. dead stderr reader: the --diagnostics channel's own writability ------------
+//
+// A subscriber or watcher is often spawned by a wrapper, service manager or
+// log shipper that pipes stderr. When that reader dies, stderr write
+// failures surface as asynchronous 'error' events — never the synchronous
+// throw the try/catch in startDiagnostics guards against — so without a
+// process.stderr 'error' listener they crash `subscribe` outright (it has
+// no survival guards) and land in `watch`'s outputErrors, misattributing
+// the health channel's death to event loss (#649). Both must instead count
+// the failure as diagnosticsWriteFailures and keep running.
+
+test('watch survives a dead stderr reader, counts it as diagnosticsWriteFailures, not outputErrors', async () => {
+  const dir = makeRunDir();
+  const child = spawnCli(['watch', 'stderr-gone', '--cli=claude', '--diagnostics=1', `--run-dir=${dir}`]);
+  // Attached before the reader dies: without the fix the absorbed exception
+  // still lets the watcher exit, and the assertion on the snapshot is what
+  // fails — the exit promise must never be attached to an already-dead child.
+  const exit = onExit(child);
+
+  // A periodic tick proves the diagnostics timer is live before the reader
+  // goes away; destroying our end of the pipe makes every later stderr
+  // write in the child fail with EPIPE.
+  await waitFor(child.stderr, s => /"final":false/.test(s), 'periodic diagnostics tick', 15000);
+  child.stderr.destroy();
+
+  // Keep the watcher alive past at least one more 1 s diagnostics tick so a
+  // stderr write is actually attempted after the reader is gone, then end
+  // stdin so the process exits through its normal EOF path.
+  child.stdin.write('esc to interrupt\n');
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  child.stdin.end();
+
+  const { code, signal } = await exit;
+  assert.equal(signal, null, 'must not die from a signal');
+  assert.equal(code, 0, 'a dead stderr reader must not kill the watcher');
+
+  // The exit-time snapshot carries the counter: the diagnostics channel's
+  // death is its own fixed category, distinct from event-output loss.
+  const snap = JSON.parse(readFileSync(join(dir, 'stats', 'watch.json'), 'utf8'));
+  assert.ok(
+    snap.diagnosticsWriteFailures >= 1,
+    `expected diagnosticsWriteFailures >= 1 after the stderr reader died, got ${JSON.stringify(snap)}`,
+  );
+  assert.equal(snap.outputErrors, 0, `a dead stderr reader must not be counted as event-output loss: ${JSON.stringify(snap)}`);
+});
+
+test('subscribe survives a dead stderr reader, keeps delivering events, and counts it', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'stderr-gone-sub.jsonl');
+  writeFileSync(log, eventLine({ ts: '2026-01-01T00:00:00.000Z', type: 'state_change', data: { to: 'idle' } }) + '\n');
+  const child = spawnCli(['subscribe', 'stderr-gone-sub', `--run-dir=${dir}`, '--from-beginning', '--diagnostics=1']);
+  // Attached before the reader dies: without the fix the unhandled stderr
+  // 'error' crashes the subscriber within one diagnostics tick, and a promise
+  // attached to an already-exited child never resolves.
+  const exit = onExit(child);
+
+  await waitFor(child.stderr, s => /"final":false/.test(s), 'periodic diagnostics tick', 15000);
+  child.stderr.destroy();
+
+  // The subscriber must keep tailing and delivering on stdout even though
+  // its health channel is gone — the event stream is unaffected.
+  appendFileSync(log, eventLine({ ts: '2026-01-01T00:00:01.000Z', type: 'state_change', data: { to: 'working' } }) + '\n');
+  await waitFor(child.stdout, out => out.includes('"to":"working"'), 'event delivered after stderr died');
+
+  // Let at least one more 1 s diagnostics tick fail on the dead pipe so the
+  // counter is non-zero before the shutdown path's own final write.
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  child.kill('SIGINT');
+  const { code, signal } = await exit;
+  assert.equal(signal, null, 'must not die from a signal');
+  assert.equal(code, 0, 'a dead stderr reader must not crash the subscriber (it installs no survival guards)');
+
+  const snap = JSON.parse(readFileSync(join(dir, 'stats', 'subscribe.json'), 'utf8'));
+  assert.ok(
+    snap.diagnosticsWriteFailures >= 1,
+    `expected diagnosticsWriteFailures >= 1 after the stderr reader died, got ${JSON.stringify(snap)}`,
+  );
+});

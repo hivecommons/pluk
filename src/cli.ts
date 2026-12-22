@@ -150,7 +150,11 @@ function cmdSubscribe(args: string[]): void {
   // (a present-but-stale file with flat counters). Declared before the
   // diagnostics closure so both readers see the same counter (#628).
   let statsWriteFailures = 0;
-  const stopDiagnostics = startDiagnostics('subscribe', () => ({ ...sub.stats(), statsWriteFailures }), diagnosticsFlag);
+  // A dead stderr reader is counted here (#649), for the same reason and in
+  // the same place: the stderr 'error' listener below increments it, and the
+  // diagnostics and stats closures must both see the same counter.
+  let diagnosticsWriteFailures = 0;
+  const stopDiagnostics = startDiagnostics('subscribe', () => ({ ...sub.stats(), statsWriteFailures, diagnosticsWriteFailures }), diagnosticsFlag);
 
   // A subscriber is often started by another process (a hive agent, a
   // wrapper, a service manager) whose stderr the operator cannot see, so its
@@ -160,7 +164,7 @@ function cmdSubscribe(args: string[]): void {
   // so a live sibling subscriber sharing the run dir cannot mask this one's
   // death in the shared file (#638), exactly as watch's session does (#575).
   const reportStats = (): void => {
-    if (!writeLocalStats('subscribe', { ...sub.stats(), statsWriteFailures }, runDir, session)) statsWriteFailures++;
+    if (!writeLocalStats('subscribe', { ...sub.stats(), statsWriteFailures, diagnosticsWriteFailures }, runDir, session)) statsWriteFailures++;
   };
   reportStats();
   const statsInterval = setInterval(reportStats, LOG_ROTATE_CHECK_INTERVAL_MS);
@@ -187,6 +191,16 @@ function cmdSubscribe(args: string[]): void {
     log('error', `stdout: ${err.message}`);
     process.exit(1);
   });
+
+  // A dead stderr reader — the wrapper, service manager or log shipper that
+  // spawned this subscriber went away — surfaces as an asynchronous 'error'
+  // event on the stream, never as the synchronous throw the try/catch in
+  // startDiagnostics guards against. Subscribe installs no survival guards
+  // (only watch does), so without a listener here it is an uncaught exception
+  // that kills the subscriber mid-tail, with its crash trace written to the
+  // very pipe that is gone. Count it under its own fixed category and keep
+  // tailing: the event stream on stdout is unaffected (#649).
+  process.stderr.on('error', () => { diagnosticsWriteFailures++; });
 
   // SIGTERM is the signal an operator or supervisor actually stops pluk with
   // (a bare `kill`, pkill, systemd, container stop). Node's default SIGTERM
@@ -234,6 +248,17 @@ function cmdWatch(args: string[]): void {
   process.stdout.on('error', () => { outputErrors.count++; });
   // stdin errors are already counted as inputErrors by the watcher itself.
   process.stdin.on('error', () => {});
+  // stderr carries the --diagnostics health lines and log() warnings. Its
+  // write failures surface as asynchronous 'error' events, never as the
+  // synchronous throw the try/catch in startDiagnostics guards against;
+  // without a listener the survival guards absorb them into outputErrors,
+  // which misattributes the health channel's death to event loss (#587)
+  // while the diagnostics lines silently stop arriving. Count them under
+  // their own fixed category so a dead diagnostics channel is a
+  // distinguishable signal instead (#649). Declared before the stats and
+  // diagnostics closures below so every reader sees the same counter.
+  let diagnosticsWriteFailures = 0;
+  process.stderr.on('error', () => { diagnosticsWriteFailures++; });
 
   const capture = flags['capture'];
   let captureIntervalMs: number | undefined;
@@ -348,7 +373,7 @@ function cmdWatch(args: string[]): void {
       const reportStats = (): void => {
         if (!writeLocalStats('watch', {
           ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
-          statsWriteFailures,
+          statsWriteFailures, diagnosticsWriteFailures,
           patternsSource: provenance.source, detectorsDisabled: provenance.detectorsDisabled,
         }, runDir, session)) statsWriteFailures++;
       };
@@ -388,7 +413,7 @@ function cmdWatch(args: string[]): void {
       const runDir = resolveRunDir(flags['run-dir']);
       const reportStats = (): void => {
         if (!writeLocalStats('classify', {
-          ...watcher.stats(), ...watcher.classificationStats(), statsWriteFailures,
+          ...watcher.stats(), ...watcher.classificationStats(), statsWriteFailures, diagnosticsWriteFailures,
           patternsSource: provenance.source, detectorsDisabled: provenance.detectorsDisabled,
         }, runDir)) statsWriteFailures++;
       };
@@ -404,7 +429,7 @@ function cmdWatch(args: string[]): void {
     }
   }
 
-  const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats(), statsWriteFailures }), diagnosticsFlag);
+  const stopDiagnostics = startDiagnostics('watch', () => ({ ...watcher.stats(), statsWriteFailures, diagnosticsWriteFailures }), diagnosticsFlag);
   process.on('exit', stopDiagnostics);
 
   // Same as subscribe: a SIGTERM from an operator or supervisor must run the
