@@ -51,7 +51,7 @@ export const MAX_INTERVAL_MS = 2 ** 31 - 1;
  * are capped at MAX_INTERVAL_MS.
  */
 export function startDiagnostics(
-  command: 'watch' | 'subscribe',
+  command: 'watch' | 'subscribe' | 'classify',
   snapshot: () => Record<string, unknown>,
   flag: string | undefined,
   write: (line: string) => void = line => process.stderr.write(line + '\n'),
