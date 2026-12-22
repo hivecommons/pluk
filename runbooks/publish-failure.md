@@ -8,7 +8,7 @@ recovery. For a version that already reached npm and is bad, use
 
 ## Detect
 
-A failed publish or auto-release run, or a version bump with no CHANGELOG section, opens an issue titled `Release pipeline failed: ...` or `Release stalled: ...`. Start triage from that issue's run link.
+A failed publish or auto-release run, or a version bump with no CHANGELOG section, opens an issue titled `Release pipeline failed: ...` or `Release stalled: ...`. Start triage from that issue's run link. A green recovery closes these issues again (a successful publish run closes the per-version ones, a green auto-release run closes the pipeline-failure one), so an open issue means the failure is still live (#677).
 
 ## Triage
 
@@ -85,3 +85,4 @@ gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file <notes.md>
 - `npm view @hivecommons/pluk@latest version` matches the intended version.
 - `gh release view vX.Y.Z` exists.
 - Note the failure and recovery path in the tracking issue or PR.
+- Close the tracking issue. A green publish or auto-release run closes its alert automatically (#677); a recovery that lands no such run — for example a stalled version abandoned in favour of a newer bump — closes it by hand (`gh issue close <n>`). An open alert must always mean a live failure.
