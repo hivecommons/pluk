@@ -161,9 +161,9 @@ tmux attach -t my-agent
 | Command | What it does |
 |---------|-------------|
 | `pluk attach <session>` | Create tmux + start CLI + wire pluk (+ rationguard) |
-| `pluk sessions` | List active pluk-monitored sessions |
+| `pluk sessions` | List active pluk-monitored sessions (`pluk ls` is an alias) |
 | `pluk subscribe <session>` | Tail a pluk JSONL log (like `tail -f`) |
-| `pluk watch <session>` | Classify stdin line-by-line |
+| `pluk watch <session>` | Classify stdin line-by-line (`pluk classify` is an alias) |
 | `pluk send <session> --text="..." --enter` | Send text to a tmux session |
 | `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive in tmux is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
 | `pluk patterns --cli=claude` | Show loaded patterns for a CLI |
@@ -714,6 +714,9 @@ Inject text into a running tmux session — used by rationguard to send rebuttal
 # Send text and press Enter
 pluk send my-agent --text="check the build logs" --enter
 
+# The session can also be passed as a flag instead of a positional
+pluk send --session=my-agent --text="check the build logs" --enter
+
 # Send literal text (no key interpretation)
 pluk send my-agent --text="hello world" --literal
 
@@ -730,6 +733,8 @@ In addition to the `pluk <command>` subcommand form, three standalone binaries a
 | `pluk-subscribe` | `pluk subscribe` |
 | `pluk-classify` | `pluk watch` |
 | `pluk-send` | `pluk send` |
+
+Two subcommand aliases dispatch to the same code as their canonical spellings: `pluk ls` is an alias of `pluk sessions`, and `pluk classify` is an alias of `pluk watch` (the `pluk-classify` bin — the form `@hivecommons/rationguard` shells out to — dispatches to that same `classify` command).
 
 ## Supported CLIs
 

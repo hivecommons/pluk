@@ -32,10 +32,10 @@ body:
       description: Which pluk command shows the problem?
       options:
         - attach
-        - watch
+        - watch (alias: classify)
         - subscribe
         - send
-        - sessions
+        - sessions (alias: ls)
         - patterns
         - library API (import from @hivecommons/pluk)
         - other
