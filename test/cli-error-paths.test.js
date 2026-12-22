@@ -371,12 +371,16 @@ test('sessions reports tmuxAlive=false when tmux is not installed (PLUK_RUN_DIR)
     env: { PATH: '/nonexistent-dir', PLUK_RUN_DIR: dir }, // no tmux anywhere
   });
   assert.equal(code, 0);
-  const sessions = JSON.parse(stdout);
+  const parsed = JSON.parse(stdout);
+  const sessions = parsed.sessions;
   assert.equal(sessions.length, 1);
   assert.equal(sessions[0].session, 'ghost');
   assert.equal(sessions[0].tmuxAlive, false);
   // pgrep is not on PATH either: the watcher count is unknown, not 0.
   assert.equal(sessions[0].rationguardWatchers, null);
+  // The failed tmux read is in the payload (#654), not only on stderr.
+  assert.equal(typeof parsed.tmuxError, 'string');
+  assert.ok(parsed.tmuxError.length > 0, `tmuxError carries the failure message: ${stdout}`);
 });
 
 test('sessions table shows ? in RATIONGUARD when pgrep cannot run', () => {
@@ -407,7 +411,7 @@ test('sessions lists a log file it cannot read as "no events" instead of crashin
   try {
     const { code, stdout } = runCli(['sessions', `--run-dir=${dir}`, '--json']);
     assert.equal(code, 0);
-    const sessions = JSON.parse(stdout);
+    const sessions = JSON.parse(stdout).sessions;
     // The unreadable log is still a monitored session: present-but-eventless
     // sorts after the readable one rather than being omitted (#588).
     assert.deepEqual(sessions.map(s => s.session), ['ok', 'locked']);
