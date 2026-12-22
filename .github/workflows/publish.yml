@@ -156,3 +156,32 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           fi
+
+  # The recovery half of the notify job: a green pipeline closes the open
+  # alert issues for this tag so an open issue always means a live failure,
+  # never a recovered one (#677). Closing the stalled alert here (rather
+  # than in auto-release.yml) means it stays open until the version is
+  # actually published, and covers recoveries that never went through
+  # auto-release.yml at all.
+  close-alert:
+    name: Close the failure issues on recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [verify-tag, publish, release]
+    if: success()
+    permissions:
+      issues: write
+    steps:
+      - name: Close the recovered failure issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          close_if_open() {
+            title="$1"
+            num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+            if [ -n "$num" ]; then
+              gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: $GITHUB_WORKFLOW succeeded for ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            fi
+          }
+          close_if_open "Release pipeline failed: publish ${GITHUB_REF_NAME}"
+          close_if_open "Release stalled: ${GITHUB_REF_NAME} has no CHANGELOG section"
