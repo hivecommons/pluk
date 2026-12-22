@@ -453,6 +453,7 @@ function cmdWatch(args: string[]): void {
   process.on('SIGTERM', shutdown);
 }
 
+// mutation-shard-cut: mutation.yml splits this file into two Stryker shards after this line.
 function cmdAttach(args: string[]): void {
   const { positional, flags } = parseArgs(args, COMMAND_FLAGS['attach']!, 'attach');
   const session = positional[0];
