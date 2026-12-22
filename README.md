@@ -316,9 +316,15 @@ send-keys attempt, including attach's CLI launch. `tmuxSendFailures` counts
 failed attempts in that process; a fresh successful send process writes zero.
 The cumulative `sendAttemptsTotal` and `sendFailuresTotal` carry over from the
 previous snapshot under a short-lived lock in `stats/`, so concurrent senders
-(a rebuttal racing a manual send) cannot silently drop an attempt or a
-failure; a snapshot written after an unreadable predecessor carries
-`sendTotalsReset` to mark that the totals restarted from zero.
+(a rebuttal racing a manual send) each add to the totals; when acquisition of
+that lock gives up instead — an unremovable stale lock, sustained contention,
+or a stats dir that cannot be probed — the update runs unserialized, so sends
+overlapping that window may have been dropped from the totals. A give-up is
+marked by `lockGiveups` (latest-invocation, like `statsWriteFailures`) and a
+`could not acquire the stats lock` warning on the sending process's stderr;
+above 0 (or a warning printed), the totals are a lower bound. A snapshot
+written after an unreadable predecessor carries `sendTotalsReset` to mark
+that the totals restarted from zero.
 `statsWriteFailures` counts writes of this file that failed in that process,
 and a failed write also prints a `could not write stats/send.json` warning to
 the sending process's stderr, so a supervisor capturing it can tell a stale
