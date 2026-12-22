@@ -295,7 +295,9 @@ while the pipe still exits 0. It deliberately does not write the shared
 `stats/watch.json`: that file is the freshness fallback for session'd
 watchers, and a session-less writer would mask a dead watcher there. The
 session-less pipe has no log file, so its snapshot carries no
-`logRotations` / `logRotationFailures`.
+`logRotations` / `logRotationFailures`. Its `--diagnostics` health lines
+likewise label themselves `command: "classify"`, never `"watch"`, so a
+redirected stderr stream never attributes the pipe's health to a watcher.
 
 `pluk subscribe <session>` likewise publishes `<run-dir>/stats/subscribe.json`
 initially, every 30 seconds, and on exit, without requiring `--diagnostics`.

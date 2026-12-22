@@ -431,6 +431,12 @@ function cmdWatch(args: string[]): void {
     }
   }
 
+  // The session-less classify pipe (`pluk-classify`, `pluk watch` with no
+  // session positional) must name itself in the --diagnostics health lines:
+  // the same condition that selects stats/classify.json (#643). A health line
+  // saying "watch" would attribute the pipe's health to a watcher that does
+  // not exist — and mask a dead watcher's silence during timeline alignment
+  // (#653).
   // Classification coverage (#655): the stats snapshots above deliberately
   // include ...watcher.classificationStats() because a watcher whose patterns
   // stop matching stays green on every other stated objective — linesSeen
@@ -438,7 +444,7 @@ function cmdWatch(args: string[]): void {
   // what an operator actually reads during an incident. Without these keys
   // here, spotting pattern drift means polling the stats file separately.
   // Same fixed keys as the stats publication, bounded by PATTERN_KEYS.
-  const stopDiagnostics = startDiagnostics('watch', () => ({
+  const stopDiagnostics = startDiagnostics(positional[0] === undefined ? 'classify' : 'watch', () => ({
     ...watcher.stats(), ...watcher.classificationStats(), statsWriteFailures, diagnosticsWriteFailures,
   }), diagnosticsFlag);
   process.on('exit', stopDiagnostics);
