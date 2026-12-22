@@ -8,7 +8,7 @@ recovery. For a version that already reached npm and is bad, use
 
 ## Detect
 
-A failed publish or auto-release run, or a version bump with no CHANGELOG section, opens an issue titled `Release pipeline failed: ...` or `Release stalled: ...`. Start triage from that issue's run link. A green recovery closes these issues again (a successful publish run closes the per-version ones, a green auto-release run closes the pipeline-failure one), so an open issue means the failure is still live (#677).
+A failed publish or auto-release run, or a version bump with no CHANGELOG section, opens an issue titled `Release pipeline failed: ...` or `Release stalled: ...`. Start triage from that issue's run link. A green recovery closes these issues again (a successful publish run closes the per-version ones, a green auto-release run closes the pipeline-failure one), so an open issue means the failure is still live (#677). These alert issues open with the `lifecycle/frozen` label, which exempts them from the stale bot so an unresolved failure is never auto-closed for inactivity (#688); do not remove the label while the failure is live. A `::warning::could not apply the lifecycle/frozen label` line in the alerting run means the label is missing from the repository: recreate it and add it to the open alert by hand.
 
 ## Triage
 
