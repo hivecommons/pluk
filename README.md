@@ -73,17 +73,24 @@ scanner          claude    working   ●     2s ago        1204    ok          1
 helper           claude    idle      ●     45s ago       892     no-pipe     0
 goose-exp        goose     idle      ○     3m ago        156     dead        0
 quiet            claude    no events ○     unknown       0       dead        0
+cap1             claude    no events ●     8s ago        0       capture     0
 ```
 
 A row with state `no events` is a session whose log exists but has produced no
 parseable event yet (a quiet session, or a capture that never started) — it is
-listed rather than omitted, so a missing row always means "never attached under
-this run dir". When the run dir's `logs/` directory cannot be read (permissions,
-a foreign-owned path), `pluk sessions` warns on stderr naming the directory and
-exits 1 instead of reporting an empty fleet; a run dir with no `logs/` directory
-yet is the normal empty state and exits 0.
+listed rather than omitted. Sessions with no log at all are listed too when a
+`<run-dir>/stats/watch-<session>.json` snapshot proves a watcher publishes for
+them: a session'd `pluk watch --capture` polls tmux and never writes
+`logs/<session>.jsonl` (its events go to stdout), so its row — `no events`,
+0 events, the snapshot's `updated_at` as last activity — is built from that
+snapshot instead. A missing row therefore still means "never attached or
+watched under this run dir". When the run dir's `logs/` directory cannot be
+read (permissions, a foreign-owned path), `pluk sessions` warns on stderr
+naming the directory and exits 1 instead of reporting an empty fleet; a run
+dir with no `logs/` directory yet is the normal empty state and exits 0
+(unless capture-only sessions left stats snapshots behind).
 
-`MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and the session's own `<run-dir>/stats/watch-<session>.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence); when no per-session snapshot exists (a watcher too old to write one) the shared `<run-dir>/stats/watch.json` is the fallback. It is `no-pipe` when tmux is alive but no pipe is open, `stale` when the pipe is open but the snapshot that applies is missing or older than that, and `dead` when the tmux session is gone. The shared `watch.json` is rewritten by every watcher in the run dir, so judging each row on the session's own snapshot keeps a live sibling watcher from masking a hung one; on the fallback, `stale` means no watcher in this run dir is publishing.
+`MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and the session's own `<run-dir>/stats/watch-<session>.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence); when no per-session snapshot exists (a watcher too old to write one) the shared `<run-dir>/stats/watch.json` is the fallback. It is `capture` when tmux is alive, no pipe is open, but the session's own snapshot is fresh — a capture-mode watcher, which polls tmux and opens no pipe-pane (the shared `watch.json` cannot earn this label: a sibling watcher rewrites it). It is `no-pipe` when tmux is alive without a pipe and no fresh snapshot of the session's own, `stale` when the pipe is open but the snapshot that applies is missing or older than that, and `dead` when the tmux session is gone. The shared `watch.json` is rewritten by every watcher in the run dir, so judging each row on the session's own snapshot keeps a live sibling watcher from masking a hung one; on the fallback, `stale` means no watcher in this run dir is publishing.
 
 After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 1 and for the session's own `stats/watch-<session>.json` to be written after wiring started. The shared `stats/watch.json` does not count here: every watcher in the run dir rewrites it, so a live sibling watcher could otherwise mask this session's watcher never starting. If that does not happen it keeps its exit code, prints a warning pointing to [runbooks/attach-failure.md](runbooks/attach-failure.md) and omits the "Session ready" hint.
 
@@ -575,9 +582,9 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 
 | Export | Signature | Purpose |
 |--------|-----------|---------|
-| `discoverSessions` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionInfo[]` | List the sessions that have logs under a run dir. |
+| `discoverSessions` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionInfo[]` | List the sessions that have logs under a run dir, plus capture-mode sessions known only from their `stats/watch-<session>.json` snapshot. |
 | `discoverSessionsWithStatus` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionDiscovery` | The same list plus the status of the reads behind it, so "nothing is monitored" can be told from "the run dir cannot be read". |
-| `SessionInfo` | type | One row: `session`, `cli`, `state`, `lastActivity`, `lastActivityAgo`, `eventCount`, `logFile`, `tmuxAlive`, `panePiped` (a pipe-pane is open), `monitoring` (`'ok'`, `'no-pipe'`, `'stale'`, `'dead'`), `rationguardWatchers` (count of this user's rationguard watchers for the session, or `null` when pgrep could not answer). |
+| `SessionInfo` | type | One row: `session`, `cli`, `state`, `lastActivity`, `lastActivityAgo`, `eventCount`, `logFile`, `tmuxAlive`, `panePiped` (a pipe-pane is open), `monitoring` (`'ok'`, `'capture'`, `'no-pipe'`, `'stale'`, `'dead'`), `rationguardWatchers` (count of this user's rationguard watchers for the session, or `null` when pgrep could not answer). |
 | `SessionDiscovery` | type | `sessions: SessionInfo[]`, `logsDir`, and optional `logsDirError` (the logs dir exists but could not be read) and `tmuxError` (`tmux list-sessions` failed, so every session reads as not tmux-alive). |
 | `DiscoverSessionsOptions` | type | `activeOnly?: boolean` — list only sessions whose tmux session still exists. |
 
