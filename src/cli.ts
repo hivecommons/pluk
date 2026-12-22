@@ -513,13 +513,19 @@ function cmdSessions(args: string[]): void {
   // The runbooks send operators here during incidents, so "cannot read" must
   // not look like "nothing monitored": an unreadable logs dir warns on stderr
   // and exits 1 instead of printing the healthy empty-fleet message. A missing
-  // logs dir (nothing attached under this run dir yet) still exits 0.
-  if (tmuxError && sessions.length > 0) {
+  // logs dir (nothing attached under this run dir yet) still exits 0. The tmux
+  // warning is unconditional: over an empty fleet it would otherwise be
+  // reported nowhere at all.
+  if (tmuxError) {
     log('warn', `tmux list-sessions failed (${tmuxError}); every session shows as not tmux-alive (○)`);
   }
 
   if (flags['json'] === 'true') {
-    console.log(JSON.stringify(sessions, null, 2));
+    // Same "cannot read ≠ nothing there" distinction as the logs dir, but in
+    // the payload itself: a tmux read failure is a degraded view of the fleet,
+    // not an empty or all-dead one, and stderr text is invisible to a consumer
+    // that only parses stdout. The key is absent when the read was healthy.
+    console.log(JSON.stringify({ sessions, ...(tmuxError ? { tmuxError } : {}) }, null, 2));
     if (logsDirError) {
       log('warn', `${logsDirError} (nothing can be listed until it is readable; see runbooks/run-dir-refused.md)`);
       process.exit(1);
