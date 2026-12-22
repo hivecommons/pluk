@@ -117,15 +117,19 @@ test('every stats/subscribe.json key is named in the session-monitoring runbook'
   const attributedFile = join(dir, 'stats', 'subscribe-runbook-check.json');
   let snapshot;
   let attributed;
-  for (let i = 0; i < 400 && !snapshot; i++) {
+  // writeLocalStats renames the shared snapshot into place a beat before the
+  // per-session twin, so a poll that catches the shared file the instant it
+  // lands can still miss the twin on a slow filesystem: wait for both.
+  for (let i = 0; i < 400 && !(snapshot && attributed); i++) {
     try {
       snapshot = JSON.parse(readFileSync(file, 'utf8'));
+      attributed = JSON.parse(readFileSync(attributedFile, 'utf8'));
     } catch {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
   assert.ok(snapshot, 'pluk subscribe did not write stats/subscribe.json');
-  attributed = JSON.parse(readFileSync(attributedFile, 'utf8'));
+  assert.ok(attributed, 'pluk subscribe did not write stats/subscribe-runbook-check.json');
   assert.equal(attributed.session, 'runbook-check');
   const doc = read('session-monitoring-failure.md');
   const missing = [...Object.keys(snapshot), ...Object.keys(attributed)]
