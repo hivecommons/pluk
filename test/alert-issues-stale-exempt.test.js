@@ -19,6 +19,7 @@ const ALERTS = [
   ['auto-release.yml', 'Alert that the release is stalled'],
   ['auto-release.yml', 'Alert that the release pipeline failed'],
   ['fossa.yml', 'Alert when FOSSA_API_KEY is not configured'],
+  ['mutation.yml', 'Alert that the nightly produced no report'],
 ];
 
 const env = {
@@ -29,6 +30,10 @@ const env = {
   GITHUB_RUN_ID: '7',
   GITHUB_WORKFLOW: 'Publish',
   GITHUB_SERVER_URL: 'https://github.com',
+  // mutation.yml's notify step reads these; SELECT_RESULT=failure takes it
+  // straight to the alert path, so the other env values above are unused.
+  SELECT_RESULT: 'failure',
+  FILES: '[]',
 };
 
 // `labelFails` makes the mocked `gh issue create` reject any --label, as gh
@@ -43,7 +48,7 @@ const run = (script, labelFails) => spawnSync('bash', ['-e', '-c', `
 `], { env, encoding: 'utf8' });
 
 test('every gh issue create in the workflows is a stale-exempt alert step', () => {
-  const files = ['publish.yml', 'auto-release.yml', 'fossa.yml'];
+  const files = ['publish.yml', 'auto-release.yml', 'fossa.yml', 'mutation.yml'];
   const creates = files.flatMap((f) => read(f).match(/^\s+gh issue create .*$/gm) ?? []);
   assert.equal(creates.length, ALERTS.length);
   for (const line of creates) assert.match(line, /--label lifecycle\/frozen/);

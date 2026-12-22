@@ -338,8 +338,9 @@ test('line-range guard flags a node that crosses the cut', () => {
 // (the silent-death mode of #425, #462 and #496). The notify job must follow
 // the fossa/auto-release search-then-create convention for exactly the two
 // total-failure shapes — select failed, or no shard produced a measurement —
-// and stay quiet on the known degraded states: per-shard timeouts (#662), a
-// run cancelled mid-flight, and an empty selection.
+// and stay quiet on the known degraded states: per-shard timeouts (the state
+// #662 tracked before #674 raised the bound), a run cancelled mid-flight,
+// and an empty selection.
 test('mutation notify job waits for every shard and can write issues', () => {
   assert.match(workflow, /\n  notify:\n    name: [^\n]*\n    needs: \[select, mutation\]\n    if: always\(\)\n/);
   assert.match(workflow, /SELECT_RESULT: \$\{\{ needs\.select\.result \}\}/);
@@ -421,4 +422,14 @@ test('mutation notify step alerts on total failure and stays quiet on degraded s
     assert.match(r.stdout, new RegExp(`^gh issue ${verb} `, 'm'));
     assert.match(r.stdout, /::error::/);
   }
+
+  // Only mutation-report-* artifacts count as a measurement. Every shard
+  // uploads a mutation-outcome-<run>-<index> artifact even when Stryker
+  // fails, so a regression that loosens the grep prefix would count those,
+  // silence the alert and pass the cases above — reintroducing the exact
+  // silent-death mode of #669. Pin the prefix.
+  r = run({ select: 'success', artifacts: ['mutation-outcome-7-0', 'mutation-outcome-7-1'] });
+  assert.notEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^gh issue create /m);
+  assert.match(r.stdout, /::error::/);
 });
