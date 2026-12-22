@@ -44,6 +44,16 @@ totals; a snapshot that existed but could not be read or parsed restarts them
 too, and marks that restart with `sendTotalsReset` so a flat `sendFailuresTotal`
 across a reset is not mistaken for transport health.
 
+`pid` is the process that wrote the snapshot — the last one-shot `pluk send`,
+or the attach process typing its launch keys — and it exits when that send
+completes. It is **not** a liveness signal for the send path: a dead `pid`
+with a fresh `updated_at` is the normal state of a completed send, and a live
+one may be a coincidental recycled pid. This is the opposite of the watch and
+subscribe snapshots, where `pid` is the publisher liveness check (see
+[session-monitoring-failure.md](session-monitoring-failure.md)); the send path
+has no long-lived process to check, so judge it by the exit code and the
+counters above, never by `pid`.
+
 ## Triage
 
 1. Read the exit code and stderr.
