@@ -36,6 +36,18 @@ function writeLog(dir, name, ageDays = 0) {
   return file;
 }
 
+function writeStats(dir, name, ageDays = 0) {
+  const statsDir = join(dir, 'stats');
+  mkdirSync(statsDir, { recursive: true });
+  const file = join(statsDir, name);
+  writeFileSync(file, '{"pluk_stats":1}\n');
+  if (ageDays > 0) {
+    const old = new Date(Date.now() - ageDays * DAY_MS);
+    utimesSync(file, old, old);
+  }
+  return file;
+}
+
 // --- PLUK_LOG_RETENTION_DAYS -----------------------------------------------------
 
 test('logRetentionDays accepts a positive integer and treats anything else as off', () => {
@@ -252,6 +264,154 @@ test('without an alive set the sweep queries tmux for live sessions', () => {
   } finally {
     process.env.PATH = previousPath;
     rmSync(bin, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// --- per-session stats snapshots (#647) -------------------------------------------
+
+test('the per-session stats twins of an ended session past the retention age are removed beside its log', () => {
+  const dir = makeRunDir();
+  try {
+    const log = writeLog(dir, 'gone.jsonl', 10);
+    const watchTwin = writeStats(dir, 'watch-gone.json', 10);
+    const subTwin = writeStats(dir, 'subscribe-gone.json', 10);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+    // readdir order is filesystem-defined, so compare the swept set, not order.
+    assert.deepEqual([...result.pruned].sort(), [log, watchTwin, subTwin].sort());
+    assert.equal(result.kept, 0);
+    assert.deepEqual(result.failures, []);
+    assert.equal(existsSync(log), false);
+    assert.equal(existsSync(watchTwin), false);
+    assert.equal(existsSync(subTwin), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a twin of a session still alive in tmux is never pruned, however old it is', () => {
+  const dir = makeRunDir();
+  try {
+    const twin = writeStats(dir, 'watch-alive.json', 365);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set(['alive']) });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 1);
+    assert.equal(existsSync(twin), true, 'a live session twin must never be touched');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a twin newer than the retention age is kept even for an ended session', () => {
+  const dir = makeRunDir();
+  try {
+    const twin = writeStats(dir, 'subscribe-recent.json', 1);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 1);
+    assert.equal(existsSync(twin), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('shared per-command snapshots and non-twin stats entries are never touched', () => {
+  const dir = makeRunDir();
+  try {
+    const shared = [
+      writeStats(dir, 'watch.json', 100),
+      writeStats(dir, 'subscribe.json', 100),
+      writeStats(dir, 'send.json', 100),
+      writeStats(dir, 'classify.json', 100),
+      // `watch-.json` names no session (a real session is never empty).
+      writeStats(dir, 'watch-.json', 100),
+      // Not a .json snapshot at all.
+      writeStats(dir, 'noise.txt', 100),
+    ];
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 0, 'non-twin stats entries are not counted as kept');
+    assert.deepEqual(result.failures, []);
+    for (const file of shared) assert.equal(existsSync(file), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a hyphenated session name is parsed whole, not split on its own dashes', () => {
+  const dir = makeRunDir();
+  try {
+    const deadTwin = writeStats(dir, 'watch-alpha-beta.json', 10);
+    const liveTwin = writeStats(dir, 'subscribe-live-hyphen.json', 10);
+    const result = pruneEndedSessionLogs({
+      runDir: dir,
+      olderThanDays: 7,
+      aliveSessions: new Set(['live-hyphen']),
+    });
+    assert.deepEqual(result.pruned, [deadTwin]);
+    assert.equal(result.kept, 1);
+    assert.equal(existsSync(liveTwin), true, 'the twin of live-hyphen must parse as that session');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dry run reports the twins a real run would remove and deletes nothing', () => {
+  const dir = makeRunDir();
+  try {
+    const twin = writeStats(dir, 'watch-gone.json', 10);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set(), dryRun: true });
+    assert.equal(result.dryRun, true);
+    assert.deepEqual(result.pruned, [twin]);
+    assert.equal(existsSync(twin), true, 'a dry run must not remove anything');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a symlink or directory over a twin name is kept, never followed or unlinked', () => {
+  const dir = makeRunDir();
+  try {
+    const target = join(dir, 'target.json');
+    writeFileSync(target, '{"pluk_stats":1}\n');
+    const old = new Date(Date.now() - 100 * DAY_MS);
+    utimesSync(target, old, old);
+    const link = join(dir, 'stats', 'watch-link.json');
+    mkdirSync(join(dir, 'stats'), { recursive: true });
+    symlinkSync(target, link);
+    const asDir = join(dir, 'stats', 'subscribe-dir.json');
+    mkdirSync(asDir);
+
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 2);
+    assert.equal(existsSync(link), true, 'the symlink itself must remain');
+    assert.equal(existsSync(target), true, 'the symlink target must not be removed through the link');
+    assert.equal(existsSync(asDir), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a twin that cannot be unlinked is reported as a failure, not a crash', () => {
+  const dir = makeRunDir();
+  try {
+    const twin = writeStats(dir, 'watch-stuck.json', 10);
+    const result = pruneEndedSessionLogs({
+      runDir: dir,
+      olderThanDays: 7,
+      aliveSessions: new Set(),
+      beforeUnlink: file => {
+        rmSync(file, { force: true });
+        mkdirSync(file);
+      },
+    });
+    assert.deepEqual(result.pruned, []);
+    assert.equal(result.kept, 0);
+    assert.equal(result.failures.length, 1);
+    assert.equal(result.failures[0].file, twin);
+    assert.equal(typeof result.failures[0].code, 'string');
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
