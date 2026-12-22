@@ -335,10 +335,12 @@ test('rotateLogFileIfNeeded is a no-op for a missing file', () => {
   }
 });
 
-test('rotateLogFileIfNeeded leaves an oversized but unreadable log alone', (t) => {
-  // stat succeeds (size over the threshold) but the read fails: the watcher
-  // must neither throw nor touch the file. chmod is advisory for root, so
-  // the branch cannot be reached there.
+test('rotateLogFileIfNeeded throws for an oversized but unreadable log', (t) => {
+  // stat succeeds (size over the threshold) but the read fails with EACCES:
+  // a durable rotation failure the caller must count as logRotationFailures
+  // instead of silently swallowing (#693), and the file must be left
+  // untouched. chmod is advisory for root, so the branch cannot be reached
+  // there.
   if (typeof process.getuid === 'function' && process.getuid() === 0) {
     t.skip('running as root: chmod 000 does not make the file unreadable');
     return;
@@ -350,11 +352,42 @@ test('rotateLogFileIfNeeded leaves an oversized but unreadable log alone', (t) =
     writeFileSync(file, original);
     chmodSync(file, 0o000);
     try {
-      assert.strictEqual(rotateLogFileIfNeeded(file, { maxBytes: 10, keepLines: 5 }), false);
+      assert.throws(
+        () => rotateLogFileIfNeeded(file, { maxBytes: 10, keepLines: 5 }),
+        (err) => err.code === 'EACCES',
+      );
     } finally {
       chmodSync(file, 0o600);
     }
     assert.strictEqual(readFileSync(file, 'utf-8'), original, 'file must be left untouched');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('rotateLogFileIfNeeded throws when the log cannot be stat\'ed', (t) => {
+  // stat itself fails with EACCES (no execute bit on the parent directory):
+  // the same durable-failure rethrow as the read phase above (#693). chmod
+  // is advisory for root, so the branch cannot be reached there.
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    t.skip('running as root: chmod 000 does not make the directory unreachable');
+    return;
+  }
+  const base = tempBase();
+  const dir = join(base, 'noperm');
+  try {
+    mkdirSync(dir);
+    const file = join(dir, 'statfail.jsonl');
+    writeFileSync(file, `${'x'.repeat(100)}\n`);
+    chmodSync(dir, 0o000);
+    try {
+      assert.throws(
+        () => rotateLogFileIfNeeded(file, { maxBytes: 10, keepLines: 5 }),
+        (err) => err.code === 'EACCES',
+      );
+    } finally {
+      chmodSync(dir, 0o700);
+    }
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
