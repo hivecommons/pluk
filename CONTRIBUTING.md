@@ -111,6 +111,29 @@ PR #225, which added `omp`, is a complete worked example.
 3. Run `npm test` locally (see [Local development](#local-development) for running a single test file while iterating).
 4. Open a PR that explains the user-visible change and links any issue it fixes.
 
+## Releases
+
+Releases are cut from `main` by a release-preparation PR; the pipeline after
+merge is automated:
+
+1. Roll every fragment in `changelog.d/` into a new `## <version> - <date>`
+   section of `CHANGELOG.md` and delete the rolled fragments (the 0.13.0
+   preparation PR, #605, is a worked example).
+2. Bump `version` in `package.json` (and `package-lock.json`).
+3. **Consumers to notify:** when the release changes send or attach behavior,
+   open an issue in every repository that bundles `@hivecommons/pluk` as an
+   npm dependency — currently
+   [rationguard](https://github.com/hivecommons/rationguard) — naming the
+   release and the behavior change, so the consumer can bump its dependency
+   and retest. Update this list when a repository starts or stops bundling
+   pluk.
+4. On merge, `auto-release.yml` tags the new version and dispatches
+   `publish.yml`, which re-tests one leg, smoke-tests the tarball and
+   publishes to npm.
+
+A version bump whose `CHANGELOG.md` section is empty does not tag;
+`auto-release.yml` opens an issue when that happens (#611).
+
 ## Operations
 
 For failed publishes, bad releases, or silent monitored sessions, see the [runbooks](runbooks/README.md).
