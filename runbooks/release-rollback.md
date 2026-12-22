@@ -14,12 +14,17 @@ registry.
 `pluk` is consumed by:
 
 - Anyone running `npm install -g @hivecommons/pluk` directly.
-- `@hivecommons/rationguard`, which shells out to pluk's classify/watch output.
+- `@hivecommons/rationguard`, which bundles `@hivecommons/pluk` as an npm
+  dependency and invokes the `pluk-classify` bin from its bundled copy (see
+  the README's Consumer Integration section).
 - hive hub/spoke agents that call `pluk attach` to wire up monitored sessions.
 
 A broken publish can silently break session monitoring or rebuttal delivery
 for all of the above, so treat a bad release as user-impacting, not just a
-packaging nit.
+packaging nit. A released rationguard carries the pluk version it was
+published with, so its users keep running the bad code until rationguard
+bumps its dependency and cuts its own release — the containment steps below
+act on the registry and host installs and do not reach them.
 
 ## Detect
 
@@ -96,6 +101,16 @@ spending time on the rest of this section.
       running a deprecated version. Install the good version on `PATH`
       (which `pluk attach` prefers when resolving the watcher binary) before
       re-attaching there, or new attaches keep pulling the bad release.
+7. **Contain bundled consumers.** Steps 1–6 act on the pluk registry entry,
+   GitHub and host installs; none of them reach a consumer that bundles pluk.
+   A released rationguard carries the pluk copy it was published with, so its
+   rebuttal delivery keeps executing the bad code until rationguard bumps
+   `@hivecommons/pluk` and releases again. Open an issue in every repository
+   that bundles pluk — currently
+   [rationguard](https://github.com/hivecommons/rationguard) — naming the bad
+   version, the containing good version and the behavior change, so its
+   maintainers can bump, retest and release. This is the same
+   consumers-to-notify step as the release checklist in `CONTRIBUTING.md`.
 
 ## Fix forward
 
@@ -106,8 +121,14 @@ spending time on the rest of this section.
 3. Bump the version in `package.json`, roll the fragments into a non-empty
    `## X.Y.Z` section of `CHANGELOG.md`, and land the fix through the normal
    PR process (the routine procedure is documented in
-   [Cutting a release](../CONTRIBUTING.md#cutting-a-release)).
-4. On merge, `auto-release.yml` tags `vX.Y.Z` and dispatches `publish.yml`,
+   [Releases](../CONTRIBUTING.md#releases)).
+4. When the fix changes send or attach behavior, do the **consumers to
+   notify** step from the `CONTRIBUTING.md` release checklist: open an issue
+   in every repository that bundles `@hivecommons/pluk` — currently
+   [rationguard](https://github.com/hivecommons/rationguard) — naming the
+   release and the behavior change, so bundled consumers can bump their
+   dependency and retest.
+5. On merge, `auto-release.yml` tags `vX.Y.Z` and dispatches `publish.yml`,
    which runs the test suite against that tag and publishes automatically.
    If tagging or dispatch fails, see `publish-failure.md`.
 

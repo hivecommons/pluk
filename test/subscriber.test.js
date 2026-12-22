@@ -2,7 +2,7 @@
 // failures, and the stallAfterMs watchdog.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, appendFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Subscriber, subscribe } from '../dist/subscriber.js';
@@ -464,6 +464,79 @@ test('stallAfterMs stays quiet when patternMatches is unreadable while input adv
     const bump = setTimeout(() => writeSnapshot(dir, snap(140, { idle: 'many' })), 300);
     const errors = await stallError(dir);
     clearTimeout(bump);
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// #695: a detached (or never-installed) pipe-pane leaves the watcher itself
+// healthy — fresh snapshot, live pid, flat counters, no drift (drift needs
+// advancing input) — while nothing can ever reach its stdin, so the silence
+// stall polled green forever. The check asks tmux the same pane-pipe question
+// the MONITORING column of `pluk sessions` asks, so these tests put a fake
+// tmux on PATH: 'piped' answers pane_pipe 1, 'unpiped' answers 0, and
+// 'no-answer' exits 1 the way a missing session, a missing tmux server or a
+// wedged server after the query timeout does.
+async function stallErrorWithTmux(dir, behavior, snap) {
+  // Every pipe-check test needs an otherwise-healthy publisher: fresh
+  // snapshot, live pid, flat counters.
+  writeSnapshot(dir, snap ?? { pid: process.pid, updated_at: new Date().toISOString() });
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  const tmux = join(bin, 'tmux');
+  const panePipe = behavior === 'piped' ? 1 : 0;
+  writeFileSync(tmux, `#!/bin/sh
+case "$1" in
+  list-panes) ${behavior === 'no-answer' ? 'exit 1' : `echo ${panePipe}`} ;;
+esac
+exit 0
+`);
+  chmodSync(tmux, 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    return await stallError(dir);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+}
+
+test('stallAfterMs reports an error when the tmux session is alive but no pipe-pane is open', async () => {
+  const dir = makeRunDir();
+  try {
+    // The publisher is healthy on every snapshot signal; only tmux answering
+    // "session alive, pane_pipe 0" exposes that no input can ever arrive.
+    const errors = await stallErrorWithTmux(dir, 'unpiped');
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /publisher for s is not running/);
+    assert.match(errors[0].message, /no pipe-pane is open/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when the pane pipe is open', async () => {
+  const dir = makeRunDir();
+  try {
+    assert.equal((await stallErrorWithTmux(dir, 'piped')).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when tmux cannot answer for the session', async () => {
+  const dir = makeRunDir();
+  try {
+    // A query tmux cannot answer proves nothing: the publisher must not be
+    // flagged on a missing session, a missing tmux or a wedged server.
+    assert.equal((await stallErrorWithTmux(dir, 'no-answer')).length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet for a capture-mode publisher polling without a pipe', async () => {
+  const dir = makeRunDir();
+  try {
+    // A capture-mode watcher polls `tmux capture-pane` and never has a
+    // pipe-pane, so framesPolled above 0 exempts it: tmux answering
+    // pane_pipe 0 must not flag a healthy quiet capture session.
+    const errors = await stallErrorWithTmux(dir, 'unpiped', {
+      pid: process.pid, updated_at: new Date().toISOString(), framesPolled: 42,
+    });
     assert.equal(errors.length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

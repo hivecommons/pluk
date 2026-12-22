@@ -50,6 +50,19 @@ npm run build && node --test test/patterns-semantics.test.js
 
 Local runs are incremental: results are cached in `reports/stryker-incremental.json` and the next run re-measures only mutants whose code changed, which makes a scoped re-run after an edit much cheaper. The nightly workflow passes `--force` to bypass the cache and measure fresh; a local run without it reuses the cache.
 
+### Running the locally built CLI
+
+`npm run build` compiles `src/` to `dist/`, and the `pluk` command is `dist/cli.js` (see `bin` in `package.json`). `npm test` covers unit behavior, but to exercise your build against a real tmux session — rather than the released package a global `npm install -g @hivecommons/pluk` gives you — use one of these:
+
+- **Any subcommand, one-off:** run the built entry point directly from the checkout root after `npm run build`, for example `node dist/cli.js watch <session> --cli=<cli> --patterns-dir=<dir>` (also `send`, `sessions`, `patterns`, `classify`). This always runs your `dist/`, never a global install, and is all pattern-set iteration needs (see [Fixing an existing pattern set](#fixing-an-existing-pattern-set)).
+- **`pluk attach`, end to end:** `attach` is the one command that resolves a *second* pluk binary for its pipe-pane watcher: a `pluk` already on `PATH` wins, and the `npx` fallback is pinned to the version in `package.json`, which fetches the released tarball from the registry — not your build (`src/attach.ts` `resolvePlukBin`, `src/version.ts`). A globally installed release therefore silently monitors the session instead of your checkout. Link the checkout so `pluk` on `PATH` is your build:
+
+```sh
+npm link                          # exposes the checkout's dist/cli.js as `pluk`
+pluk attach my-agent --cli=claude # attach and pipe-pane both run your build
+npm rm -g @hivecommons/pluk       # when done; reinstall the release if you need it
+```
+
 ## Making changes
 
 - Keep changes focused and add tests for behavior changes.
@@ -83,7 +96,7 @@ Pattern sets are the easiest way to start contributing to pluk. To report a misc
 
 ### Fixing an existing pattern set
 
-1. Copy `patterns/<cli>.patterns` into a scratch directory and change it there. Pipe real terminal output through `pluk watch <session> --cli=<cli> --patterns-dir=<dir>` until it produces the events you expect. See [Pattern File Format](README.md#pattern-file-format) for the keys.
+1. Copy `patterns/<cli>.patterns` into a scratch directory and change it there. Pipe real terminal output through `pluk watch <session> --cli=<cli> --patterns-dir=<dir>` until it produces the events you expect — from a checkout, run it as `node dist/cli.js watch …` so it exercises your local build, not the globally installed release (see [Running the locally built CLI](#running-the-locally-built-cli)). See [Pattern File Format](README.md#pattern-file-format) for the keys.
 2. Copy the change into `patterns/<cli>.patterns` **and** into that CLI's inline constant in `src/patterns.ts`. Both must stay identical. The test "inline builtin patterns match the bundled pattern files field-for-field" in `test/patterns.test.js` fails if they differ.
 3. Add a test in `test/patterns-semantics.test.js` that feeds the real terminal lines to the classifier and asserts which event comes out. While iterating, `npm run build && node --test test/patterns-semantics.test.js` runs just that file instead of the whole suite (see [Local development](#local-development)).
 
@@ -111,9 +124,9 @@ PR #225, which added `omp`, is a complete worked example.
 3. Run `npm test` locally (see [Local development](#local-development) for running a single test file while iterating).
 4. Open a PR that explains the user-visible change and links any issue it fixes.
 
-## Cutting a release
+## Releases
 
-Releases are cut by hand and published by automation. One PR — the *release roll* — folds the accumulated `changelog.d/` fragments into `CHANGELOG.md` and bumps `package.json`; once it merges, tagging and publishing need no further human steps.
+Releases are cut from `main` by hand and published by automation. One PR — the *release roll* — folds the accumulated `changelog.d/` fragments into `CHANGELOG.md` and bumps `package.json`; once it merges, tagging and publishing need no further human steps.
 
 ### What is unreleased
 
@@ -130,8 +143,9 @@ ls changelog.d/
 1. Pick the next version `X.Y.Z`. While the project is `0.x`, user-visible changes have shipped as minor bumps (`0.12.0` → `0.13.0`).
 2. Add a `## X.Y.Z - YYYY-MM-DD` section to the top of `CHANGELOG.md`, just under the `# Changelog` heading, with Keep-a-Changelog subheadings (`### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, `### Security`) as the content requires.
 3. Move each fragment's bullets from `changelog.d/<category>-<slug>.md` under the subheading its filename prefix names (`fixed-…` → `### Fixed`, and so on), editing them to read as one section, and **delete every fragment file you rolled**. A fragment left behind after its bullets were rolled ships the same change twice — again in the next version's section. Fragments that merge while the roll PR is open can be rolled too (re-check `changelog.d/` just before merging) or left to ride the next version.
-4. Bump `"version"` in `package.json` to `X.Y.Z`.
-5. Open one PR carrying the roll and the bump (past rolls used titles like `chore(release): prepare 0.13.0`, e.g. #605). It passes the normal Test matrix like any other PR; the release gates described below run only after the merge.
+4. Bump `"version"` in `package.json` to `X.Y.Z` and keep `package-lock.json` in step: it carries the version twice (the lock root and `packages[""]`), and the 0.13.0 roll (741deff) bumped all three fields. Running `npm install` (or `npm version X.Y.Z`) after editing `package.json` updates the lock for you.
+5. **Consumers to notify:** when the release changes send or attach behavior, open an issue in every repository that bundles `@hivecommons/pluk` as an npm dependency — currently [rationguard](https://github.com/hivecommons/rationguard) — naming the release and the behavior change, so the consumer can bump its dependency and retest. Update this list when a repository starts or stops bundling pluk.
+6. Open one PR carrying the roll and the bump (past rolls used titles like `chore(release): prepare 0.13.0`, e.g. #605). It passes the normal Test matrix like any other PR; the release gates described below run only after the merge.
 
 ### What happens on merge
 
@@ -145,11 +159,11 @@ npm view @hivecommons/pluk@latest version
 
 ### When it stalls
 
-A version bump **without** a rolled, non-empty `## X.Y.Z` section does not fail anything: `auto-release.yml` skips tagging, finishes green, and opens a `Release stalled: vX.Y.Z has no CHANGELOG section` issue — the release train then waits silently until the roll lands on `main` (the next push to `main` tags and dispatches). An already-existing `vX.Y.Z` tag also finishes green without publishing. Any failure in the version check, tagging, publish or release steps opens a `Release pipeline failed` issue instead. Both are triaged in [runbooks/publish-failure.md](runbooks/publish-failure.md); withdrawing a version that already reached npm is [runbooks/release-rollback.md](runbooks/release-rollback.md).
+A version bump **without** a rolled, non-empty `## X.Y.Z` section does not fail anything: `auto-release.yml` skips tagging, finishes green, and opens a `Release stalled: vX.Y.Z has no CHANGELOG section` issue (#611) — the release train then waits silently until the roll lands on `main` (the next push to `main` tags and dispatches). An already-existing `vX.Y.Z` tag also finishes green without publishing. Any failure in the version check, tagging, publish or release steps opens a `Release pipeline failed` issue instead. Both are triaged in [runbooks/publish-failure.md](runbooks/publish-failure.md); withdrawing a version that already reached npm is [runbooks/release-rollback.md](runbooks/release-rollback.md).
 
 ## Operations
 
-To cut a release, see [Cutting a release](#cutting-a-release). For failed publishes, bad releases, or silent monitored sessions, see the [runbooks](runbooks/README.md).
+To cut a release, see [Releases](#releases). For failed publishes, bad releases, or silent monitored sessions, see the [runbooks](runbooks/README.md).
 
 ## Developer Certificate of Origin
 

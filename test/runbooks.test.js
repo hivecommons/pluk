@@ -117,9 +117,9 @@ test('every stats/subscribe.json key is named in the session-monitoring runbook'
   const attributedFile = join(dir, 'stats', 'subscribe-runbook-check.json');
   let snapshot;
   let attributed;
-  // writeLocalStats renames the shared snapshot into place a beat before the
-  // per-session twin, so a poll that catches the shared file the instant it
-  // lands can still miss the twin on a slow filesystem: wait for both.
+  // writeLocalStats renames the shared file into place before the twin, so
+  // poll until both are readable: on a slow runner the twin can land after
+  // the shared file is already visible.
   for (let i = 0; i < 400 && !(snapshot && attributed); i++) {
     try {
       snapshot = JSON.parse(readFileSync(file, 'utf8'));
@@ -254,4 +254,30 @@ test('the session-monitoring Objectives section states a capture-health objectiv
   assert.ok(section.includes('`captureFailures`'), 'the capture-health objective does not name the captureFailures signal');
   assert.ok(/stall-after[\s\S]*capture-health|capture-health[\s\S]*stall-after/.test(section),
     'the --stall-after paragraph does not say it enforces the capture-health objective');
+});
+
+// A detached pipe-pane leaves a stream-mode watcher healthy on every other
+// objective while no input can ever reach it (#695): the pipe state must be
+// stated as an objective in the signal `pluk sessions` already reports
+// (`no-pipe`), and the --stall-after paragraph must say it is enforced there
+// too.
+test('the session-monitoring Objectives section states a pipe-installed objective', () => {
+  const doc = read('session-monitoring-failure.md');
+  const section = doc.slice(doc.indexOf('## Objectives'), doc.indexOf('## Triage'));
+  assert.ok(/pipe installed/i.test(section), 'the Objectives table has no pipe-installed row');
+  assert.ok(section.includes('`#{pane_pipe}`'), 'the pipe-installed objective does not name the pane_pipe signal');
+  assert.ok(/stall-after[\s\S]*pipe-installed|pipe-installed[\s\S]*stall-after/.test(section),
+    'the --stall-after paragraph does not say it enforces the pipe-installed objective');
+});
+
+// #684: a subscriber that is alive but perpetually behind the writer passed
+// every other objective — its snapshot stays fresh, its counters keep
+// advancing, no rotation gap — while events (and the rebuttals they trigger)
+// were delivered arbitrarily late. Delivery timeliness must be stated as an
+// objective in a signal pluk emits, like capture health before it (#570).
+test('the session-monitoring Objectives section states a delivery-timeliness objective', () => {
+  const doc = read('session-monitoring-failure.md');
+  const section = doc.slice(doc.indexOf('## Objectives'), doc.indexOf('## Triage'));
+  assert.ok(/delivery timeliness/i.test(section), 'the Objectives table has no delivery-timeliness row');
+  assert.ok(section.includes('`bytesBehindTail`'), 'the delivery-timeliness objective does not name the bytesBehindTail signal');
 });
