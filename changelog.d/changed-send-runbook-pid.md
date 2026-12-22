@@ -1,0 +1,1 @@
+- The `pluk send` runbook now documents the `pid` key in `stats/send.json` (the one-shot process that wrote the snapshot, which exits when the send completes — unlike the watch/subscribe snapshots, where `pid` is the liveness check), and a test now holds every key of that snapshot against the runbook so the next send counter cannot land undocumented.

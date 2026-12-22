@@ -3,15 +3,16 @@
 // in session-monitoring-failure.md names exactly the counters that
 // `--diagnostics` reports for `watch` and `subscribe`, and every key of the
 // `stats/watch.json` and `stats/subscribe.json` snapshots is named somewhere in
-// that runbook.
+// that runbook (the send snapshot is held to send-failure.md the same way).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { emptyWatchStats, Subscriber } from '../dist/index.js';
+import { runWithSendStats } from '../dist/send.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const RUNBOOKS = join(ROOT, 'runbooks');
@@ -154,6 +155,39 @@ test('every stats/classify.json key is named in the session-monitoring runbook',
     .filter((key) => !doc.includes(`\`${key}\``));
   assert.deepEqual(missing, [], `runbooks/session-monitoring-failure.md does not name stats/classify.json keys: ${missing.join(', ')}`);
   assert.ok(doc.includes('stats/classify.json'), 'runbooks/session-monitoring-failure.md does not name stats/classify.json');
+});
+
+// #645: stats/send.json is written by a one-shot process (`pluk send`, or
+// attach typing its launch keys), so its keys cannot be collected by spawning
+// the CLI the way the watch/subscribe tests do without a live tmux session.
+// Run the send stats seam itself against a temp run dir (as
+// send-stats-concurrency.test.js does) and hold every key to
+// send-failure.md, whose Objectives and triage steps are what an operator
+// reads during a rebuttal-delivery incident.
+test('every stats/send.json key is named in the send-failure runbook', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pluk-runbook-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // `runWithSendStats` is the seam every send-keys call goes through; a
+  // stubbed run keeps it hermetic (no tmux, no failure counted).
+  const sendOnce = (runDir) => {
+    runWithSendStats(['send-keys', '-t', '=runbook-check:', 'Enter'], () => {}, runDir);
+  };
+  // A clean start writes every unconditional key; an unreadable prior
+  // snapshot adds the conditional `sendTotalsReset` marker, so the two
+  // snapshots together cover the full key set a send process can write.
+  sendOnce(dir);
+  const clean = JSON.parse(readFileSync(join(dir, 'stats', 'send.json'), 'utf8'));
+  writeFileSync(join(dir, 'stats', 'send.json'), 'not json');
+  sendOnce(dir);
+  const reset = JSON.parse(readFileSync(join(dir, 'stats', 'send.json'), 'utf8'));
+  const doc = read('send-failure.md');
+  // `pluk_stats` and `command` only identify the file; `pid` and `updated_at`
+  // stay in scope — the runbook must say `pid` is not a liveness signal here.
+  const missing = [...Object.keys(clean), ...Object.keys(reset)]
+    .filter((key) => key !== 'pluk_stats' && key !== 'command')
+    .filter((key) => !doc.includes(`\`${key}\``));
+  assert.deepEqual(missing, [], `runbooks/send-failure.md does not name stats/send.json keys: ${missing.join(', ')}`);
+  assert.ok(doc.includes('stats/send.json'), 'runbooks/send-failure.md does not name stats/send.json');
 });
 
 // Trusted Publishing only covers `npm publish`, and publish.yml marks every new
