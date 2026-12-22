@@ -1,19 +1,22 @@
 # Runbook: the FOSSA license scan failed
 
 `fossa.yml` runs the FOSSA license scan on every push to `main`, every
-pull request against `main`, and manual dispatch. One job, three steps
+pull request against `main`, and manual dispatch. One job, five steps
 that matter: skip the scan on fork PRs (no secret access there, by
-design), analyze the revision with FOSSA, and — on pull requests — run
-the license policy test against the PR's base revision. Which step went
-red decides the recovery. All three failure modes below have happened:
-#615 (repo-wide PR failures from a missing base analysis) and #636 (a
-missing key silently skipping green).
+design), alert when the key is missing on a push or manual dispatch,
+analyze the revision with FOSSA, close that alert again once a scan
+actually runs, and — on pull requests — run the license policy test
+against the PR's base revision. Which step went red decides the
+recovery. The first two failure modes below have happened: #636 (a
+missing key silently skipping green) and #615 (repo-wide PR failures
+from a missing base analysis); a policy failure has not occurred yet.
 
 ## Detect
 
 A red `FOSSA license scan` check on a pull request or a failed run on
 `main`, or an open issue titled `FOSSA license scanning is not
-configured`.
+configured`. A green non-PR scan run closes that issue again, so an
+open issue means the key is still missing (#677).
 
 ## Triage
 
@@ -43,12 +46,16 @@ account. Restoring the secret is a repository-admin step:
    gh workflow run fossa.yml --ref main
    gh run list --workflow fossa.yml --limit 1
    ```
-   The run must show `Run FOSSA scan: success` (not the skip step), then
-   close the tracking issue.
+   The run must show `Run FOSSA scan: success` (not the skip step). Its
+   `Close the not-configured alert once a scan runs` step then closes
+   the tracking issue automatically, with a comment linking the
+   recovering run (#677) — no manual close is needed.
 
 Do not "fix" this by widening the skip: fork PRs skip green because
-repository secrets are unavailable there by design, and everywhere else
-a missing key is exactly the silent stop this alert exists to catch.
+repository secrets are unavailable there by design, and a missing key
+on a push or manual dispatch — the only events the alert step runs on;
+pull requests, same-repository ones included, just skip green — is
+exactly the silent stop this alert exists to catch.
 
 ## `Run FOSSA policy test` failed with "Revision for locator ... was not found"
 
@@ -104,4 +111,6 @@ This is not an infrastructure failure; retrying cannot fix it.
 - The latest `main` run of `fossa.yml` shows `Run FOSSA scan: success`.
 - The pull request's `FOSSA license scan` check is green.
 - The `FOSSA license scanning is not configured` tracking issue (if one
-  was opened) is closed.
+  was opened) is closed — the verification run's close step does this
+  automatically, so an open alert must always mean the key is still
+  missing (#677).
