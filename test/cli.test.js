@@ -169,11 +169,11 @@ test('patterns lists every pattern field for the chosen CLI', () => {
 
 // --- sessions ------------------------------------------------------------------
 
-test('sessions --json prints [] for an empty run dir', () => {
+test('sessions --json prints {"sessions":[]} for an empty run dir', () => {
   const dir = makeRunDir();
   const { code, stdout } = runCli(['sessions', `--run-dir=${dir}`, '--json']);
   assert.equal(code, 0);
-  assert.deepEqual(JSON.parse(stdout), []);
+  assert.deepEqual(JSON.parse(stdout), { sessions: [] });
 });
 
 test('sessions prints a friendly message when nothing is found', () => {
