@@ -2,15 +2,18 @@
 # thresholds.break is null and every Stryker job is continue-on-error, so no
 # score can fail a build. It runs only on its nightly schedule and on manual
 # dispatch, never on a pull request: individual shards take 40-60 minutes
-# (the unsplit cli.ts has never finished at all), and a Prow/Tide status that
-# treats every context on the head as required until it is declared optional
-# held merge admission for up to an hour on a check this file itself calls
-# advisory. Each source file is mutated in its own matrix job because the
-# command runner replays the whole suite (30-50 s) per mutant, so a single job
-# for the whole tree (or even for one large file) never finished inside its
-# timeout and no report was ever written. The nightly run mutates every file
-# from scratch (no incremental restore, so a result is always a fresh
-# measurement). A ratchet is a separate decision.
+# (the unsplit cli.ts has never finished at all), which is runner cost a
+# report-only check does not need to spend on every PR. (Until
+# kubestellar/infra#166 the cost also blocked admission -- pluk was not in
+# tide.context_options, so Tide counted these contexts as required and held
+# green PRs for up to an hour; that is fixed on the Prow side, and the job
+# comment below records it. The nightly-only trigger is a cost call, not an
+# admission workaround.) Each source file is mutated in its own matrix job
+# because the command runner replays the whole suite (30-50 s) per mutant,
+# so a single job for the whole tree (or even for one large file) never
+# finished inside its timeout and no report was ever written. The nightly
+# run mutates every file from scratch (no incremental restore, so a result
+# is always a fresh measurement). A ratchet is a separate decision.
 name: Mutation (advisory)
 
 on:
@@ -58,7 +61,10 @@ jobs:
     runs-on: ubuntu-latest
     # A wall-clock backstop, not a merge gate: this workflow is advisory
     # (thresholds.break is null) and Tide is told to treat its contexts as
-    # optional. Stryker replays the whole suite per mutant, so a shard's cost
+    # optional (kubestellar/infra#166 marks the `mutation (...)` family
+    # optional org-wide for hivecommons; before that fix these contexts were
+    # required for pluk and held green PRs -- see the header). Stryker
+    # replays the whole suite per mutant, so a shard's cost
     # tracks its mutant count and the two big files dominate: observed shards
     # run 38-56 minutes (src/watch.ts, the src/subscriber.ts halves), and an
     # unsplit src/cli.ts never finished inside the old 170-minute window. 85
