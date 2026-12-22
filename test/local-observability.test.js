@@ -444,7 +444,11 @@ test('watch events survive an unusable snapshot directory', t => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(parseLines(result.stdout)[0].type, 'error');
-  assert.equal(result.stderr, '');
+  // #640: a refused run dir is no longer silent — the snapshot can never
+  // appear while the guard trips, so one startup warning names the guard's
+  // reason and the runbook instead of leaving the watcher to read as dead.
+  assert.match(result.stderr, /Warning: Refusing to use non-directory path/);
+  assert.match(result.stderr, /run-dir-refused\.md/);
 });
 
 test('the tmux seam is a pure wrapper: it never writes send stats itself', t => {

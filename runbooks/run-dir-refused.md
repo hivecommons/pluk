@@ -2,8 +2,12 @@
 
 Use this when `pluk attach` fails with a message starting `Refusing to use ...`,
 or when `pluk attach` or `pluk subscribe` fails with `Unsafe session name ...`.
-(`watch` catches the session-name error and `sessions` never raises either
-message, so neither shows these symptoms.) These are
+(`watch` never fails with either message — it keeps classifying so the
+pipe-pane survives — but it warns on stderr at startup when its run dir is
+refused, quoting the guard's reason and pointing here; `sessions` never raises
+either message. pipe-pane discards the watcher's stderr, so for a pipe-pane
+watcher use the `ls -ldn` check in Triage below instead of waiting for the
+message.) These are
 deliberate guards: the run directory holds session logs, which can contain
 agent output, so pluk will not write into a path another user could control.
 
@@ -11,7 +15,12 @@ agent output, so pluk will not write into a path another user could control.
 
 Anything that attaches to or reads a session: rationguard watchers and hive
 agents. While the guard trips, the session is not captured and no events are
-emitted, so a drifting agent goes unnoticed.
+emitted, so a drifting agent goes unnoticed. A hand-wired `pluk watch`
+pipe-pane survives the guard — the shell's `>>` redirection keeps appending
+events even to a world-writable foreign-owned dir — but its stats snapshot is
+never written, so `pluk sessions` reports the session `MONITORING: stale`
+forever while events keep flowing; see step 5 of
+[session-monitoring-failure.md](session-monitoring-failure.md).
 
 ## Triage
 
