@@ -94,3 +94,25 @@ test('a failed, cancelled or timed-out pipeline opens or updates an issue so mai
     assert.match(r.stdout, /actions\/runs\/7/);
   }
 });
+
+// The recovery half of the notify job: a green pipeline must close the open
+// per-tag alert issues so an open issue always means a live failure, never a
+// recovered one, and a closed issue is never reused by the next incident (#677).
+// The stalled alert closes here rather than in auto-release.yml so it stays
+// open until the version actually publishes, covering manual recoveries too.
+test('a green pipeline closes the open failure and stalled issues for the tag', () => {
+  assert.match(workflow, /close-alert:\n\s+name: Close the failure issues on recovery\n\s+runs-on: ubuntu-latest\n\s+timeout-minutes: 5\n\s+needs: \[verify-tag, publish, release\]\n\s+if: success\(\)\n\s+permissions:\n\s+issues: write/);
+  const env = { ...process.env, GITHUB_REF_NAME: 'v0.10.0', GITHUB_REPOSITORY: 'hivecommons/pluk', GITHUB_RUN_ID: '7', GITHUB_WORKFLOW: 'Publish', GITHUB_SERVER_URL: 'https://github.com' };
+  for (const [existing, closed] of [['', 0], ['42', 2]]) {
+    const r = spawnSync('bash', ['-e', '-c', `gh() { if [ "$2" = list ]; then printf 'gh %s\\n' "$*" >&2; echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }\n${step(workflow, 'Close the recovered failure issues')}`], { env, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal((r.stdout.match(/^gh issue close /gm) ?? []).length, closed);
+    // Both per-tag titles are searched while open, so both close on recovery.
+    assert.match(r.stderr, /gh issue list --repo hivecommons\/pluk --state open --search "Release pipeline failed: publish v0\.10\.0" in:title/);
+    assert.match(r.stderr, /gh issue list --repo hivecommons\/pluk --state open --search "Release stalled: v0\.10\.0 has no CHANGELOG section" in:title/);
+    if (closed) {
+      assert.match(r.stdout, /gh issue close 42 --repo hivecommons\/pluk --comment Recovered: Publish succeeded for v0\.10\.0/);
+      assert.match(r.stdout, /actions\/runs\/7/);
+    }
+  }
+});
