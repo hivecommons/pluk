@@ -269,3 +269,15 @@ test('the session-monitoring Objectives section states a pipe-installed objectiv
   assert.ok(/stall-after[\s\S]*pipe-installed|pipe-installed[\s\S]*stall-after/.test(section),
     'the --stall-after paragraph does not say it enforces the pipe-installed objective');
 });
+
+// #684: a subscriber that is alive but perpetually behind the writer passed
+// every other objective — its snapshot stays fresh, its counters keep
+// advancing, no rotation gap — while events (and the rebuttals they trigger)
+// were delivered arbitrarily late. Delivery timeliness must be stated as an
+// objective in a signal pluk emits, like capture health before it (#570).
+test('the session-monitoring Objectives section states a delivery-timeliness objective', () => {
+  const doc = read('session-monitoring-failure.md');
+  const section = doc.slice(doc.indexOf('## Objectives'), doc.indexOf('## Triage'));
+  assert.ok(/delivery timeliness/i.test(section), 'the Objectives table has no delivery-timeliness row');
+  assert.ok(section.includes('`bytesBehindTail`'), 'the delivery-timeliness objective does not name the bytesBehindTail signal');
+});
