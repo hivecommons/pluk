@@ -1,0 +1,2 @@
+- SECURITY.md now states a supported-versions policy: only the latest published npm release of `@hivecommons/pluk` receives security fixes, there are no maintenance branches or backports to earlier `0.x` versions, and the reporting instructions ask reporters to test against the latest release (#699).
+- `test/security-policy.test.js` pins the section's presence and its two load-bearing claims (latest-only support, no backports), so the policy cannot silently disappear from the file reporters and operators are told to read.
