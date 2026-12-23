@@ -323,6 +323,34 @@ test('events from a newer schema version are skipped, counted and warned about o
   }
 });
 
+test('a newer-version line whose bump breaks the v:1 envelope is counted as unknownVersionLines, not malformedLines', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 's1.jsonl');
+  // The bump criteria in README "Schema version bumps" include renaming
+  // `type`, re-typing `ts` and non-string `data` values: exactly the fields
+  // v:1 envelope validation checks. Such a line must be skipped as a newer
+  // version, not misreported as a corrupt log.
+  const renamed = JSON.stringify({ v: 2, ts: new Date().toISOString(), kind: 'error', data: {} }) + '\n';
+  const retyped = JSON.stringify({ v: 2, ts: Date.now(), type: 'error', data: { n: 1 } }) + '\n';
+  writeFileSync(log, renamed + retyped + eventLine('rate_limit'));
+
+  const events = [];
+  const sub = new Subscriber({ session: 's1', runDir: dir, fromBeginning: true });
+  sub.on('event', e => events.push(e));
+  const done = sub.start();
+
+  try {
+    await waitFor(() => events.length >= 1);
+    assert.deepEqual(events.map(e => e.type), ['rate_limit']);
+    assert.equal(sub.stats().unknownVersionLines, 2);
+    assert.equal(sub.stats().malformedLines, 0);
+  } finally {
+    sub.stop();
+    await done;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a missing or non-numeric v is judged by the envelope validation alone, not as a newer version', async () => {
   const dir = makeRunDir();
   const log = join(dir, 'logs', 's1.jsonl');
@@ -333,7 +361,13 @@ test('a missing or non-numeric v is judged by the envelope validation alone, not
     ts: new Date().toISOString(), seq: 0, pid: 1,
     session: 's', pane: 'p', source: 't', type: 'error', data: { line: 'x' },
   }) + '\n';
-  writeFileSync(log, vless);
+  // A string `v`, even one that reads as a larger number, is non-numeric:
+  // it is delivered on its envelope, not skipped as a newer version.
+  const vString = JSON.stringify({
+    v: '2', ts: new Date().toISOString(), seq: 0, pid: 1,
+    session: 's', pane: 'p', source: 't', type: 'rate_limit', data: {},
+  }) + '\n';
+  writeFileSync(log, vless + vString);
 
   const events = [];
   const sub = new Subscriber({ session: 's1', runDir: dir, fromBeginning: true });
@@ -341,8 +375,8 @@ test('a missing or non-numeric v is judged by the envelope validation alone, not
   const done = sub.start();
 
   try {
-    await waitFor(() => events.length >= 1);
-    assert.equal(events[0].type, 'error');
+    await waitFor(() => events.length >= 2);
+    assert.deepEqual(events.map(e => e.type), ['error', 'rate_limit']);
     assert.equal(sub.stats().unknownVersionLines, 0);
     assert.equal(sub.stats().malformedLines, 0);
   } finally {

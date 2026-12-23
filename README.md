@@ -375,8 +375,9 @@ a dedicated `session` field; the shared file is replaced by every subscriber
 in the run dir, so its freshness only proves that *some* subscriber is alive —
 the per-session twin is what lets an operator (or a supervisor script) check
 one subscriber without a live sibling masking a dead one.
-It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
-`unknownVersionLines`, `logRotations`, `rotationGaps`, `bytesBehindTail`), so
+It holds every `Subscriber#stats()` counter (`linesRead`, `malformedLines`,
+`unknownVersionLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`,
+`rotationGaps`, `bytesBehindTail`), so
 a subscriber started by another process can be inspected without restarting it
 or finding where its stderr goes.
 `statsWriteFailures` counts failed writes of this file itself (for example an
@@ -759,7 +760,7 @@ The rules above keep version 1 additive forever. When a change cannot be made ad
 1. **Criteria.** `v` increments only for a change that breaks the additive rules above. Anything that can ship additively — a new event type, a new `data` key, a new envelope field older readers can ignore — must ship within the current version. A release that needs `v: 2` answers "why is this not additive?" in its changelog fragment.
 2. **Notification.** The bump is announced before it takes effect: a `changed-` changelog fragment and a semver-major npm release (never a minor), plus a new `schema` event type — added under the additive rules — that the last `v: 1` release emits once at startup, whose `data` carries `from`, `to` and `effective` keys naming the release that will emit the new version, so running consumers see the transition on their own stream. This section is then updated with the new version's rules.
 3. **Overlap window.** The first release emitting the new version ships at least 30 days after the `schema`-announcing `v: 1` release, so operators running the previous version see the announcement. After it ships, `v: 1` lines keep flowing and stay readable: a newer `pluk subscribe` never refuses an older version, and logs written before the bump remain valid input.
-4. **Readers on unknown versions.** `pluk subscribe` (and the library `Subscriber`) skips a line whose `v` is a number greater than the version it understands, warns once on stderr, and counts the skipped lines in `unknownVersionLines` (shown by `--diagnostics` and the `stats/subscribe-<session>.json` snapshot). It does not exit: during the overlap window both versions flow in one log, so a newer `pluk watch` sharing the run dir must not stop delivery of the `v: 1` lines around it. A missing or non-numeric `v` is not a newer version and is judged by the envelope validation alone.
+4. **Readers on unknown versions.** `pluk subscribe` (and the library `Subscriber`) skips a line whose `v` is a number greater than the version it understands — read before any envelope check, so a line whose bump renamed or re-typed `type`, `ts` or a `data` value is still counted as a newer version, not as a malformed line — warns once on stderr, and counts the skipped lines in `unknownVersionLines` (shown by `--diagnostics` and the `stats/subscribe-<session>.json` snapshot). It does not exit: during the overlap window both versions flow in one log, so a newer `pluk watch` sharing the run dir must not stop delivery of the `v: 1` lines around it. A missing or non-numeric `v` is not a newer version and is judged by the envelope validation alone.
 
 ## Send Command
 

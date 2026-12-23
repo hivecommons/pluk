@@ -1,7 +1,7 @@
 // Tests for src/event.ts — event creation and JSONL parsing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEvent, parseEvent, EVENT_VERSION } from '../dist/event.js';
+import { createEvent, parseEvent, classifyLine, EVENT_VERSION } from '../dist/event.js';
 
 test('createEvent populates envelope fields', () => {
   const e = createEvent('sess1', '%3', 'watch', 7, 'state_change', { from: 'idle', to: 'working' });
@@ -74,4 +74,20 @@ test('parseEvent accepts a minimal well-formed event', () => {
   assert.ok(e);
   assert.equal(e.type, 'error');
   assert.equal(e.data['message'], 'boom');
+});
+
+test('classifyLine reads v before the envelope, so a newer version is never misjudged as malformed', () => {
+  const e = createEvent('s', 'p', 't', 0, 'error', { line: 'x' });
+  assert.deepEqual(classifyLine(JSON.stringify(e)), { kind: 'event', event: e });
+  // Newer version with a v:1-valid envelope, and with one a bump broke.
+  assert.deepEqual(classifyLine(JSON.stringify({ ...e, v: 2 })), { kind: 'newer', v: 2 });
+  assert.deepEqual(classifyLine(JSON.stringify({ v: 3, kind: 'error' })), { kind: 'newer', v: 3 });
+  // Not newer: same version, missing v, non-numeric v — judged on the envelope.
+  assert.equal(classifyLine(JSON.stringify({ ...e, v: EVENT_VERSION, data: { n: 1 } })).kind, 'malformed');
+  assert.equal(classifyLine(JSON.stringify({ ...e, v: '2' })).kind, 'event');
+  assert.equal(classifyLine(JSON.stringify({ v: '2', kind: 'error' })).kind, 'malformed');
+  // Not JSON objects at all.
+  for (const line of ['not json', '123', '"x"', '[]', 'null']) {
+    assert.deepEqual(classifyLine(line), { kind: 'malformed' }, line);
+  }
 });
