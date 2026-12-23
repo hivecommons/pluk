@@ -1,0 +1,1 @@
+- The bug report form's Command and Agent CLI dropdowns now offer `open`, `clean` and `bob`, and a test keeps them in step with the code (#678).

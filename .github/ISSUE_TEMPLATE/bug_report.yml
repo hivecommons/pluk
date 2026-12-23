@@ -32,10 +32,12 @@ body:
       description: Which pluk command shows the problem?
       options:
         - attach
+        - open
         - watch (alias: classify)
         - subscribe
         - send
         - sessions (alias: ls)
+        - clean
         - patterns
         - library API (import from @hivecommons/pluk)
         - other
@@ -53,6 +55,7 @@ body:
         - codex
         - aider
         - omp
+        - bob
         - custom pattern set (`--patterns-dir`)
         - not applicable
     validations:
