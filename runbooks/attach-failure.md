@@ -28,6 +28,11 @@ with no excuse detection and no rebuttals.
      fix the `--command` / `--cli-args` value.
 3. Is the session being captured? A `Warning: pluk binary not found, skipping
    pipe-pane attachment` line means the session runs but nothing is logged.
+   Attach resolves the watcher binary in three steps — `pluk` or
+   `pluk-classify` on `PATH`, else an `npx --yes @hivecommons/pluk@<version>`
+   probe pinned to the attaching release, else no pipe-pane — so this warning
+   means both lookups failed, and an up-to-60 s pause before it was the npx
+   probe timing out (it may download the package from the registry).
    A caller that must detect this without reading stderr passes
    `--require-capture`: attach then exits 1 instead of 0 for this state and
    for an unconfirmed capture, before starting the rationguard watcher.
@@ -56,7 +61,7 @@ with no excuse detection and no rebuttals.
 | `rationguard not found on PATH` | rationguard is not installed | `npm install -g @hivecommons/rationguard`, or pass `--rationguard-bin=COMMAND` / set `PLUK_RATIONGUARD_BIN` |
 | `--rationguard-bin / PLUK_RATIONGUARD_BIN command not found or not executable` | Override points at a missing command | Fix the path; the first word of the override must resolve |
 | `Failed to start rationguard (<cmd>)` | Binary exists but cannot be spawned | Run `<cmd> --version` directly; fix permissions or `PATH` |
-| `pluk binary not found, skipping pipe-pane attachment` | `pluk` is not on `PATH` for the attaching process | `npm install -g @hivecommons/pluk`, then re-run `pluk attach <session>` |
+| `pluk binary not found, skipping pipe-pane attachment` | Both watcher-binary lookups failed: no `pluk`/`pluk-classify` on `PATH` for the attaching process, and the `npx --yes @hivecommons/pluk@<version>` probe — pinned to the attaching release and bounded at 60 s because it may download the package from the registry — failed or timed out. The warning fires only after both fail, so an up-to-60 s stall before it is that probe, not a hang; when the probe succeeds instead, the watcher runs via npx pinned to the attaching release (see [release-rollback.md](release-rollback.md)) | `npm install -g @hivecommons/pluk`, then re-run `pluk attach <session>` |
 | `--require-capture: ... the session is running unmonitored` (exit 1) | The caller passed `--require-capture` and capture was not confirmed: either the verification failure below, or no pluk binary so the pipe-pane was never wired | Same actions as the two rows around this one; the session is already running, so fix the cause and re-run `pluk attach <session>` |
 | `capture for <session> was not confirmed` warning | After wiring, `pane_pipe` was not 1 or no fresh session-attributed `stats/watch-<session>.json` appeared within 3 seconds; the `pluk watch` pipe did not start. The shared `stats/watch.json` does not count: every watcher in the run dir rewrites it, so a live sibling watcher cannot mask this session's dead one | Run the `pane_pipe` and `ls` checks in Triage step 3, check `pluk sessions` (`MONITORING` column), fix the cause and re-run `pluk attach <session>` |
 | Session exists but the CLI was not started with the expected flags | Attached to an existing session; `--dangerous` only applies to new sessions | Restart the CLI using the command in the printed warning |
