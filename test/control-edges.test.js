@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { controlBackend, controlCall, controlCapture, controlHasSession, controlNewSession, controlSessions, controlSessionsNotEnded } from '../dist/control.js';
+import { controlBackend, controlCall, controlCapture, controlClearStaleSocket, controlHasSession, controlNewSession, controlSessions, controlSessionsNotEnded } from '../dist/control.js';
 import { discoverSessions, watch } from '../dist/index.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
@@ -219,4 +219,20 @@ test('watch --capture falls back to tmux when a dead socket shadows the session'
   } finally {
     watcher.kill();
   }
+});
+
+test('controlClearStaleSocket removes only a socket that refuses connections', async () => {
+  const dir = runDir();
+  const path = join(dir, 'sessions', 'dead.sock');
+  const holder = spawn(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(path)}, () => console.log('up'))`]);
+  await new Promise(resolve => holder.stdout.once('data', resolve));
+  holder.kill('SIGKILL');
+  await new Promise(resolve => holder.once('exit', resolve));
+  assert.ok(readdirSync(join(dir, 'sessions')).includes('dead.sock'));
+  assert.equal(controlClearStaleSocket('dead', dir), true);
+  assert.ok(!readdirSync(join(dir, 'sessions')).includes('dead.sock'));
+  assert.equal(controlClearStaleSocket('dead', dir), false, 'nothing left to clear');
+  await cannedHost(dir, 'live', JSON.stringify({ ok: true, exited: false }) + '\n');
+  assert.equal(controlClearStaleSocket('live', dir), false);
+  assert.ok(readdirSync(join(dir, 'sessions')).includes('live.sock'), 'a live host keeps its socket');
 });

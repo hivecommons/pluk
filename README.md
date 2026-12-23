@@ -210,7 +210,7 @@ Unknown, misspelled, or wrong-subcommand `--flags` exit 2 (`unknown flag --name 
 
 Value flags reject empty or whitespace-only values with exit 2 (`--<flag> requires a non-empty value`) instead of silently reinterpreting them. For example, `--pane=" "` and `--rationguard-bin=" "` are rejected. The one exception is `--run-dir=`, where empty or whitespace-only means "use the default run dir" (so `--run-dir="$PLUK_RUN_DIR"` works with the variable unset).
 
-An unknown *command* is not a flag error: `pluk frobnicate` prints `Unknown command: frobnicate` plus the usage and exits **1** — a different code than the exit 2 an unknown flag produces, so a wrapper script can tell a mistyped command from a mistyped flag. Missing required positionals (a session for `attach`, `subscribe` and `send`; text for `send`) exit 1 too, as does every runtime failure.
+An unknown *command* is not a flag error: `pluk frobnicate` prints `Unknown command: frobnicate` plus the usage and exits **1** — a different code than the exit 2 an unknown flag produces, so a wrapper script can tell a mistyped command from a mistyped flag. Missing required positionals (a session for `attach`, `subscribe`, `send` and `open`; text for `send`) exit 1 too, as does every runtime failure.
 
 ### Exit codes
 
@@ -220,7 +220,8 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 |------|------|
 | 0 | Any command that completes successfully — including `pluk` with no arguments or `--help` (usage only), `sessions` on a run dir whose `logs/` directory does not exist yet (the normal empty state), `watch` with an unknown `--cli` (warns and emits only `raw_output`), `watch`/`subscribe` stopped by SIGINT or SIGTERM, `attach` without `--rationguard` once the session is wired, and `subscribe` whose stdout reader closed the pipe (EPIPE — the consumer got what it wanted) |
 | 1 | Unknown command (`Unknown command: <name>` plus usage — not 2, so a wrapper can tell a mistyped command from a mistyped flag) |
-| 1 | Missing required positional: `attach`, `subscribe` or `send` without a session, `send` without text |
+| 1 | Missing required positional: `attach`, `subscribe`, `send` or `open` without a session, `send` without text |
+| 1 | `open`: not attached from a terminal (`cannot attach: not a terminal`) — otherwise the attach client's own exit status is forwarded |
 | 1 | `attach`: an unsafe session name, a CLI or tmux startup failure, `--dir` that is not an existing directory, `--rationguard` with no runnable rationguard — or, once the watcher is running, the watcher's own exit code is forwarded |
 | 1 | `subscribe`: the log cannot be opened, a `--stall-after` breach, a rotation gap with `--exit-on-gap`, or a stdout write failure other than EPIPE |
 | 1 | `watch --capture`: sustained capture failure on the session's host — `tmux capture-pane` or its control socket (60 consecutive failed polls or 60 s, whichever comes first) |
@@ -267,9 +268,9 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `subscribe` | `--exit-on-gap` | Exit 1 with an error the moment a log rotation gets ahead of the subscriber (`rotationGaps` rises: its last delivered line was rotated away, so the lines in between were never delivered). The kept tail is still delivered first; restart with `--from-beginning` to replay the whole log. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` and `open` accept it too |
-| `sessions` | `--json` | Print the session list as JSON instead of a table, as an object `{"sessions":[...]}` that also carries a `tmuxError` string when `tmux list-sessions` failed (tmux missing or the server down, so every row reads as not tmux-alive — the key is absent when the read was healthy), so a consumer can tell "all sessions dead" from "tmux unreachable"; exits 1 (with `{"sessions":[]}` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
+| `sessions` | `--json` | Print the session list as JSON instead of a table, as an object `{"sessions":[...]}` that also carries a `tmuxError` string when `tmux list-sessions` failed (tmux missing or the server down, so every tmux-hosted row reads as not tmux-alive; a session behind a live control socket keeps its own liveness, and the key is absent when no tmux read was needed or the read was healthy), so a consumer can tell "all sessions dead" from "tmux unreachable"; exits 1 (with `{"sessions":[]}` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
 | `sessions` | `--active` | List only sessions that still exist, in tmux or behind a control socket; ended sessions' logs are skipped without being read, so the listing stays cheap on a run dir that has accumulated stale logs |
-| `clean` | `--older-than=<days>` | Positive integer retention age: a session's log and per-session stats snapshots (`stats/watch-<session>.json`, `stats/subscribe-<session>.json`) are pruned only when the session no longer exists in tmux **and** the file's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
+| `clean` | `--older-than=<days>` | Positive integer retention age: a session's log and per-session stats snapshots (`stats/watch-<session>.json`, `stats/subscribe-<session>.json`) are pruned only when the session is neither in tmux nor behind a control socket **and** the file's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
 | `clean` | `--dry-run` | Report which files a real run would prune, and the kept count, without deleting anything |
 | `clean` | `--json` | Print the prune result as JSON (`runDir`, `olderThanDays`, `dryRun`, `pruned` paths, `kept`, `failures`) instead of a summary line; exit 1 when any file could not be removed |
 
@@ -655,7 +656,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `discoverSessions` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionInfo[]` | List the sessions that have logs under a run dir, plus capture-mode sessions known only from their `stats/watch-<session>.json` snapshot. |
 | `discoverSessionsWithStatus` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionDiscovery` | The same list plus the status of the reads behind it, so "nothing is monitored" can be told from "the run dir cannot be read". |
 | `SessionInfo` | type | One row: `session`, `cli`, `state`, `lastActivity`, `lastActivityAgo`, `eventCount`, `logFile`, `tmuxAlive`, `panePiped` (a pipe-pane is open), `monitoring` (`'ok'`, `'capture'`, `'no-pipe'`, `'stale'`, `'dead'`), `backend` (`'tmux'`, the backend a live control socket reports such as `'libghostty'`, or `'unknown'`; absent when the session is not alive), `rationguardWatchers` (count of this user's rationguard watchers for the session, or `null` when pgrep could not answer). |
-| `SessionDiscovery` | type | `sessions: SessionInfo[]`, `logsDir`, and optional `logsDirError` (the logs dir exists but could not be read) and `tmuxError` (`tmux list-sessions` failed, so every session reads as not tmux-alive). |
+| `SessionDiscovery` | type | `sessions: SessionInfo[]`, `logsDir`, and optional `logsDirError` (the logs dir exists but could not be read) and `tmuxError` (`tmux list-sessions` failed, so every tmux-hosted session reads as not tmux-alive; sessions behind a live control socket are unaffected, and the key is absent when no tmux read was needed). |
 | `DiscoverSessionsOptions` | type | `activeOnly?: boolean` — list only sessions still alive on their host (a tmux server or a control socket). |
 
 #### Retention

@@ -5,7 +5,7 @@ import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSe
 import { log as diagnosticLog } from './diagnostics.js';
 import { readLocalStatsUpdatedAt } from './local-stats.js';
 import { assertPipePaneCommandFits, exactTarget, tmuxAttach, tmuxHasSession, tmuxNewSession, tmuxPanePipeActive, tmuxPipePane, tmuxRunInherited } from './tmux.js';
-import { controlAttach, controlBackend, controlCall, controlHasSession, controlNewSession } from './control.js';
+import { controlAttach, controlBackend, controlCall, controlClearStaleSocket, controlHasSession, controlNewSession } from './control.js';
 import { runWithSendStats, sendControl } from './send.js';
 import { plukPackageSpec } from './version.js';
 
@@ -448,7 +448,7 @@ export function attach(opts: AttachOptions): void {
   const controlExists = controlHasSession(session, runDir);
   const sessionExists = controlExists || tmuxHasSession(session);
   const controlled = controlExists || (!sessionExists && backend !== 'tmux');
-  const hostLabel = controlled ? (controlExists ? (controlBackend(session, runDir) ?? 'controlled') : backend) : 'tmux';
+  const hostLabel = controlled ? (controlExists ? (controlBackend(session, runDir) ?? 'unknown') : backend) : 'tmux';
   if (sessionExists && !controlExists && backend !== 'tmux') {
     diagnosticLog('warn', `--backend=${backend} was set but session already exists on tmux; it stays there.`);
   }
@@ -494,6 +494,9 @@ export function attach(opts: AttachOptions): void {
     }
     diagnosticLog('info', `Creating ${hostLabel} session: ${session}`, '');
     if (controlled) {
+      // A socket left by a killed host reads as absent everywhere else, so it
+      // must not stop a new host of that name from binding its path.
+      controlClearStaleSocket(session, runDir);
       controlNewSession(session, workDir, runDir, backend);
     } else {
       log(`execFile: tmux new-session -d -s ${shellQuote(session)} -c ${shellQuote(workDir)}`);

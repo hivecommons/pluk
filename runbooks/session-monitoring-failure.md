@@ -220,8 +220,8 @@ alive but behind keeps delivering bytes, so the log is never silent: watch
    check that before restarting the subscriber.
    For a `--capture` watcher, a `captureFailures` count that climbed through the
    last snapshots (about 60 more than a healthy run, whatever `framesPolled`
-   says — both are cumulative) together with the stderr error `tmux
-   capture-pane has failed continuously` means it exited after its pane or tmux
+   says — both are cumulative) together with the stderr error
+   `capture-pane has failed continuously` means it exited after its pane or tmux
    server failed continuously (exit 1) — restart tmux or re-attach before
    restarting the watcher, or it will exit again for the same reason.
 6. Does `pluk sessions` show the session with the expected CLI and state?

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { lstatSync } from 'node:fs';
+import { lstatSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callSocket, type ControlReply, type ControlRequest } from './control-protocol.js';
@@ -121,6 +121,23 @@ export async function controlCapture(session: string, runDir?: string): Promise<
 /** Interactive, like tmuxAttach: returns when the user detaches or the session ends. */
 export function controlAttach(session: string, runDir?: string): void {
   execFileSync(process.execPath, [CLIENT, 'attach', controlSocketPath(session, runDir)], { stdio: 'inherit' });
+}
+
+/**
+ * Removes a control socket left by a host that was killed uncleanly, so a new
+ * host of the same name can bind it. Only a socket that is ours and refuses
+ * connections is removed; one that answers, times out or reports an exit is
+ * left alone, since its host may still be running.
+ */
+export function controlClearStaleSocket(session: string, runDir?: string): boolean {
+  const reply = controlInfo([session], runDir).get(session);
+  if (reply === undefined || reply.ok || reply.code !== 'ECONNREFUSED') return false;
+  try {
+    unlinkSync(controlSocketPath(session, runDir));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Starting a host includes the session's process, not only a socket call. */

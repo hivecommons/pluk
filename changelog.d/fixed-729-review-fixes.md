@@ -1,0 +1,2 @@
+- `pluk attach --backend=libghostty` now removes a `.sock` left by an uncleanly killed host before starting a new host of the same name, instead of failing with `could not start a libghostty session`; attach's label for a socket that names no backend is `unknown`, matching `sessions --json`.
+- Corrected README and runbook text that still described tmux-only behaviour: `sessions --json` `tmuxError` semantics, `clean --older-than`, the exit-code contract for `pluk open`, and two quoted error strings.

@@ -85,7 +85,7 @@ counters above, never by `pid`.
    [run-dir-refused.md](run-dir-refused.md).
    For a session without tmux (`--backend=libghostty`), the send must use the
    run dir the session was started with, or pluk looks for it on tmux and
-   reports `can't find pane`. The socket must exist there and be yours:
+   reports `can't find session`. The socket must exist there and be yours:
    ```sh
    ls -l "<run-dir>/sessions/<session>.sock"
    ```
