@@ -1,4 +1,5 @@
-// Branch-coverage tests for src/cli.ts flag plumbing that test/cli.test.js and
+// Branch-coverage tests for the CLI command modules' (src/cli-*.ts) flag
+// plumbing that test/cli.test.js and
 // test/cli-error-paths.test.js leave unexercised: positional-text `send`, the
 // pluk-send --session + positional-text split, the "stdin" default session and
 // --patterns-dir in `watch`, the --pane target in capture mode, the live-tmux

@@ -290,11 +290,14 @@ test('mutation select step: the cut comment generalizes to any src file, and no 
   assert.doesNotMatch(script, /subscriber\.ts/);
 
   // These files provably cannot fit one runner window as a single shard
-  // (src/cli.ts needed 158 minutes and src/attach.ts 116 minutes whole on
-  // the 2026-12-21 nightly; src/subscriber.ts never completed whole at
-  // all), so each must keep at least one cut -- deleting the comment would
-  // silently put the shard back over the bound (#662).
-  for (const rel of ['src/attach.ts', 'src/cli.ts', 'src/subscriber.ts']) {
+  // (src/attach.ts needed 116 minutes and src/subscriber.ts never completed
+  // whole at all on the 2026-12-21 nightly), so each must keep at least one
+  // cut -- deleting the comment would silently put the shard back over the
+  // bound (#662). src/cli.ts needed 158 minutes whole until #725 split it
+  // into cli.ts, cli-subscribe.ts, cli-watch.ts and cli-commands.ts; each
+  // piece fits a runner window, so it deliberately carries no cut and must
+  // not be added back to this list unless a piece outgrows its window.
+  for (const rel of ['src/attach.ts', 'src/subscriber.ts']) {
     const path = new URL(`../${rel}`, import.meta.url).pathname;
     const boundaries = lineRangeBoundaries(path);
     assert.ok(boundaries.length >= 1, `${rel} must carry a mutation-shard-cut comment: whole, its shard exceeds the runner window`);
