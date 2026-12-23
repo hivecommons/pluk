@@ -54,6 +54,14 @@ export function cmdAttach(args: string[]): void {
     log('error', `--backend must be one of: ${SESSION_BACKENDS.join(', ')}`);
     process.exit(2);
   }
+  // Same value, same verdict, whichever way it was spelled: an invalid
+  // PLUK_SESSION_BACKEND is a usage error (exit 2) like an invalid --backend,
+  // not a runtime failure (exit 1) the way a thrown resolveBackend would read.
+  const envBackend = process.env['PLUK_SESSION_BACKEND']?.trim();
+  if (envBackend !== undefined && envBackend !== '' && !(SESSION_BACKENDS as readonly string[]).includes(envBackend)) {
+    log('error', `PLUK_SESSION_BACKEND must be one of: ${SESSION_BACKENDS.join(', ')}`);
+    process.exit(2);
+  }
 
   attach({
     session,

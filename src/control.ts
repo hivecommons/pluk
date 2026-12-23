@@ -3,7 +3,7 @@ import { lstatSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callSocket, type ControlReply, type ControlRequest } from './control-protocol.js';
-import { resolveRunDir } from './run-dir.js';
+import { isSafeSessionName, resolveRunDir } from './run-dir.js';
 
 /**
  * Sessions that do not live on a tmux server. Their host (crux with the
@@ -31,7 +31,7 @@ export function controlSocketPath(session: string, runDir?: string): string {
 export function hasControlSocket(session: string, runDir?: string): boolean {
   // The same rule as validateSessionName, without throwing: tmux allows
   // names that can never have a socket.
-  if (!/^[A-Za-z0-9_-]+$/.test(session)) return false;
+  if (!isSafeSessionName(session)) return false;
   try {
     const info = lstatSync(controlSocketPath(session, runDir));
     return info.isSocket() && (process.getuid === undefined || info.uid === process.getuid());
@@ -94,6 +94,20 @@ export function controlHasSession(session: string, runDir?: string): boolean {
   const reply = controlInfo([session], runDir).get(session);
   if (reply?.code === 'ETIMEDOUT') throw new Error(`session "${session}": ${reply.error}`);
   return reply !== undefined && reply.ok && !reply.exited;
+}
+
+/**
+ * The backend a live control session reports for itself (for example
+ * `libghostty`), or undefined when it does not say or cannot be asked. Used
+ * for labels, so a session on a socket is named by its own backend instead
+ * of a generic one.
+ */
+export function controlBackend(session: string, runDir?: string): string | undefined {
+  try {
+    return controlCall(session, { op: 'info' }, runDir).backend;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The visible screen, as `tmux capture-pane -p` prints it. Asynchronous: capture mode polls it every second. */

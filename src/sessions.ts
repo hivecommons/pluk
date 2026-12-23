@@ -300,7 +300,10 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
   } catch {
     // The client process failed as a whole: fall back to what tmux knows.
   }
-  // tmux being absent is no fault when nothing here needs it.
+  // tmux being absent is no fault when nothing here needs it. The empty-fleet
+  // case still asks tmux (the first disjunct, not implied by the second when
+  // names is empty) so a broken tmux server is reported over "No active pluk
+  // sessions found." instead of silently reading as an empty fleet.
   const needsTmux = controlled.size === 0 || controlled.size < names.length;
   const { sessions: tmuxSessions, error: tmuxError } = needsTmux ? getTmuxSessions() : { sessions: new Set<string>(), error: undefined };
   const results: SessionInfo[] = [];

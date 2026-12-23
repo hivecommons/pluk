@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Child process behind the synchronous helpers in control.ts, which cannot
  * use a socket themselves. Two modes:
@@ -6,6 +5,9 @@
  *   control-client.js call              stdin: [{path, request}, ...]
  *                                       stdout: one reply per entry, in order
  *   control-client.js attach <path>     connect this terminal to a session
+ *
+ * Always started as `node control-client.js ...` (never executed directly),
+ * so it carries no shebang.
  */
 import { attachTerminal, callSocket, type ControlReply, type ControlRequest } from './control-protocol.js';
 

@@ -82,7 +82,7 @@ test('attach to a host whose pipe cannot be confirmed warns', async () => {
   // With rationguard and no window to open, attach prints how to connect.
   const r = pluk(['attach', 'mute', '--rationguard', `--run-dir=${dir}`], bin, { TERM_PROGRAM: '' });
   assert.match(r.stderr, /capture for mute was not confirmed/);
-  assert.match(r.stderr, new RegExp(`To interact with the agent: pluk open mute --run-dir=${dir}`));
+  assert.match(r.stderr, new RegExp(`To interact with the agent: pluk open mute '--run-dir=${dir}'`));
   assert.match(r.stdout, new RegExp(`rg run dir: ${dir}`), 'rebuttals must find the session by run dir');
 });
 
@@ -178,4 +178,35 @@ test('capture reads the screen, and an ended or failing session counts as a fail
   });
   assert.equal(handle.stats().captureFailures, 3);
   handle.stop();
+});
+
+test('watch --capture falls back to tmux when a dead socket shadows the session', async () => {
+  const dir = runDir();
+  // A socket file nothing will ever answer again: bind it, then kill the
+  // holder without cleanup, exactly as an uncleanly killed host leaves it.
+  const path = join(dir, 'sessions', 'shadow.sock');
+  const holder = spawn(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(path)}, () => console.log('up'))`]);
+  await new Promise(resolve => holder.stdout.once('data', resolve));
+  holder.kill('SIGKILL');
+  await new Promise(resolve => holder.once('exit', resolve));
+  assert.ok(readdirSync(join(dir, 'sessions')).includes('shadow.sock'));
+  // tmux still serves a session of the same name, so capture-pane works.
+  const tmux = stubTmux('case "$1" in capture-pane) printf "tmux frame\\n"; exit 0;; esac\nexit 1');
+  const watcher = spawn(process.execPath, [CLI, 'watch', 'shadow', '--capture=50', '--include-raw', `--run-dir=${dir}`],
+    { env: { ...process.env, PATH: `${tmux.bin}:${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'inherit'] });
+  try {
+    let out = '';
+    watcher.stdout.on('data', d => { out += d; });
+    // Without the fallback every poll counts as a capture failure against the
+    // dead socket and the watcher exits after the bound having emitted
+    // nothing; with it the live tmux session is captured instead.
+    const deadline = Date.now() + 10_000;
+    while (!out.includes('tmux frame')) {
+      assert.notEqual(watcher.exitCode, 1, `watcher gave up on capture:\n${out}`);
+      assert.ok(Date.now() < deadline, `timed out waiting for a tmux frame:\n${out}`);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  } finally {
+    watcher.kill();
+  }
 });

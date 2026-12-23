@@ -5,7 +5,7 @@ import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSe
 import { log as diagnosticLog } from './diagnostics.js';
 import { readLocalStatsUpdatedAt } from './local-stats.js';
 import { assertPipePaneCommandFits, exactTarget, tmuxAttach, tmuxHasSession, tmuxNewSession, tmuxPanePipeActive, tmuxPipePane, tmuxRunInherited } from './tmux.js';
-import { controlAttach, controlCall, controlHasSession, controlNewSession } from './control.js';
+import { controlAttach, controlBackend, controlCall, controlHasSession, controlNewSession } from './control.js';
 import { runWithSendStats, sendControl } from './send.js';
 import { plukPackageSpec } from './version.js';
 
@@ -448,11 +448,13 @@ export function attach(opts: AttachOptions): void {
   const controlExists = controlHasSession(session, runDir);
   const sessionExists = controlExists || tmuxHasSession(session);
   const controlled = controlExists || (!sessionExists && backend !== 'tmux');
-  const hostLabel = controlled ? (controlExists ? 'pluk-controlled' : backend) : 'tmux';
+  const hostLabel = controlled ? (controlExists ? (controlBackend(session, runDir) ?? 'controlled') : backend) : 'tmux';
   if (sessionExists && !controlExists && backend !== 'tmux') {
     diagnosticLog('warn', `--backend=${backend} was set but session already exists on tmux; it stays there.`);
   }
-  const reattachHint = controlled ? `pluk open ${session} --run-dir=${runDir}` : `tmux attach -t ${session}`;
+  const reattachHint = controlled
+    ? `pluk open ${session} ${shellQuote(`--run-dir=${runDir}`)}`
+    : `tmux attach -t ${session}`;
   if (pipeCmd && !controlled) assertPipePaneCommandFits(pipeCmd);
 
   let wireStartedAt = 0;
@@ -546,7 +548,7 @@ export function attach(opts: AttachOptions): void {
     : (): boolean => tmuxPanePipeActive(session);
   const captureVerified = pipeCmd ? verifyCapture(session, runDir, wireStartedAt, isPiped) : true;
   if (!captureVerified) {
-    diagnosticLog('warn', `capture for ${session} was not confirmed (pane_pipe is not 1 or stats/watch-${session}.json did not appear); the session may be unmonitored. See runbooks/attach-failure.md`);
+    diagnosticLog('warn', `capture for ${session} was not confirmed (the pane pipe is not open on its host or stats/watch-${session}.json did not appear); the session may be unmonitored. See runbooks/attach-failure.md`);
   }
   // A scripted caller (a hive agent wiring a monitored session) cannot read
   // the stderr warnings above, so --require-capture turns them into the
@@ -556,7 +558,7 @@ export function attach(opts: AttachOptions): void {
   // the tmux attach so a supervisor's terminal is not taken over first.
   if (opts.requireCapture && (!pipeCmd || !captureVerified)) {
     diagnosticLog('error', `--require-capture: ${pipeCmd
-      ? `capture for ${session} was not confirmed (pane_pipe is not 1 or stats/watch-${session}.json did not appear)`
+      ? `capture for ${session} was not confirmed (the pane pipe is not open on its host or stats/watch-${session}.json did not appear)`
       : 'no pluk binary was found, so the pipe-pane was not wired'}; the session is running unmonitored. See runbooks/attach-failure.md`);
     process.exit(1);
   }

@@ -50,7 +50,8 @@ ${paintStdout(ANSI_CYAN, 'Exit codes:')}
      capture-pane failure (watch --capture), --stall-after breach or
      --exit-on-gap rotation gap (subscribe), files that could not be pruned (clean)
   2  usage error in the flags themselves: unknown or wrong-subcommand flag,
-     missing, empty or invalid flag value, or clean without a retention age
+     missing, empty or invalid flag value, an invalid --backend or
+     PLUK_SESSION_BACKEND value, or clean without a retention age
 
 ${paintStdout(ANSI_CYAN, 'Examples:')}
   ${paintStdout(ANSI_DIM, '# One command: tmux + claude + pluk + rationguard')}

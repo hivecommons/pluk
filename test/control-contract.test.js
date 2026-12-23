@@ -89,8 +89,8 @@ test('PLUK_SESSION_BACKEND selects the backend', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /Creating libghostty session/);
   const bad = pluk(['attach', 'x', '--no-open', `--run-dir=${runDir}`], { PLUK_SESSION_BACKEND: 'screen' });
-  assert.equal(bad.status, 1);
-  assert.match(bad.stderr, /unknown session backend "screen"/);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /PLUK_SESSION_BACKEND must be one of/);
 });
 
 test('send types literally, presses Enter and counts into the run dir stats', async () => {
@@ -132,7 +132,7 @@ test('a repeat attach re-wires the running session instead of creating another',
   // No --backend: the running session is found anyway.
   const r = pluk(['attach', 'again', '--command=agent', '--dangerous', '--no-open', `--run-dir=${s.runDir}`]);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /Attaching to existing pluk-controlled session: again/);
+  assert.match(r.stderr, /Attaching to existing libghostty session: again/);
   assert.match(r.stderr, /To restart with permissions skipped: pluk send again C-c --run-dir=/);
   assert.doesNotMatch(r.stderr, /tmux|was not confirmed/);
   pluk(['send', 'again', '--text=after', '--enter', `--run-dir=${s.runDir}`]);

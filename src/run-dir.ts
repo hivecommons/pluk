@@ -25,6 +25,16 @@ export const DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_LOG_KEEP_LINES = 5000;
 
 /**
+ * True when the name passes the rule {@link validateSessionName} enforces:
+ * for callers that must not throw on a name tmux allowed but pluk never
+ * could have created (a foreign or stale session, a stats twin), so they can
+ * skip it instead of duplicating the pattern.
+ */
+export function isSafeSessionName(session: string): boolean {
+  return SAFE_SESSION_PATTERN.test(session);
+}
+
+/**
  * Session names become path segments under <runDir>/logs, so anything
  * outside this set (slashes, dots, colons, spaces) can escape the private run dir.
  */

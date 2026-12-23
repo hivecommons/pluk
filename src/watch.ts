@@ -252,7 +252,23 @@ export function watch(opts: WatchOptions): WatchHandle {
       if (opts.pane === undefined && hasControlSocket(opts.session, opts.runDir)) {
         polling = true;
         void controlCapture(opts.session, opts.runDir)
-          .then(frame => { if (!stopped) onFrame(frame); }, () => { if (!stopped) onCaptureFailure(); })
+          .then(frame => { if (!stopped) onFrame(frame); }, (err: NodeJS.ErrnoException) => {
+            if (stopped) return;
+            // A socket file nothing will ever answer again — the host was
+            // killed uncleanly and left `.sock` behind — reads as "no control
+            // session", the same as every sibling command, so a live tmux
+            // session of the same name is still captured instead of burning
+            // the capture-failure exit bound against the dead socket.
+            if (err.code !== 'ECONNREFUSED' && err.code !== 'ENOENT') {
+              onCaptureFailure();
+              return;
+            }
+            try {
+              onFrame(tmuxCapturePane(target));
+            } catch {
+              onCaptureFailure();
+            }
+          })
           .finally(() => { polling = false; });
         return;
       }

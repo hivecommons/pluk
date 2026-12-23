@@ -130,7 +130,16 @@ export function attachTerminal(
       head = Buffer.concat([head, chunk]);
       const newline = head.indexOf(0x0a);
       if (newline < 0) return;
-      const reply = JSON.parse(head.subarray(0, newline).toString()) as ControlReply;
+      let reply: ControlReply;
+      try {
+        reply = JSON.parse(head.subarray(0, newline).toString()) as ControlReply;
+      } catch {
+        // A garbage header line must not crash the client (the data event
+        // handler throws into the process); callSocket rejects the same case.
+        failure = new Error('cannot attach: the session sent a malformed reply');
+        socket.destroy();
+        return;
+      }
       const rest = head.subarray(newline + 1);
       if (!reply.ok) {
         failure = new Error(`cannot attach: ${reply.error}`);
@@ -148,6 +157,7 @@ export function attachTerminal(
       }
       input.off('data', onInput);
       output.off('resize', onResize);
+      for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) process.off(signal, onSignal);
       input.setRawMode(false);
       input.pause();
       output.write(RESTORE_TERMINAL);
