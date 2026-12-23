@@ -102,5 +102,26 @@ jobs:
           if [ -n "$num" ]; then
             gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            # lifecycle/frozen keeps the stale bot from closing a still-live
+            # alert (#688); if the label is gone, alert without it rather than not at all.
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --label lifecycle/frozen \
+              || { echo "::warning::could not apply the lifecycle/frozen label; opening the alert without it, so the stale bot may close it"; gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; }
+          fi
+
+      # The recovery half of the alert step (#677): a healthy measurement
+      # means a release was cut, so close the open tracker. An open
+      # "Release train idle:" issue must mean the train is idle now, and the
+      # next idle period opens a fresh issue instead of appending to a
+      # recovered thread.
+      - name: Close the idle tracker once the train is healthy
+        if: steps.train.outputs.idle == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.train.outputs.tag }}
+          DAYS: ${{ steps.train.outputs.days }}
+          FRAGMENTS: ${{ steps.train.outputs.fragments }}
+        run: |
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"Release train idle:\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: $DAYS days since $TAG and $FRAGMENTS changelog.d/ fragments waiting, under the release-train thresholds: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
