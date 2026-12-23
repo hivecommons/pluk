@@ -12,8 +12,9 @@
 # mutant, so a single job for the whole tree (or even for one large file)
 # never finished inside its timeout and no report was ever written; a file
 # too large for one runner window carries a `mutation-shard-cut` comment in
-# the source and runs as several line-range shards instead (src/cli.ts,
-# src/attach.ts and src/subscriber.ts do today). The nightly run mutates
+# the source and runs as several line-range shards instead (src/attach.ts
+# and src/subscriber.ts do today; src/cli.ts stopped needing one when #725
+# split it into four smaller modules). The nightly run mutates
 # every file from scratch (no incremental restore, so a result is always a
 # fresh measurement). A ratchet is a separate decision. A total failure of
 # the nightly (nothing measured at all) still leaves a durable signal: the
@@ -82,8 +83,10 @@ jobs:
     # mutant count. Observed complete runtimes (nightly 2026-12-21, whole
     # -file shards under the pre-bound workflow): src/cli.ts 158 min and
     # src/attach.ts 116 min -- both larger than every bound this workflow
-    # has ever had, which is why those two files now carry a
-    # mutation-shard-cut and run as two half shards (~60-95 min expected) --
+    # has ever had. attach.ts carries a mutation-shard-cut and runs as two
+    # half shards (~60-95 min expected); cli.ts's 158-minute whole-file
+    # runtime was instead fixed by splitting the file itself into four
+    # modules (#725), each of which fits one window, so it carries no cut --
     # while every other shard completed in 39-62 min. Night-to-night
     # variance is over 2x: on 2026-12-22, the first run under the former
     # 85-minute bound, six of twenty shards -- including shards that had

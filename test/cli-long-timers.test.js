@@ -1,4 +1,5 @@
-// Covers the long-timer paths in src/cli.ts that no other test reaches
+// Covers the long-timer paths in the CLI command modules (src/cli-subscribe.ts,
+// src/cli-watch.ts) that no other test reaches
 // because they only fire after 60 s (Subscriber file-wait timeout -> the
 // cmdSubscribe `sub.on('error')` handler) or every 30 s (cmdWatch's
 // log-rotation interval and its never-crash catch, and the session-less
