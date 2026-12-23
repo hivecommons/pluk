@@ -294,6 +294,10 @@ not yet read, sampled when the line is written. It is 0 when caught up and
 that stays above 0 while the log grows means the subscriber is alive but
 draining slower than the writer, so events are delivered late while every
 other counter stays healthy.
+
+`unknownVersionLines` counts events skipped because their `v` is newer than
+this build reads (see [Schema version bumps](#schema-version-bumps)): the
+subscriber warns once on stderr and keeps tailing.
 The same counters are available programmatically via `watch(...).stats()` and
 `Subscriber#stats()`. Library callers of `startDiagnostics` that pass a finite
 period above 2147483.647 seconds (about 24.9 days) have it capped at that value
@@ -354,9 +358,9 @@ in the run dir, so its freshness only proves that *some* subscriber is alive —
 the per-session twin is what lets an operator (or a supervisor script) check
 one subscriber without a live sibling masking a dead one.
 It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
-`logRotations`, `rotationGaps`, `bytesBehindTail`), so a subscriber started
-by another process can be inspected without restarting it or finding where
-its stderr goes.
+`unknownVersionLines`, `logRotations`, `rotationGaps`, `bytesBehindTail`), so
+a subscriber started by another process can be inspected without restarting it
+or finding where its stderr goes.
 `statsWriteFailures` counts failed writes of this file itself (for example an
 unwritable run dir), also shown in `subscribe --diagnostics`: when it is above
 0, a stale `updated_at` means the subscriber cannot write its stats, not that
@@ -496,6 +500,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 |--------|-----------|---------|
 | `parseEvent` | `(line: string) => PlukEvent \| null` | Parse one JSONL log line into a `PlukEvent`, validating the envelope shape. Returns `null` for malformed JSON, non-objects, arrays, or objects missing a string `type`/`ts` and a `data` record of strings — anything a consumer that dereferences `event.data[...]` could not safely read. Use this to read pluk's JSONL logs instead of a blind `JSON.parse` cast. |
 | `createEvent` | `(session: string, pane: string, source: string, seq: number, type: PlukEventType, data: Record<string, string>) => PlukEvent` | Build a versioned `v: 1` event envelope in the [Event Schema](#event-schema) shape (timestamp and pid filled in). |
+| `EVENT_VERSION` | constant (`number`) | The envelope schema version `createEvent` stamps into `v` (currently `1`). Subscribers skip lines whose `v` is greater than this value; see [Schema version bumps](#schema-version-bumps) for the bump process. |
 | `PlukEvent` | type | The envelope interface: `v`, `ts`, `seq`, `pid`, `session`, `pane`, `source`, `type`, `data`. |
 | `PlukEventType` | type | Union of the event types listed under [Event Types](#event-types). |
 
@@ -540,7 +545,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `subscribe` | `(session: string, callback: (event: PlukEvent) => void, opts?: Omit<SubscriberOptions, 'session'>) => Subscriber` | Factory: constructs a `Subscriber`, registers the callback on its `event` event and starts the tail. |
 | `Subscriber` | class | `EventEmitter` tailing `logs/<session>.jsonl` with `tail -f` behavior, surviving the watcher's in-place log rotation. `new Subscriber(opts: SubscriberOptions)`; `start(): Promise<void>`; `stop()`; `stats(): SubscriberStats`; `reportError(err)` emits `error` only when someone listens (an unlistened `error` event would throw); the `logFile` getter exposes the tailed path. Events: `event` (`PlukEvent`), `error`. |
 | `SubscriberOptions` | type | Options for `Subscriber`/`subscribe`: see the table below. |
-| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`, `bytesBehindTail` (delivery lag in bytes: 0 when caught up, `null` before the tail has started or when the log cannot be stat'd). |
+| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `unknownVersionLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`, `bytesBehindTail` (delivery lag in bytes: 0 when caught up, `null` before the tail has started or when the log cannot be stat'd). |
 
 `SubscriberOptions` fields:
 
@@ -724,6 +729,15 @@ Every `data` value is a string (an empty string when the classifier could not ex
 `cli` names the CLI whose pattern set classified the line (present whenever a pattern set is loaded, which is always for bundled and `--patterns-dir` sets). `auto_approved` is `'false'` until an approval is auto-granted. `tool_call_started.input_preview` is the ANSI-stripped line truncated to 120 graphemes. `command_received` is reserved for `pluk send` telemetry and not currently emitted, so no live event carries its keys.
 
 `test/event-schema-docs.test.js` pins this table against the payloads `src/classifier.ts` actually emits, so a new event type or `data` key cannot ship without its payload being documented.
+
+### Schema version bumps
+
+The rules above keep version 1 additive forever. When a change cannot be made additively — a field is renamed, removed or re-typed, an event type is removed, or a `data` value stops being a string — the envelope version `v` increments, and the bump follows this process so consumers such as rationguard can depend on the envelope safely:
+
+1. **Criteria.** `v` increments only for a change that breaks the additive rules above. Anything that can ship additively — a new event type, a new `data` key, a new envelope field older readers can ignore — must ship within the current version. A release that needs `v: 2` answers "why is this not additive?" in its changelog fragment.
+2. **Notification.** The bump is announced before it takes effect: a `changed-` changelog fragment and a semver-major npm release (never a minor), plus a new `schema` event type — added under the additive rules — that the last `v: 1` release emits once at startup, whose `data` carries `from`, `to` and `effective` keys naming the release that will emit the new version, so running consumers see the transition on their own stream. This section is then updated with the new version's rules.
+3. **Overlap window.** The first release emitting the new version ships at least 30 days after the `schema`-announcing `v: 1` release, so operators running the previous version see the announcement. After it ships, `v: 1` lines keep flowing and stay readable: a newer `pluk subscribe` never refuses an older version, and logs written before the bump remain valid input.
+4. **Readers on unknown versions.** `pluk subscribe` (and the library `Subscriber`) skips a line whose `v` is a number greater than the version it understands, warns once on stderr, and counts the skipped lines in `unknownVersionLines` (shown by `--diagnostics` and the `stats/subscribe-<session>.json` snapshot). It does not exit: during the overlap window both versions flow in one log, so a newer `pluk watch` sharing the run dir must not stop delivery of the `v: 1` lines around it. A missing or non-numeric `v` is not a newer version and is judged by the envelope validation alone.
 
 ## Send Command
 

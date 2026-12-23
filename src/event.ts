@@ -32,7 +32,12 @@ type MissingEventTypes = Exclude<PlukEventType, (typeof PLUK_EVENT_TYPES)[number
 const _allEventTypesListed: MissingEventTypes extends never ? true : never = true;
 void _allEventTypesListed;
 
-const EVENT_VERSION = 1;
+/**
+ * Schema version stamped on every event this build emits. Readers use it to
+ * skip lines from a newer schema version they cannot safely interpret; see
+ * README "Schema version bumps" for the bump process.
+ */
+export const EVENT_VERSION = 1;
 
 export function createEvent(
   session: string,

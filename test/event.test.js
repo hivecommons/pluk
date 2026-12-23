@@ -1,7 +1,7 @@
 // Tests for src/event.ts — event creation and JSONL parsing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEvent, parseEvent } from '../dist/event.js';
+import { createEvent, parseEvent, EVENT_VERSION } from '../dist/event.js';
 
 test('createEvent populates envelope fields', () => {
   const e = createEvent('sess1', '%3', 'watch', 7, 'state_change', { from: 'idle', to: 'working' });
@@ -13,6 +13,14 @@ test('createEvent populates envelope fields', () => {
   assert.equal(e.type, 'state_change');
   assert.deepEqual(e.data, { from: 'idle', to: 'working' });
   assert.equal(e.pid, process.pid);
+});
+
+test('createEvent stamps the exported EVENT_VERSION', () => {
+  // Readers compare a line's `v` against this export to skip newer schema
+  // versions (README "Schema version bumps"), so the emitted version and
+  // the export must be the same number.
+  const e = createEvent('s', 'p', 'src', 0, 'error', {});
+  assert.equal(e.v, EVENT_VERSION);
 });
 
 test('createEvent timestamp is ISO-8601 truncated to milliseconds', () => {
