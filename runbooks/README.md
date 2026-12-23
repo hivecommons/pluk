@@ -5,7 +5,7 @@ Start here when something is wrong with a pluk release or a monitored session.
 | Symptom | Runbook |
 | --- | --- |
 | `auto-release.yml` failed to tag or dispatch, or a publish run failed in `verify-tag`, `publish`, `verify-registry`, or `release` | [publish-failure.md](publish-failure.md) |
-| A scheduled `release-train.yml` run opens or comments on a `Release train idle:` issue — no release since the latest `v*` tag while `changelog.d/` fragments accumulate on `main` | [publish-failure.md](publish-failure.md) (roll mechanics); the routine procedure is CONTRIBUTING.md's "Cutting a release" |
+| A scheduled `release-train.yml` run opens or comments on a `Release train idle:` issue — no release since the latest `v*` tag while `changelog.d/` fragments accumulate on `main` | [publish-failure.md](publish-failure.md) (roll mechanics); the routine procedure is the release roll in CONTRIBUTING.md's "Releases" section |
 | A published version is broken and must be withdrawn or superseded | [release-rollback.md](release-rollback.md) |
 | `pluk subscribe` / `pluk watch` goes quiet for a session that should be active | [session-monitoring-failure.md](session-monitoring-failure.md) |
 | `pluk attach` fails, or the session is not captured / the rationguard watcher is missing | [attach-failure.md](attach-failure.md) |
