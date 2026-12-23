@@ -277,3 +277,111 @@ test('subscribe() helper surfaces a start() rejection as an error event', async 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function versionedLine(v, type, data = {}) {
+  return JSON.stringify({
+    v, ts: new Date().toISOString(), seq: 0, pid: 1,
+    session: 's', pane: 'p', source: 't', type, data,
+  }) + '\n';
+}
+
+test('events from a newer schema version are skipped, counted and warned about once, without stopping v:1 delivery', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 's1.jsonl');
+  // The overlap window README "Schema version bumps" promises: v:1 and newer
+  // lines flow in one log, so the subscriber must keep delivering around
+  // the newer ones instead of exiting or stalling.
+  writeFileSync(log,
+    eventLine('state_change', { to: 'working' }) +
+    versionedLine(2, 'error', { line: 'from a newer pluk' }) +
+    versionedLine(2, 'error', { line: 'another' }) +
+    eventLine('rate_limit'));
+
+  const warned = [];
+  const orig = console.error;
+  console.error = (msg) => warned.push(String(msg));
+  const events = [];
+  const sub = new Subscriber({ session: 's1', runDir: dir, fromBeginning: true });
+  sub.on('event', e => events.push(e));
+  const done = sub.start();
+
+  try {
+    await waitFor(() => events.length >= 2);
+    assert.deepEqual(events.map(e => e.type), ['state_change', 'rate_limit']);
+    assert.equal(sub.stats().linesRead, 4);
+    assert.equal(sub.stats().unknownVersionLines, 2);
+    // Exactly one warning, on the first skipped line — the counter carries
+    // the rest, so a log that turns entirely into v:2 cannot spam stderr.
+    const schemaWarnings = warned.filter(l => l.includes('schema version'));
+    assert.equal(schemaWarnings.length, 1);
+    assert.ok(schemaWarnings[0].includes('v=2'), 'warning names the unread version');
+  } finally {
+    console.error = orig;
+    sub.stop();
+    await done;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a newer-version line whose bump breaks the v:1 envelope is counted as unknownVersionLines, not malformedLines', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 's1.jsonl');
+  // The bump criteria in README "Schema version bumps" include renaming
+  // `type`, re-typing `ts` and non-string `data` values: exactly the fields
+  // v:1 envelope validation checks. Such a line must be skipped as a newer
+  // version, not misreported as a corrupt log.
+  const renamed = JSON.stringify({ v: 2, ts: new Date().toISOString(), kind: 'error', data: {} }) + '\n';
+  const retyped = JSON.stringify({ v: 2, ts: Date.now(), type: 'error', data: { n: 1 } }) + '\n';
+  writeFileSync(log, renamed + retyped + eventLine('rate_limit'));
+
+  const events = [];
+  const sub = new Subscriber({ session: 's1', runDir: dir, fromBeginning: true });
+  sub.on('event', e => events.push(e));
+  const done = sub.start();
+
+  try {
+    await waitFor(() => events.length >= 1);
+    assert.deepEqual(events.map(e => e.type), ['rate_limit']);
+    assert.equal(sub.stats().unknownVersionLines, 2);
+    assert.equal(sub.stats().malformedLines, 0);
+  } finally {
+    sub.stop();
+    await done;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a missing or non-numeric v is judged by the envelope validation alone, not as a newer version', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 's1.jsonl');
+  // The version gate protects v:1 consumers from a newer version's renamed
+  // or re-typed fields; it does not police the envelope field itself, so
+  // hand-written logs without `v` keep flowing exactly as before.
+  const vless = JSON.stringify({
+    ts: new Date().toISOString(), seq: 0, pid: 1,
+    session: 's', pane: 'p', source: 't', type: 'error', data: { line: 'x' },
+  }) + '\n';
+  // A string `v`, even one that reads as a larger number, is non-numeric:
+  // it is delivered on its envelope, not skipped as a newer version.
+  const vString = JSON.stringify({
+    v: '2', ts: new Date().toISOString(), seq: 0, pid: 1,
+    session: 's', pane: 'p', source: 't', type: 'rate_limit', data: {},
+  }) + '\n';
+  writeFileSync(log, vless + vString);
+
+  const events = [];
+  const sub = new Subscriber({ session: 's1', runDir: dir, fromBeginning: true });
+  sub.on('event', e => events.push(e));
+  const done = sub.start();
+
+  try {
+    await waitFor(() => events.length >= 2);
+    assert.deepEqual(events.map(e => e.type), ['error', 'rate_limit']);
+    assert.equal(sub.stats().unknownVersionLines, 0);
+    assert.equal(sub.stats().malformedLines, 0);
+  } finally {
+    sub.stop();
+    await done;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
