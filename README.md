@@ -223,14 +223,14 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | 1 | Missing required positional: `attach`, `subscribe` or `send` without a session, `send` without text |
 | 1 | `attach`: an unsafe session name, a CLI or tmux startup failure, `--dir` that is not an existing directory, `--rationguard` with no runnable rationguard — or, once the watcher is running, the watcher's own exit code is forwarded |
 | 1 | `subscribe`: the log cannot be opened, a `--stall-after` breach, a rotation gap with `--exit-on-gap`, or a stdout write failure other than EPIPE |
-| 1 | `watch --capture`: sustained `tmux capture-pane` failure (60 consecutive failed polls or 60 s, whichever comes first) |
+| 1 | `watch --capture`: sustained capture failure on the session's host — `tmux capture-pane` or its control socket (60 consecutive failed polls or 60 s, whichever comes first) |
 | 1 | `sessions`: the run dir's `logs/` directory exists but cannot be read (table and `--json` alike) |
-| 1 | `send`: the tmux send failed |
+| 1 | `send`: the send failed (rejected by tmux or by the session's control socket) |
 | 1 | `clean`: at least one selected file could not be removed |
 | 1 | Any unexpected error caught at the top level (reported on stderr) |
 | 2 | Unknown, misspelled, or wrong-subcommand `--flag` |
 | 2 | A value flag with an empty or whitespace-only value (except `--run-dir=`), a bare value-taking flag without `=<value>`, or a boolean flag given a non-`true`/`false` value |
-| 2 | Invalid flag values: `--filter` with an unknown or empty event type, `--diagnostics` or `--stall-after` not a positive number of seconds, `--capture` not a positive integer of milliseconds, `--rebuttal` other than `log`\|`send`, `--command`/`--cli-args` with an unterminated quote, `clean --older-than` not a positive integer |
+| 2 | Invalid flag values: `--filter` with an unknown or empty event type, `--diagnostics` or `--stall-after` not a positive number of seconds, `--capture` not a positive integer of milliseconds, `--rebuttal` other than `log`\|`send`, `--command`/`--cli-args` with an unterminated quote, `--backend` other than `tmux`\|`libghostty` (or an invalid `PLUK_SESSION_BACKEND`), `clean --older-than` not a positive integer |
 | 2 | `clean` with neither `--older-than` nor a positive integer `PLUK_LOG_RETENTION_DAYS` |
 
 ### Attach Flags
@@ -258,7 +258,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `watch` | `--cli=claude` | CLI whose patterns classify the output; if no pattern set exists for the name (and none in `--patterns-dir`), pluk warns once on stderr and emits only `raw_output` (exit 0). `pluk patterns --cli=<name>` reports `no pattern set for <name>` and lists the available names |
 | `watch` | `--filter=type1,type2` | Emit only the listed event types (also accepted by `subscribe`); unknown or empty entries exit 2 |
 | `watch` | `--include-raw` | Also emit `raw_output` events |
-| `watch` | `--capture[=ms]` | Instead of reading stdin, poll `tmux capture-pane` (or the session's control socket) and classify each whole rendered frame; useful for TUIs whose pipe-pane stream has no line feeds. Interval in milliseconds (positive integer), default `1000`. With `--include-raw`, `raw_output` `data.line` is a whole ANSI-stripped screen. Exits 1 with a stderr error after 60 consecutive failed polls or 60 s of continuous `tmux capture-pane` failure |
+| `watch` | `--capture[=ms]` | Instead of reading stdin, poll `tmux capture-pane` (or the session's control socket) and classify each whole rendered frame; useful for TUIs whose pipe-pane stream has no line feeds. Interval in milliseconds (positive integer), default `1000`. With `--include-raw`, `raw_output` `data.line` is a whole ANSI-stripped screen. Exits 1 with a stderr error after 60 consecutive failed polls or 60 s of continuous capture failure |
 | `watch` | `--pane=<target>` | tmux pane to poll in `--capture` mode (defaults to the session name); emitted events carry it in their `pane` field |
 | `watch` | `--patterns-dir=<dir>` | Load pattern files from this directory; a missing or unreadable `<cli>.patterns` is reported once on stderr and the bundled set is used |
 | `patterns` | `--patterns-dir=<dir>` | Show the patterns loaded from this directory (same lookup and stderr warning as `watch`) |

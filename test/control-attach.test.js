@@ -47,6 +47,11 @@ async function host(t, onRequest) {
 
 const until = async check => { while (!check()) await new Promise(resolve => setTimeout(resolve, 5)); };
 
+// The test runner itself keeps signal listeners; the assertion is that
+// attachTerminal's are gone, not that none exist.
+const signalBaseline =
+  process.listenerCount('SIGTERM') + process.listenerCount('SIGHUP') + process.listenerCount('SIGINT');
+
 test('C-b d detaches, C-b C-b types one C-b, and other prefixes pass through', () => {
   const filter = new DetachFilter();
   assert.deepEqual(filter.feed('ab\x02'), { text: 'ab', detach: false });
@@ -82,6 +87,10 @@ test('attach mirrors the screen, forwards typing and resizes, and restores on de
   assert.deepEqual(tty.raw, [true, false]);
   assert.ok(tty.text.endsWith('\x1b[?1049l'), 'leaves the alternate screen last');
   assert.equal(tty.listenerCount('data') + tty.listenerCount('resize'), 0);
+  assert.equal(
+    process.listenerCount('SIGTERM') + process.listenerCount('SIGHUP') + process.listenerCount('SIGINT'),
+    signalBaseline,
+    'the signal handlers registered while attached are removed on close');
 });
 
 test('attach reports the session ending, and a signal detaches', async t => {
@@ -102,9 +111,13 @@ test('attach reports the session ending, and a signal detaches', async t => {
 test('attach failures leave the terminal alone and say why', async t => {
   const refusing = await host(t, (_, socket) => socket.write('{"ok":false,"error":"no terminal state"}\n'));
   const closing = await host(t, (_, socket) => socket.end());
+  const garbage = await host(t, (_, socket) => socket.write('not json\n'));
   const tty = new Terminal();
   await assert.rejects(attachTerminal(refusing.path, tty, tty), /cannot attach: no terminal state/);
   await assert.rejects(attachTerminal(closing.path, tty, tty), /the session closed the connection/);
+  // A garbage header line is rejected like any other failure, not crashed on
+  // inside the data handler.
+  await assert.rejects(attachTerminal(garbage.path, tty, tty), /cannot attach: the session sent a malformed reply/);
   await assert.rejects(attachTerminal('/tmp/pluk-no-such.sock', tty, tty), { code: 'ENOENT' });
   assert.deepEqual([tty.raw, tty.text], [[], '']);
   await assert.rejects(attachTerminal(refusing.path, { isTTY: false }, tty), /not a terminal/);

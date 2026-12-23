@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { controlCall, controlCapture, controlHasSession, controlNewSession, controlSessions, controlSessionsNotEnded } from '../dist/control.js';
+import { controlBackend, controlCall, controlCapture, controlHasSession, controlNewSession, controlSessions, controlSessionsNotEnded } from '../dist/control.js';
 import { discoverSessions, watch } from '../dist/index.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
@@ -130,6 +130,16 @@ test('when hosts cannot be asked at all, sessions falls back to tmux and clean k
   } finally {
     process.execPath = execPath;
   }
+});
+
+test('controlBackend reports undefined when the session cannot be asked', async () => {
+  const dir = runDir();
+  await cannedHost(dir, 'garbled', 'not json\n');
+  assert.equal(controlBackend('here', dir), undefined, 'no socket at all');
+  assert.equal(controlBackend('garbled', dir), undefined, 'a host that gives no usable answer');
+  const dir2 = runDir();
+  await cannedHost(dir2, 'named', '{"ok":true,"exited":false,"backend":"libghostty"}\n');
+  assert.equal(controlBackend('named', dir2), 'libghostty');
 });
 
 test('host errors are passed on, with a fallback when there is no text', async () => {
