@@ -268,7 +268,7 @@ It writes one JSON line per period, plus a final one on exit, to **stderr** —
 stdout stays pure event JSONL:
 
 ```json
-{"pluk_diagnostics":1,"command":"watch","pid":4213,"ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4,"patternMatches":{"IDLE_PATTERN":8,"WORKING_PATTERNS":22,"RATE_LIMIT_PATTERN":0,"LOGIN_PATTERN":0,"TRUST_DIALOG_PATTERN":0,"BYPASS_PATTERN":0,"TOOL_START_PATTERN":0,"TOOL_END_PATTERN":0,"ERROR_PATTERN":1,"MODEL_PATTERN":0,"SESSION_END_PATTERN":0},"classifierMisses":780}
+{"pluk_diagnostics":1,"command":"watch","pid":4213,"ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4,"patternMatches":{"IDLE_PATTERN":8,"WORKING_PATTERNS":22,"RATE_LIMIT_PATTERN":0,"LOGIN_PATTERN":0,"TRUST_DIALOG_PATTERN":0,"BYPASS_PATTERN":0,"TOOL_START_PATTERN":0,"TOOL_END_PATTERN":0,"ERROR_PATTERN":1,"MODEL_PATTERN":0,"SESSION_END_PATTERN":0},"classifierMisses":780,"statsWriteFailures":0,"diagnosticsWriteFailures":0}
 ```
 
 Only fixed counter categories are reported — never the session name, raw
@@ -294,8 +294,17 @@ not yet read, sampled when the line is written. It is 0 when caught up and
 that stays above 0 while the log grows means the subscriber is alive but
 draining slower than the writer, so events are delivered late while every
 other counter stays healthy.
+Both commands also count `diagnosticsWriteFailures`, failed writes of the
+process's stderr itself, in every `--diagnostics` line (and in every watch,
+subscribe and classify stats snapshot below): above 0, the reader of pluk's
+stderr — the wrapper, service manager or log shipper that spawned it — went
+away, so the health lines and warnings are being lost while the process keeps
+running (stdout events are unaffected); restart whatever reads stderr (#649).
 The same counters are available programmatically via `watch(...).stats()` and
-`Subscriber#stats()`. Library callers of `startDiagnostics` that pass a finite
+`Subscriber#stats()` — except `diagnosticsWriteFailures` and
+`statsWriteFailures`, which the CLI tracks itself and reports only in its
+`--diagnostics` lines and stats snapshots, so they are absent from the
+library `stats()` results. Library callers of `startDiagnostics` that pass a finite
 period above 2147483.647 seconds (about 24.9 days) have it capped at that value
 to stay within Node's timer limit; the CLI rejects out-of-range values as
 described above.
@@ -319,6 +328,10 @@ publisher and exits 1).
 `statsWriteFailures` counts failed writes of this file itself (for example an
 unwritable run dir), also shown in `watch --diagnostics`: when it is above 0, a
 stale `updated_at` means the watcher cannot write, not that it died.
+`diagnosticsWriteFailures` counts failed writes of the process's stderr (the
+reader of pluk's stderr went away), also shown in `watch --diagnostics`: when
+it is above 0, the health lines and warnings themselves are being lost while
+the watcher keeps classifying — restart whatever reads stderr.
 The pattern keys are the fixed keys in the
 [pattern file format](#pattern-file-format), including `WORKING_PATTERNS`.
 Matches count detector hits before event filtering and debounce, so repeated
@@ -341,9 +354,13 @@ while the pipe still exits 0. It deliberately does not write the shared
 `stats/watch.json`: that file is the freshness fallback for session'd
 watchers, and a session-less writer would mask a dead watcher there. The
 session-less pipe has no log file, so its snapshot carries no
-`logRotations` / `logRotationFailures`. Its `--diagnostics` health lines
-likewise label themselves `command: "classify"`, never `"watch"`, so a
-redirected stderr stream never attributes the pipe's health to a watcher.
+`logRotations` / `logRotationFailures`. `diagnosticsWriteFailures` in this
+snapshot marks the opposite loss: the reader of the pipe's own stderr went
+away, so those warnings and `--diagnostics` lines are lost while the pipe
+keeps classifying — restart whatever reads its stderr. Its `--diagnostics`
+health lines likewise label themselves `command: "classify"`, never
+`"watch"`, so a redirected stderr stream never attributes the pipe's health
+to a watcher.
 
 `pluk subscribe <session>` likewise publishes `<run-dir>/stats/subscribe.json`
 initially, every 30 seconds, and on exit, without requiring `--diagnostics`.
@@ -361,6 +378,10 @@ its stderr goes.
 unwritable run dir), also shown in `subscribe --diagnostics`: when it is above
 0, a stale `updated_at` means the subscriber cannot write its stats, not that
 it is stuck.
+`diagnosticsWriteFailures` counts failed writes of the process's stderr (the
+reader of pluk's stderr went away), also shown in `subscribe --diagnostics`:
+when it is above 0, health lines and warnings are being lost while the
+subscriber keeps tailing — restart whatever reads stderr.
 
 The shared tmux send seam publishes `<run-dir>/stats/send.json` after each
 send-keys attempt, including attach's CLI launch. `tmuxSendFailures` counts
