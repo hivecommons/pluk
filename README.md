@@ -64,7 +64,7 @@ pluk attach my-agent --cli=goose
 
 > **Note:** When attaching to an existing session with `--dangerous`, the CLI may not have permission-skip enabled (the flag only applies when creating a new session). pluk will print a warning with the command to restart the CLI with the right flag. Likewise, `--command`, `--cli-args` and `--dir` only apply when creating a new session; pluk warns when they are passed to an existing one.
 
-By default, pluk attaches to the tmux session. Without `--rationguard`, it attaches in the current terminal. With `--rationguard` on macOS (iTerm2 / Terminal.app), it opens a new terminal window; elsewhere it prints a `tmux attach -t <session>` hint, since rationguard runs in the foreground. Use `--no-open` to suppress this: without `--rationguard` the session is left detached and the attach hint is printed instead; with `--rationguard` it suppresses the new window (macOS) or the hint (elsewhere).
+By default, pluk attaches to the tmux session. Without `--rationguard`, it attaches in the current terminal. With `--rationguard` on macOS (iTerm2 / Terminal.app), it opens a new terminal window; elsewhere it prints a reattach hint — `tmux attach -t <session>`, or `pluk open <session> --run-dir=<path>` for a [session without tmux](#sessions-without-tmux) — since rationguard runs in the foreground. Use `--no-open` to suppress this: without `--rationguard` the session is left detached and the attach hint is printed instead; with `--rationguard` it suppresses the new window (macOS) or the hint (elsewhere).
 
 ## Sessions Without tmux
 
@@ -81,6 +81,10 @@ The other commands need no backend flag. A session is reachable when its host se
 
 `subscribe`, the event log and rationguard detection work the same on both. `--rebuttal=send` needs a rationguard release that bundles a pluk with this feature: rationguard sends with its own bundled `pluk-send`, and an older one only knows tmux and prints `Rebuttal delivery failed`. Differences: `--pane` is a tmux target and has no meaning here, and detaching is always `C-b d` whatever your tmux prefix is.
 
+### The control-socket protocol is a compatibility surface
+
+The protocol a session host speaks on its socket — newline-delimited JSON with one request per line (`info`, `type`, `keys`, `capture`, `pipe`, `attach`, `resize`) and one reply object back, plus the socket's path (`<run-dir>/sessions/<session>.sock`) and ownership rules (the invoking user's, or it is ignored) — follows the same additive-only discipline as the [event schema](#event-schema): new operations and reply fields may be added, and existing ones are not removed or reinterpreted, so a host implemented against an older pluk keeps working. The per-backend behavior of `attach`, `send`, `open`, `sessions` and `watch --capture` (which host is used, when one wins over the other, what a dead socket reads as) is part of that surface too. Crux documents the host's side in its `docs/session-control.md`.
+
 ## See What's Running
 
 ```bash
@@ -95,6 +99,8 @@ goose-exp        goose     idle      ○     3m ago        156     dead        0
 quiet            claude    no events ○     unknown       0       dead        0
 cap1             claude    no events ●     8s ago        0       capture     0
 ```
+
+The `TMUX` column (`●` alive, `○` gone) shows whether the session is alive on its host, whether that is a tmux server or a [control socket](#sessions-without-tmux); the text output does not say which, but `pluk sessions --json` does, in each row's `backend` field (`tmux`, `libghostty`, or `unknown` when a live socket did not name itself).
 
 A row with state `no events` is a session whose log exists but has produced no
 parseable event yet (a quiet session, or a capture that never started) — it is
@@ -175,7 +181,7 @@ tmux attach -t my-agent
 | `PLUK_LOG_KEEP_LINES` | `5000` | Positive integer; keep up to this many trailing lines across rotation, within the `PLUK_LOG_MAX_BYTES` cap |
 | `PLUK_LOG_RETENTION_DAYS` | *(unset)* | Positive integer; default retention age in days for `pluk clean`, which prunes the event log and per-session stats snapshot of a session that no longer exists (in tmux or behind a control socket) once the file's mtime is at least this old. Unset or invalid keeps retention off (`pluk clean` then requires `--older-than`) |
 | `PLUK_RATIONGUARD_BIN` | *(unset)* | Rationguard command for `pluk attach --rationguard` when it is not on `PATH`; same as `--rationguard-bin` |
-| `PLUK_SESSION_BACKEND` | `tmux` | What hosts the sessions `pluk attach` creates: `tmux` or `libghostty`; same as `--backend` |
+| `PLUK_SESSION_BACKEND` | `tmux` | What hosts the sessions `pluk attach` creates: `tmux` or `libghostty`; same as `--backend`, and an invalid value exits 2 the same way |
 | `PLUK_CRUX_SESSION_BIN` | `crux-session` on `PATH` | The `crux-session` executable that `--backend=libghostty` starts |
 | `NO_COLOR` | *(unset)* | When set, `pluk --help`, `pluk sessions`, `pluk patterns` and all stderr diagnostics are written without ANSI colour codes even on a TTY (colour is already off when the stream is not a TTY) |
 
@@ -630,8 +636,9 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `input` | `Readable` | `process.stdin` | Stream mode: the input to classify |
 | `filter` | `PlukEventType[]` | — | Emit only these event types |
 | `includeRaw` | boolean | `false` | Also emit a `raw_output` event per line (stream) or per changed ANSI-stripped frame (capture) |
-| `mode` | `'stream' \| 'capture'` | `'stream'` | `capture` polls `tmux capture-pane -p` on an interval and classifies whole frames |
-| `pane` | string | session name | Capture mode: tmux pane target |
+| `mode` | `'stream' \| 'capture'` | `'stream'` | `capture` polls the session's rendered screen on an interval and classifies whole frames |
+| `pane` | string | session name | Capture mode: tmux pane target (tmux sessions only; a session behind a control socket has no pane) |
+| `runDir` | string | run-dir resolution | Capture mode: root holding the session's `sessions/<session>.sock` control socket |
 | `captureIntervalMs` | number | `1000` | Capture mode: poll interval in milliseconds |
 | `captureFailureExitCount` | number | `CAPTURE_FAILURE_EXIT_COUNT` | Capture mode: consecutive failed polls that end the watcher |
 | `captureFailureExitMs` | number | `CAPTURE_FAILURE_EXIT_MS` | Capture mode: continuous failure duration in milliseconds that ends the watcher |
@@ -647,15 +654,15 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 |--------|-----------|---------|
 | `discoverSessions` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionInfo[]` | List the sessions that have logs under a run dir, plus capture-mode sessions known only from their `stats/watch-<session>.json` snapshot. |
 | `discoverSessionsWithStatus` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionDiscovery` | The same list plus the status of the reads behind it, so "nothing is monitored" can be told from "the run dir cannot be read". |
-| `SessionInfo` | type | One row: `session`, `cli`, `state`, `lastActivity`, `lastActivityAgo`, `eventCount`, `logFile`, `tmuxAlive`, `panePiped` (a pipe-pane is open), `monitoring` (`'ok'`, `'capture'`, `'no-pipe'`, `'stale'`, `'dead'`), `rationguardWatchers` (count of this user's rationguard watchers for the session, or `null` when pgrep could not answer). |
+| `SessionInfo` | type | One row: `session`, `cli`, `state`, `lastActivity`, `lastActivityAgo`, `eventCount`, `logFile`, `tmuxAlive`, `panePiped` (a pipe-pane is open), `monitoring` (`'ok'`, `'capture'`, `'no-pipe'`, `'stale'`, `'dead'`), `backend` (`'tmux'`, the backend a live control socket reports such as `'libghostty'`, or `'unknown'`; absent when the session is not alive), `rationguardWatchers` (count of this user's rationguard watchers for the session, or `null` when pgrep could not answer). |
 | `SessionDiscovery` | type | `sessions: SessionInfo[]`, `logsDir`, and optional `logsDirError` (the logs dir exists but could not be read) and `tmuxError` (`tmux list-sessions` failed, so every session reads as not tmux-alive). |
-| `DiscoverSessionsOptions` | type | `activeOnly?: boolean` — list only sessions whose tmux session still exists. |
+| `DiscoverSessionsOptions` | type | `activeOnly?: boolean` — list only sessions still alive on their host (a tmux server or a control socket). |
 
 #### Retention
 
 | Export | Signature | Purpose |
 |--------|-----------|---------|
-| `pruneEndedSessionLogs` | `(opts: PruneOptions) => PruneResult` | The library counterpart of `pluk clean`: removes `logs/<session>.jsonl` and the per-session `stats/watch-<session>.json` / `stats/subscribe-<session>.json` snapshots of ended sessions whose mtime is past the retention window. A live tmux session's files are never touched, however old. |
+| `pruneEndedSessionLogs` | `(opts: PruneOptions) => PruneResult` | The library counterpart of `pluk clean`: removes `logs/<session>.jsonl` and the per-session `stats/watch-<session>.json` / `stats/subscribe-<session>.json` snapshots of ended sessions whose mtime is past the retention window. A live session's files are never touched, however old — liveness asks tmux and the run dir's control sockets. |
 | `logRetentionDays` | `() => number \| undefined` | The `PLUK_LOG_RETENTION_DAYS` default retention age: a positive integer, or `undefined` when unset or invalid (retention off). |
 | `PruneOptions` | type | Options for `pruneEndedSessionLogs`: see the table below. |
 | `PruneResult` | type | `runDir`, `olderThanDays`, `dryRun`, `pruned: string[]` (files removed — on a dry run, the ones a real run would remove), `kept: number`, `failures: PruneFailure[]`. |
@@ -668,23 +675,23 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `olderThanDays` | number | — (required) | Remove an ended session's file when its mtime is at least this many days old |
 | `runDir` | string | run-dir resolution | Root holding `logs/` and `stats/` |
 | `dryRun` | boolean | `false` | Report what a real run would remove, without removing anything |
-| `aliveSessions` | `ReadonlySet<string>` | live tmux `list-sessions` | Sessions considered alive |
+| `aliveSessions` | `ReadonlySet<string>` | live tmux `list-sessions` plus not-ended control sockets | Sessions considered alive |
 | `beforeUnlink` | `(file: string) => void` | — | Test seam: runs immediately before each removal |
 
 #### attach and send
 
 | Export | Signature | Purpose |
 |--------|-----------|---------|
-| `attach` | `(opts: AttachOptions) => void` | One-command setup: tmux session + CLI + pluk pipe-pane + optional rationguard watcher. See the example above. |
+| `attach` | `(opts: AttachOptions) => void` | One-command setup: session on tmux (default) or a control-socket backend + CLI + pluk pipe-pane + optional rationguard watcher. See the example above. |
 | `AttachOptions` | type | Options for `attach`: see the table below. |
-| `send` | `(opts: SendOptions) => void` | Inject text into a running tmux session (what `pluk send` and rationguard rebuttals use). |
+| `send` | `(opts: SendOptions) => void` | Inject text into a running session, on tmux or behind a control socket (what `pluk send` and rationguard rebuttals use). |
 | `SendOptions` | type | Options for `send`: see the table below. |
 
 `AttachOptions` fields:
 
 | Field | Type | Default | Purpose |
 |-------|------|---------|---------|
-| `session` | string | — (required) | tmux session name to create |
+| `session` | string | — (required) | Session name to create |
 | `cli` | string | `'claude'` | Which CLI to launch (one of the [Supported CLIs](#supported-clis)) |
 | `cliCommand` | string | the CLI's launch command | Override the command entirely |
 | `cliArgs` | string | — | Extra arguments appended to the launch command |
@@ -696,17 +703,18 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `noRaw` | boolean | `false` | Do not include raw output events |
 | `workDir` | string | current directory | Working directory the session starts in |
 | `noOpen` | boolean | `false` | Do not open a terminal window for the session |
+| `backend` | string | `'tmux'` (or `PLUK_SESSION_BACKEND`) | What hosts a new session: `'tmux'` or `'libghostty'` (see [Sessions without tmux](#sessions-without-tmux)); an existing session keeps its host |
 | `verbose` | boolean | `false` | Progress lines on stderr |
 
 `SendOptions` fields:
 
 | Field | Type | Default | Purpose |
 |-------|------|---------|---------|
-| `session` | string | — (required) | tmux session to send to |
+| `session` | string | — (required) | Session to send to (a live control socket wins over a tmux session of the same name) |
 | `text` | string | — (required) | Text to send; when neither `literal` nor `enter` is set, tmux key-name lookup applies (so `'C-c'` sends the key) |
 | `enter` | boolean | `false` | Press Enter after the text (a separate keypress, always interpreted as the key) |
 | `literal` | boolean | `false` | Send the text literally (`-l`) |
-| `runDir` | string | run-dir resolution | Root for the `stats/send.json` snapshot |
+| `runDir` | string | run-dir resolution | Root holding the session's control socket and the `stats/send.json` snapshot |
 
 #### Diagnostics
 

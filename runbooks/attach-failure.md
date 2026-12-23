@@ -41,7 +41,11 @@ with no excuse detection and no rebuttals.
    tmux show-options -t "=<session>:" ; tmux list-panes -t "=<session>:" -F '#{pane_pipe}'
    ls -l "<run-dir>/logs/<session>.jsonl"
    ```
-   `pane_pipe` is `1` when the pipe-pane is active.
+   `pane_pipe` is `1` when the pipe-pane is active. These two tmux checks apply
+   to a session on the tmux server; a session [without
+   tmux](../README.md#sessions-without-tmux) has no pane — its pipe state is
+   the `panePiped` field of its row in `pluk sessions --json`, reported by its
+   control socket.
 4. With `--rationguard`, is exactly one watcher running for this session?
    `pluk sessions` shows the count in its `RATIONGUARD` column
    (`rationguardWatchers` in `--json`); it should be `1`. To list the processes:

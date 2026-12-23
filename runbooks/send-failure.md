@@ -69,8 +69,10 @@ counters above, never by `pid`.
 1. Read the exit code and stderr.
    - Exit 1 with `session name is required` or `text is required`: fix the
      arguments (`pluk send <session> --text="..."`).
-   - Exit 1 with `failed to send to session "<name>": ...`: tmux rejected the
-     send; the message carries tmux's own error.
+   - Exit 1 with `failed to send to session "<name>": ...`: the session's host
+     rejected the send — tmux's own error for a tmux session, or the control
+     socket's for a session [without
+     tmux](../README.md#sessions-without-tmux).
 2. Does the session exist under that exact name? pluk matches names exactly
    (`=<name>:`), so a prefix or a different case does not match.
    ```sh

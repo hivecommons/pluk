@@ -13,6 +13,11 @@ Logs use JSONL: one JSON record per line.
 - Built-in pattern sets for Claude, Copilot, Gemini, Goose, Codex, Aider, Oh My Pi (`omp`), and IBM Bob (`bob`).
 - Rationguard integration through `pluk attach --rationguard` and stable event
   fields consumed by companion tools.
+- A second session backend: sessions hosted by Crux's `crux-session`
+  (libghostty) are driven through `<run-dir>/sessions/<session>.sock` by
+  `attach --backend=libghostty`, `send`, `sessions`, `clean`, `watch
+  --capture` and the new `pluk open`, with tmux remaining the default
+  (#642, direction ruled in #656).
 - A versioned JSONL event envelope (`v: 1`) with documented compatibility
   rules in the README's [Event Schema](README.md#event-schema) section, and a
   documented version-bump process (README,
@@ -30,6 +35,12 @@ Logs use JSONL: one JSON record per line.
 2. **Operational hardening:** continue replacing tmux/terminal edge cases with
    explicit diagnostics, non-zero exits for operator errors, and isolated tests
    that do not depend on a real agent or external service.
+3. **Backend abstraction:** keep the session-backend seam — the
+   control-socket protocol in `src/control-protocol.ts` plus the per-backend
+   behavior of `attach`, `send`, `sessions` and `watch --capture` — a
+   documented compatibility surface with the same additive-only discipline as
+   the event schema, so a host that implements it (as Crux's libghostty
+   backend does) can be driven without touching pluk.
 
 ## Implementation
 
@@ -46,9 +57,22 @@ consumer bumps its dependency and releases again. The README's
 [Consumer Integration](README.md#consumer-integration) section states the
 modes and the support policy in full.
 
+The backend seam is part of that compatibility surface: the control-socket
+protocol (request and reply shapes, the `info`/`type`/`keys`/`capture`/`pipe`/
+`attach`/`resize` operations, and the socket's path and ownership rules) and
+the per-backend behavior of `attach`, `send`, `sessions` and `watch
+--capture` follow the same additive-only discipline as the event schema —
+new operations and reply fields may be added, existing ones are not removed
+or reinterpreted. A host that serves `<run-dir>/sessions/<session>.sock`
+per this contract (as Crux's libghostty backend does, via `crux-session`)
+can be driven by pluk without changes on pluk's side.
+
 ## Non-goals for now
 
 - A hosted event service or centralized session registry.
-- Shells or terminal multiplexers beyond tmux until there is clear demand.
+- Session hosts beyond tmux and the control-socket protocol. The libghostty
+  backend is in scope since Crux ships its side of the protocol (#656); a
+  further host is added only when a consumer implements and ships its side,
+  not speculatively.
 - Agent-control policy decisions; pluk should publish and deliver events, while
   consumers decide how to react.
