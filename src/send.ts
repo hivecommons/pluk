@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { ControlRequest } from './control-protocol.js';
 import { log } from './diagnostics.js';
 import { writeLocalStats } from './local-stats.js';
+import { controlCall, controlHasSession } from './control.js';
 import { resolveRunDir } from './run-dir.js';
 import { acquireStatsLock } from './stats-lock.js';
 import { exactTarget, tmuxSendKeys } from './tmux.js';
@@ -11,7 +13,7 @@ export interface SendOptions {
   text: string;
   enter?: boolean;
   literal?: boolean;
-  /** Run dir for the `stats/send.json` snapshot; resolved as `--run-dir` > `PLUK_RUN_DIR` > default. */
+  /** Run dir holding the session's control socket and `stats/send.json`; resolved as `--run-dir` > `PLUK_RUN_DIR` > default. */
   runDir?: string;
 }
 
@@ -164,7 +166,21 @@ export function runWithSendStats(
   }
 }
 
+/** The same send as {@link buildSendCommands}, for a session behind a control socket. */
+export function sendControl(opts: SendOptions): void {
+  const { session, text, enter = false, literal = false, runDir } = opts;
+  const requests: ControlRequest[] = [literal || enter ? { op: 'type', text } : { op: 'keys', keys: [text] }];
+  if (enter) requests.push({ op: 'keys', keys: ['Enter'] });
+  for (const request of requests) {
+    runWithSendStats(['send-keys'], () => { controlCall(session, request, runDir); }, runDir);
+  }
+}
+
 export function send(opts: SendOptions): void {
+  if (controlHasSession(opts.session, opts.runDir)) {
+    sendControl(opts);
+    return;
+  }
   // execFileSync passes argv directly — no shell, so no escaping and no
   // corruption of characters like `!`, `$`, backslash, or quotes, and a
   // session name with spaces or metacharacters cannot break the command.

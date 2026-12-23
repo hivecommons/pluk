@@ -5,7 +5,8 @@ import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSe
 import { log as diagnosticLog } from './diagnostics.js';
 import { readLocalStatsUpdatedAt } from './local-stats.js';
 import { assertPipePaneCommandFits, exactTarget, tmuxAttach, tmuxHasSession, tmuxNewSession, tmuxPanePipeActive, tmuxPipePane, tmuxRunInherited } from './tmux.js';
-import { runWithSendStats } from './send.js';
+import { controlAttach, controlBackend, controlCall, controlClearStaleSocket, controlHasSession, controlNewSession } from './control.js';
+import { runWithSendStats, sendControl } from './send.js';
 import { plukPackageSpec } from './version.js';
 
 // Re-exported for existing consumers; the validator lives with the other
@@ -34,6 +35,18 @@ export interface AttachOptions {
    * status; the default keeps the interactive behavior.
    */
   requireCapture?: boolean;
+  /** What hosts a new session: `tmux` (default) or `libghostty`. Falls back to `PLUK_SESSION_BACKEND`. An existing session keeps its host. */
+  backend?: string;
+}
+
+export const SESSION_BACKENDS = ['tmux', 'libghostty'] as const;
+
+function resolveBackend(option?: string): string {
+  const backend = option || process.env['PLUK_SESSION_BACKEND']?.trim() || 'tmux';
+  if (!(SESSION_BACKENDS as readonly string[]).includes(backend)) {
+    throw new Error(`unknown session backend "${backend}" (want ${SESSION_BACKENDS.join(' or ')})`);
+  }
+  return backend;
 }
 
 export function shellQuote(value: string): string {
@@ -299,10 +312,8 @@ function resolveTmuxPath(): string {
   return findExecutable(['tmux']) || 'tmux';
 }
 
-function openTmuxInNewWindow(session: string): void {
+function openInNewWindow(session: string, hostLabel: string, attachCommand: string, hint: string): void {
   const terminal = detectTerminal();
-  const tmuxBin = resolveTmuxPath();
-  const attachCommand = `${shellQuote(tmuxBin)} attach -t ${shellQuote(exactTarget(session))}`;
 
   switch (terminal) {
     case 'iterm2':
@@ -312,7 +323,7 @@ function openTmuxInNewWindow(session: string): void {
           ['-e', `tell application "iTerm2" to create window with default profile command ${appleScriptString(attachCommand)}`],
           { stdio: 'ignore' },
         );
-        diagnosticLog('info', `Opened iTerm2 window attached to tmux session: ${session}`, '');
+        diagnosticLog('info', `Opened iTerm2 window attached to ${hostLabel} session: ${session}`, '');
         return;
       } catch {
         // fall through
@@ -326,7 +337,7 @@ function openTmuxInNewWindow(session: string): void {
           ['-e', `tell application "Terminal" to do script ${appleScriptString(attachCommand)}`],
           { stdio: 'ignore' },
         );
-        diagnosticLog('info', `Opened Terminal window attached to tmux session: ${session}`, '');
+        diagnosticLog('info', `Opened Terminal window attached to ${hostLabel} session: ${session}`, '');
         return;
       } catch {
         // fall through
@@ -334,7 +345,7 @@ function openTmuxInNewWindow(session: string): void {
       break;
   }
 
-  diagnosticLog('info', `To interact with the agent: tmux attach -t ${session}`, '');
+  diagnosticLog('info', `To interact with the agent: ${hint}`, '');
 }
 
 // mutation-shard-cut: mutation.yml splits this file into two Stryker shards after this line.
@@ -354,14 +365,14 @@ function sleepSync(ms: number): void {
  * reading it would let a live sibling mask a watcher that never started
  * (#630). Returns false on timeout; never throws.
  */
-function verifyCapture(session: string, runDir: string, since: number): boolean {
+function verifyCapture(session: string, runDir: string, since: number, isPiped: () => boolean): boolean {
   const deadline = Date.now() + VERIFY_TIMEOUT_MS;
   for (;;) {
     let piped = false;
     try {
-      piped = tmuxPanePipeActive(session);
+      piped = isPiped();
     } catch {
-      // tmux could not answer; treated as not verified
+      // the session host could not answer; treated as not verified
     }
     const updatedAt = readLocalStatsUpdatedAt('watch', runDir, session);
     if (piped && updatedAt !== null && updatedAt >= since) return true;
@@ -392,6 +403,7 @@ export function attach(opts: AttachOptions): void {
     }
     if (!isDir) throw new Error(`--dir is not a directory: ${opts.workDir}`);
   }
+  const backend = resolveBackend(opts.backend);
   const verbose = opts.verbose ?? false;
 
   const log = verbose
@@ -430,7 +442,20 @@ export function attach(opts: AttachOptions): void {
       env: process.env,
     })
     : '';
-  if (pipeCmd) assertPipePaneCommandFits(pipeCmd);
+
+  // A session on a control socket is found first, whichever backend a new one
+  // would get, so a repeat attach never creates a namesake on tmux.
+  const controlExists = controlHasSession(session, runDir);
+  const sessionExists = controlExists || tmuxHasSession(session);
+  const controlled = controlExists || (!sessionExists && backend !== 'tmux');
+  const hostLabel = controlled ? (controlExists ? (controlBackend(session, runDir) ?? 'unknown') : backend) : 'tmux';
+  if (sessionExists && !controlExists && backend !== 'tmux') {
+    diagnosticLog('warn', `--backend=${backend} was set but session already exists on tmux; it stays there.`);
+  }
+  const reattachHint = controlled
+    ? `pluk open ${session} ${shellQuote(`--run-dir=${runDir}`)}`
+    : `tmux attach -t ${session}`;
+  if (pipeCmd && !controlled) assertPipePaneCommandFits(pipeCmd);
 
   let wireStartedAt = 0;
   const wirePipePane = (): void => {
@@ -438,8 +463,12 @@ export function attach(opts: AttachOptions): void {
       wireStartedAt = Date.now();
       log(`pipe-pane command: ${pipeCmd}`);
       diagnosticLog('info', `Attaching pluk pipe-pane: ${cli}`, '');
-      log(`pipe-pane target: ${exactTarget(session)}`);
-      tmuxPipePane(session, pipeCmd);
+      if (controlled) {
+        controlCall(session, { op: 'pipe', command: pipeCmd }, runDir);
+      } else {
+        log(`pipe-pane target: ${exactTarget(session)}`);
+        tmuxPipePane(session, pipeCmd);
+      }
       log('pipe-pane attached successfully');
     } else {
       diagnosticLog('warn', 'pluk binary not found, skipping pipe-pane attachment');
@@ -447,8 +476,7 @@ export function attach(opts: AttachOptions): void {
     }
   };
 
-  const sessionExists = tmuxHasSession(session);
-  log(`tmux session "${session}" exists: ${sessionExists}`);
+  log(`${hostLabel} session "${session}" exists: ${sessionExists}`);
 
   if (!sessionExists) {
     let fullCmd = buildCliCommand(cliCmd, opts.cliArgs);
@@ -464,17 +492,28 @@ export function attach(opts: AttachOptions): void {
         diagnosticLog('warn', `--dangerous has no known auto-approve flag for cli=${cli}; starting without it`);
       }
     }
-    diagnosticLog('info', `Creating tmux session: ${session}`, '');
-    log(`execFile: tmux new-session -d -s ${shellQuote(session)} -c ${shellQuote(workDir)}`);
-    tmuxNewSession(session, workDir);
+    diagnosticLog('info', `Creating ${hostLabel} session: ${session}`, '');
+    if (controlled) {
+      // A socket left by a killed host reads as absent everywhere else, so it
+      // must not stop a new host of that name from binding its path.
+      controlClearStaleSocket(session, runDir);
+      controlNewSession(session, workDir, runDir, backend);
+    } else {
+      log(`execFile: tmux new-session -d -s ${shellQuote(session)} -c ${shellQuote(workDir)}`);
+      tmuxNewSession(session, workDir);
+    }
     wirePipePane();
 
     diagnosticLog('info', `Starting ${cli}: ${fullCmd}`, '');
-    const sendArgs = ['send-keys', '-t', exactTarget(session), '--', fullCmd, 'Enter'];
-    log(`execFile: tmux ${sendArgs.map(shellQuote).join(' ')}`);
-    runWithSendStats(sendArgs, tmuxRunInherited, runDir);
+    if (controlled) {
+      sendControl({ session, text: fullCmd, enter: true, runDir });
+    } else {
+      const sendArgs = ['send-keys', '-t', exactTarget(session), '--', fullCmd, 'Enter'];
+      log(`execFile: tmux ${sendArgs.map(shellQuote).join(' ')}`);
+      runWithSendStats(sendArgs, tmuxRunInherited, runDir);
+    }
   } else {
-    diagnosticLog('info', `Attaching to existing tmux session: ${session}`, '');
+    diagnosticLog('info', `Attaching to existing ${hostLabel} session: ${session}`, '');
     if (opts.dangerouslySkipPermissions) {
       const dangerFlag = resolveDangerousFlag(cli);
       const dangerEnv = resolveDangerousEnv(cli);
@@ -486,7 +525,10 @@ export function attach(opts: AttachOptions): void {
         }
         if (dangerEnv) restartCmd = `${dangerEnv} ${restartCmd}`;
         diagnosticLog('warn', `--dangerous was set but session already exists. The CLI may not have ${label} enabled.`);
-        diagnosticLog('info', `To restart with permissions skipped: pluk send ${session} C-c && tmux send-keys -t ${shellQuote(exactTarget(session))} -- ${shellQuote(restartCmd)} Enter`, '');
+        const restart = controlled
+          ? `pluk send ${session} C-c --run-dir=${shellQuote(runDir)} && pluk send ${session} --run-dir=${shellQuote(runDir)} --enter --text=${shellQuote(restartCmd)}`
+          : `pluk send ${session} C-c && tmux send-keys -t ${shellQuote(exactTarget(session))} -- ${shellQuote(restartCmd)} Enter`;
+        diagnosticLog('info', `To restart with permissions skipped: ${restart}`, '');
       }
     }
     if (opts.cliCommand !== undefined) {
@@ -504,9 +546,12 @@ export function attach(opts: AttachOptions): void {
   diagnosticLog('info', `Pluk logs: ${logFile}`, '');
 
   // Without a pipe command the missing-binary warning above already said capture is off.
-  const captureVerified = pipeCmd ? verifyCapture(session, runDir, wireStartedAt) : true;
+  const isPiped = controlled
+    ? (): boolean => controlCall(session, { op: 'info' }, runDir).piped === true
+    : (): boolean => tmuxPanePipeActive(session);
+  const captureVerified = pipeCmd ? verifyCapture(session, runDir, wireStartedAt, isPiped) : true;
   if (!captureVerified) {
-    diagnosticLog('warn', `capture for ${session} was not confirmed (pane_pipe is not 1 or stats/watch-${session}.json did not appear); the session may be unmonitored. See runbooks/attach-failure.md`);
+    diagnosticLog('warn', `capture for ${session} was not confirmed (the pane pipe is not open on its host or stats/watch-${session}.json did not appear); the session may be unmonitored. See runbooks/attach-failure.md`);
   }
   // A scripted caller (a hive agent wiring a monitored session) cannot read
   // the stderr warnings above, so --require-capture turns them into the
@@ -516,16 +561,18 @@ export function attach(opts: AttachOptions): void {
   // the tmux attach so a supervisor's terminal is not taken over first.
   if (opts.requireCapture && (!pipeCmd || !captureVerified)) {
     diagnosticLog('error', `--require-capture: ${pipeCmd
-      ? `capture for ${session} was not confirmed (pane_pipe is not 1 or stats/watch-${session}.json did not appear)`
+      ? `capture for ${session} was not confirmed (the pane pipe is not open on its host or stats/watch-${session}.json did not appear)`
       : 'no pluk binary was found, so the pipe-pane was not wired'}; the session is running unmonitored. See runbooks/attach-failure.md`);
     process.exit(1);
   }
 
   if (opts.rationguard) {
     if (!opts.noOpen) {
-      const tmuxBin = resolveTmuxPath();
-      log(`opening terminal window (tmux=${tmuxBin}, terminal=${detectTerminal()})`);
-      openTmuxInNewWindow(session);
+      const attachCommand = controlled
+        ? `${plukBin || 'pluk'} open ${session} ${shellQuote(`--run-dir=${runDir}`)}`
+        : `${shellQuote(resolveTmuxPath())} attach -t ${shellQuote(exactTarget(session))}`;
+      log(`opening terminal window (command=${attachCommand}, terminal=${detectTerminal()})`);
+      openInNewWindow(session, hostLabel, attachCommand, reattachHint);
     } else {
       log('skipping terminal window (--no-open)');
     }
@@ -599,6 +646,9 @@ export function attach(opts: AttachOptions): void {
     const child = spawn(cmd, args, {
       stdio: 'inherit',
       detached: false,
+      // Its rebuttals go through pluk-send, which finds a controlled session
+      // by run dir.
+      env: { ...process.env, PLUK_RUN_DIR: runDir },
     });
     watcher = child;
 
@@ -611,14 +661,15 @@ export function attach(opts: AttachOptions): void {
     });
   } else {
     if (!opts.noOpen) {
-      diagnosticLog('info', `\nAttaching to tmux session...`, '');
+      diagnosticLog('info', `\nAttaching to ${hostLabel} session...`, '');
       try {
-        tmuxAttach(session);
+        if (controlled) controlAttach(session, runDir);
+        else tmuxAttach(session);
       } catch {
-        diagnosticLog('info', `Session detached. To reattach: tmux attach -t ${session}`, '');
+        diagnosticLog('info', `Session detached. To reattach: ${reattachHint}`, '');
       }
     } else if (captureVerified) {
-      diagnosticLog('info', `\nSession ready. To interact: tmux attach -t ${session}`, '');
+      diagnosticLog('info', `\nSession ready. To interact: ${reattachHint}`, '');
       diagnosticLog('info', `To monitor: pluk subscribe ${session} --run-dir=${runDir}`, '');
     }
   }

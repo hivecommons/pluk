@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEvent, type PlukEvent } from './event.js';
+import { controlSessions } from './control.js';
+import type { ControlReply } from './control-protocol.js';
 import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { tmuxListSessionNames, tmuxPanePipeActive } from './tmux.js';
 import { LOCAL_STATS_INTERVAL_MS, readLocalStatsUpdatedAt } from './local-stats.js';
@@ -24,7 +26,10 @@ export interface SessionInfo {
   lastActivityAgo: string;
   eventCount: number;
   logFile: string;
+  /** Whether the session is running, on tmux or behind a control socket (the name predates the latter). */
   tmuxAlive: boolean;
+  /** What hosts the running session: `tmux`, or the backend its control socket reports (`libghostty`). Absent when it is not running. */
+  backend?: string;
   /** Whether a pipe-pane is open on the session (false when tmux is not alive or cannot answer). */
   panePiped: boolean;
   /**
@@ -128,15 +133,16 @@ export interface SessionDiscovery {
   logsDirError?: string;
   /**
    * `tmux list-sessions` failed (tmux missing or the server down), so every
-   * session reads as not tmux-alive. The session list itself is still valid.
+   * session without a live control socket reads as not alive. Not set when
+   * there is no such session. The session list itself is still valid.
    */
   tmuxError?: string;
 }
 
 export interface DiscoverSessionsOptions {
   /**
-   * `pluk sessions --active`: list only sessions whose tmux session still
-   * exists. Ended sessions' logs are skipped before their content is read,
+   * `pluk sessions --active`: list only sessions that are still running, on
+   * tmux or behind a control socket. Ended sessions' logs are skipped before their content is read,
    * so a run dir holding hundreds of stale capped logs costs one readdir
    * instead of a full-archive read.
    */
@@ -285,7 +291,21 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
     }
   }
 
-  const { sessions: tmuxSessions, error: tmuxError } = getTmuxSessions();
+  // Names a control socket may answer for: the log-derived ones, plus the
+  // capture-mode twins, whose watcher polls a socket session that has no log.
+  const names = [...new Set([...files.map(f => f.replace('.jsonl', '')), ...twinSessions])];
+  let controlled = new Map<string, ControlReply>();
+  try {
+    controlled = controlSessions(names, runDir);
+  } catch {
+    // The client process failed as a whole: fall back to what tmux knows.
+  }
+  // tmux being absent is no fault when nothing here needs it. The empty-fleet
+  // case still asks tmux (the first disjunct, not implied by the second when
+  // names is empty) so a broken tmux server is reported over "No active pluk
+  // sessions found." instead of silently reading as an empty fleet.
+  const needsTmux = controlled.size === 0 || controlled.size < names.length;
+  const { sessions: tmuxSessions, error: tmuxError } = needsTmux ? getTmuxSessions() : { sessions: new Set<string>(), error: undefined };
   const results: SessionInfo[] = [];
   // The shared snapshot is rewritten by every watcher in the run dir, so its
   // freshness only proves some watcher is alive; each row is judged on the
@@ -315,12 +335,14 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
   for (const file of files) {
     const session = sanitizeField(file.replace('.jsonl', ''));
     const filePath = join(logsDir, file);
+    const control = controlled.get(session);
+    const tmuxAlive = control !== undefined || tmuxSessions.has(session);
     // --active skips ended sessions before reading their logs; the name is
-    // derived from the filename, so tmux membership is known without I/O.
-    if (opts.activeOnly === true && !tmuxSessions.has(session)) continue;
+    // derived from the filename, so liveness is known without that I/O.
+    if (opts.activeOnly === true && !tmuxAlive) continue;
     const events = readLastEvents(filePath, MAX_TAIL_EVENTS);
-    const tmuxAlive = tmuxSessions.has(session);
-    const panePiped = tmuxAlive && isPanePiped(session);
+    const panePiped = control ? control.piped === true : tmuxAlive && isPanePiped(session);
+    const backend = control ? { backend: control.backend ?? 'unknown' } : tmuxAlive ? { backend: 'tmux' } : {};
     const monitoring = monitoringFor(session, tmuxAlive, panePiped);
 
     if (events.length === 0) {
@@ -336,6 +358,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
         eventCount: 0,
         logFile: filePath,
         tmuxAlive,
+        ...backend,
         panePiped,
         monitoring,
         rationguardWatchers: countRationguardWatchers(session),
@@ -369,6 +392,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
       eventCount: countEvents(filePath),
       logFile: filePath,
       tmuxAlive,
+      ...backend,
       panePiped,
       monitoring,
       rationguardWatchers: countRationguardWatchers(session),
@@ -385,11 +409,13 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
   const listed = new Set(results.map(r => r.session));
   for (const session of twinSessions) {
     if (listed.has(session)) continue;
-    // --active skips ended sessions here too; tmux membership is known
-    // without reading anything else.
-    if (opts.activeOnly === true && !tmuxSessions.has(session)) continue;
-    const tmuxAlive = tmuxSessions.has(session);
-    const panePiped = tmuxAlive && isPanePiped(session);
+    // --active skips ended sessions here too; socket and tmux membership are
+    // both known without reading anything else.
+    const control = controlled.get(session);
+    const tmuxAlive = control !== undefined || tmuxSessions.has(session);
+    if (opts.activeOnly === true && !tmuxAlive) continue;
+    const panePiped = control ? control.piped === true : tmuxAlive && isPanePiped(session);
+    const backend = control ? { backend: control.backend ?? 'unknown' } : tmuxAlive ? { backend: 'tmux' } : {};
     const updatedAt = ownWatchUpdatedAt(session);
     const lastActivity = updatedAt !== null ? new Date(updatedAt).toISOString() : '';
     results.push({
@@ -401,6 +427,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
       eventCount: 0,
       logFile: join(logsDir, `${session}.jsonl`),
       tmuxAlive,
+      ...backend,
       panePiped,
       monitoring: monitoringFor(session, tmuxAlive, panePiped),
       rationguardWatchers: countRationguardWatchers(session),

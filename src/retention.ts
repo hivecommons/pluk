@@ -1,5 +1,6 @@
 import { readdirSync, lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { controlSessionsNotEnded } from './control.js';
 import { resolveRunDir } from './run-dir.js';
 import { tmuxListSessionNames } from './tmux.js';
 
@@ -32,7 +33,7 @@ export interface PruneOptions {
   olderThanDays: number;
   /** Report what a real run would remove, without removing anything. */
   dryRun?: boolean;
-  /** Sessions considered alive; defaults to a live tmux `list-sessions` query. */
+  /** Sessions considered alive; defaults to asking tmux and the run dir's control sockets. */
   aliveSessions?: ReadonlySet<string>;
   /**
    * Test seam (mirrors `rotateLogFileIfNeeded`'s `onSnapshot`): runs
@@ -128,12 +129,12 @@ function statsCandidates(statsDir: string): PruneCandidate[] {
  * `logs/<session>.jsonl` and the per-session stats twins only when **both**
  * guards pass:
  *
- * - the session no longer exists in tmux (a live session's files are never
- *   touched, however old their mtime looks), and
+ * - the session no longer exists, in tmux or behind a control socket (a live
+ *   session's files are never touched, however old their mtime looks), and
  * - the file's mtime is at least `olderThanDays` days old, so a session that
  *   ended moments ago keeps its files for the full retention window.
  *
- * With tmux itself down every session counts as ended, which is the state a
+ * With tmux itself down every tmux session counts as ended, which is the state a
  * `pluk clean` scheduled from cron or a container entrypoint sees between
  * agent fleets; the mtime guard is what keeps such a run from touching
  * anything recent. Each entry is `lstat`ed (never followed), so a symlink
@@ -147,7 +148,6 @@ function statsCandidates(statsDir: string): PruneCandidate[] {
 export function pruneEndedSessionLogs(opts: PruneOptions): PruneResult {
   const runDir = resolveRunDir(opts.runDir);
   const cutoff = Date.now() - opts.olderThanDays * MS_PER_DAY;
-  const alive = opts.aliveSessions ?? liveTmuxSessions();
 
   const result: PruneResult = {
     runDir,
@@ -163,6 +163,9 @@ export function pruneEndedSessionLogs(opts: PruneOptions): PruneResult {
     ...logCandidates(join(runDir, 'logs')),
     ...statsCandidates(join(runDir, 'stats')),
   ];
+
+  const names = [...new Set(candidates.map(c => c.session))];
+  const alive = opts.aliveSessions ?? new Set([...liveTmuxSessions(), ...controlSessionsNotEnded(names, runDir)]);
 
   for (const { file, session } of candidates) {
     try {

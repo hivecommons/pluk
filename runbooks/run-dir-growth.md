@@ -25,7 +25,7 @@ is a rising `logRotationFailures` (see
 | --- | --- | --- |
 | Bounded run dir | File count and bytes under `<run-dir>/logs/` and `<run-dir>/stats/` | Flat once `pluk clean` runs on a retention age |
 | Cheap session listing | `pluk sessions --active` runtime | Does not read ended sessions' logs, so it stays fast however many stale logs remain |
-| No live-session loss | Logs of sessions alive in tmux | Never pruned, whatever their age |
+| No live-session loss | Logs of sessions alive in tmux or behind a control socket | Never pruned, whatever their age |
 
 ## Triage
 
@@ -43,13 +43,13 @@ is a rising `logRotationFailures` (see
    ```sh
    pluk sessions --active
    ```
-   `--active` lists only sessions whose tmux session still exists, without
-   reading the stale logs.
+   `--active` lists only sessions that still exist, in tmux or behind a control
+   socket, without reading the stale logs.
 3. Preview what retention would remove:
    ```sh
    pluk clean --older-than=<days> --dry-run
    ```
-   A file is selected only when its session no longer exists in tmux **and**
+   A file is selected only when its session no longer exists, in tmux or behind a control socket, **and**
    the file's mtime is at least `<days>` days old. In `stats/` only the
    per-session snapshots (`watch-<session>.json`, `subscribe-<session>.json`)
    are candidates; the shared per-command snapshots are replaced in place and
@@ -88,7 +88,7 @@ is a rising `logRotationFailures` (see
 ## Notes
 
 - `pluk clean` never removes the log or per-session stats snapshot of a
-  session still alive in tmux, however old its mtime is, and never follows or
+  session still alive, in tmux or behind a control socket, however old its mtime is, and never follows or
   unlinks a symlink planted over a swept file name (`lstat`, not `stat`).
 - The per-session stats snapshots (`stats/watch-<session>.json`,
   `stats/subscribe-<session>.json`, one per session-attributed watcher or

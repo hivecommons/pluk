@@ -1,11 +1,13 @@
-// The one-shot pluk commands: attach, sessions, send, patterns and clean
-// (#725 split of src/cli.ts). builtinCLIList also serves watch's no-pattern
-// fallback message, so it is exported to cli-watch.ts.
+// The one-shot pluk commands: attach, open, sessions, send, patterns and
+// clean (#725 split of src/cli.ts). builtinCLIList also serves watch's
+// no-pattern fallback message, so it is exported to cli-watch.ts.
 
 import { discoverSessionsWithStatus } from './sessions.js';
 import { pruneEndedSessionLogs, logRetentionDays } from './retention.js';
 import { resolveRunDir } from './run-dir.js';
-import { attach, splitShellWords } from './attach.js';
+import { attach, SESSION_BACKENDS, splitShellWords } from './attach.js';
+import { controlAttach, controlHasSession } from './control.js';
+import { tmuxAttach } from './tmux.js';
 import { send } from './send.js';
 import { ANSI_GREEN, ANSI_CYAN, ANSI_DIM, ANSI_BOLD, paintStdout } from './ansi.js';
 import { listAvailableCLIs, bundledPatternsDir, getPatterns, hasAnyPattern, BUILTIN_PATTERNS } from './patterns.js';
@@ -47,6 +49,20 @@ export function cmdAttach(args: string[]): void {
     }
   }
 
+  const backend = flags['backend'];
+  if (backend !== undefined && !(SESSION_BACKENDS as readonly string[]).includes(backend)) {
+    log('error', `--backend must be one of: ${SESSION_BACKENDS.join(', ')}`);
+    process.exit(2);
+  }
+  // Same value, same verdict, whichever way it was spelled: an invalid
+  // PLUK_SESSION_BACKEND is a usage error (exit 2) like an invalid --backend,
+  // not a runtime failure (exit 1) the way a thrown resolveBackend would read.
+  const envBackend = process.env['PLUK_SESSION_BACKEND']?.trim();
+  if (envBackend !== undefined && envBackend !== '' && !(SESSION_BACKENDS as readonly string[]).includes(envBackend)) {
+    log('error', `PLUK_SESSION_BACKEND must be one of: ${SESSION_BACKENDS.join(', ')}`);
+    process.exit(2);
+  }
+
   attach({
     session,
     cli: flags['cli'] ?? 'claude',
@@ -62,7 +78,27 @@ export function cmdAttach(args: string[]): void {
     dangerouslySkipPermissions: flags['dangerous'] === 'true',
     rationguardBin: flags['rationguard-bin'],
     requireCapture: flags['require-capture'] === 'true',
+    backend,
   });
+}
+
+export function cmdOpen(args: string[]): void {
+  const { positional, flags } = parseArgs(args, COMMAND_FLAGS['open']!, 'open');
+  const session = positional[0];
+  if (!session) {
+    log('error', `session name is required`);
+    log('info', '  pluk open <session>', '');
+    process.exit(1);
+  }
+  try {
+    if (controlHasSession(session, flags['run-dir'])) controlAttach(session, flags['run-dir']);
+    else tmuxAttach(session);
+  } catch (err) {
+    // The client already printed why on this terminal; pass its status on.
+    const { status } = err as { status?: number | null };
+    if (typeof status === 'number') process.exit(status);
+    throw err;
+  }
 }
 
 export function cmdSessions(args: string[]): void {
@@ -75,9 +111,12 @@ export function cmdSessions(args: string[]): void {
   // and exits 1 instead of printing the healthy empty-fleet message. A missing
   // logs dir (nothing attached under this run dir yet) still exits 0. The tmux
   // warning is unconditional: over an empty fleet it would otherwise be
-  // reported nowhere at all.
+  // reported nowhere at all. It scopes itself to the sessions tmux hosts: a
+  // session behind a control socket keeps its real liveness from that socket,
+  // so a dead tmux server must not read as "everything died" over a mixed
+  // fleet.
   if (tmuxError) {
-    log('warn', `tmux list-sessions failed (${tmuxError}); every session shows as not tmux-alive (○)`);
+    log('warn', `tmux list-sessions failed (${tmuxError}); every session on tmux shows as not alive (○)`);
   }
 
   if (flags['json'] === 'true') {

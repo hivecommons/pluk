@@ -41,7 +41,11 @@ with no excuse detection and no rebuttals.
    tmux show-options -t "=<session>:" ; tmux list-panes -t "=<session>:" -F '#{pane_pipe}'
    ls -l "<run-dir>/logs/<session>.jsonl"
    ```
-   `pane_pipe` is `1` when the pipe-pane is active.
+   `pane_pipe` is `1` when the pipe-pane is active. These two tmux checks apply
+   to a session on the tmux server; a session [without
+   tmux](../README.md#sessions-without-tmux) has no pane — its pipe state is
+   the `panePiped` field of its row in `pluk sessions --json`, reported by its
+   control socket.
 4. With `--rationguard`, is exactly one watcher running for this session?
    `pluk sessions` shows the count in its `RATIONGUARD` column
    (`rationguardWatchers` in `--json`); it should be `1`. To list the processes:
@@ -58,6 +62,8 @@ with no excuse detection and no rebuttals.
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
 | `pluk attach` never returns, or exits non-zero with `ETIMEDOUT` | tmux server wedged (accepts the socket but never answers) | Time `tmux list-sessions` and restart the tmux server, see [session-monitoring-failure.md](session-monitoring-failure.md); attach now fails fast with `ETIMEDOUT` instead of hanging; a timeout after `new-session` can leave an orphaned session without capture or CLI, so check `tmux list-sessions` and re-attach (see Recovery) |
+| `--backend=libghostty needs crux-session on PATH` | `crux-session` is not installed | Install it from hivecommons/crux, built with `-tags libghostty`, or set `PLUK_CRUX_SESSION_BIN` |
+| `could not start a libghostty session: ...` | `crux-session` ran but failed; the rest of the line is its own message (for example a build without `-tags libghostty`, or a run dir path too long for a socket) | Fix what it names; use a shorter `--run-dir` for `invalid argument` |
 | `rationguard not found on PATH` | rationguard is not installed | `npm install -g @hivecommons/rationguard`, or pass `--rationguard-bin=COMMAND` / set `PLUK_RATIONGUARD_BIN` |
 | `--rationguard-bin / PLUK_RATIONGUARD_BIN command not found or not executable` | Override points at a missing command | Fix the path; the first word of the override must resolve |
 | `Failed to start rationguard (<cmd>)` | Binary exists but cannot be spawned | Run `<cmd> --version` directly; fix permissions or `PATH` |
