@@ -127,3 +127,28 @@ test('the idle alert comments on an open tracker or creates one, and stays green
 test('the check is scheduled weekly and manually dispatchable', () => {
   assert.match(workflow, /schedule:\n\s+- cron: "30 6 \* \* 1"\n\s+workflow_dispatch:/);
 });
+
+test('a healthy run closes the open idle tracker and does nothing when none is open', () => {
+  assert.match(workflow, /if: steps\.train\.outputs\.idle == 'false'/);
+  const close = step(workflow, 'Close the idle tracker once the train is healthy');
+  const env = {
+    ...process.env,
+    TAG: 'v0.14.0', DAYS: '5', FRAGMENTS: '0',
+    GITHUB_REPOSITORY: 'hivecommons/pluk', GITHUB_RUN_ID: '7',
+    GITHUB_SERVER_URL: 'https://github.com',
+  };
+  for (const existing of ['42', '']) {
+    const result = spawnSync('bash', ['-e', '-c', `
+      gh() { if [ "$2" = list ]; then printf 'gh %s\\n' "$*" >&2; echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }
+      ${close}
+    `], { env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /gh issue list --repo hivecommons\/pluk --state open --search "Release train idle:" in:title/);
+    if (existing) {
+      assert.match(result.stdout, /^gh issue close 42 --repo hivecommons\/pluk --comment Recovered: 5 days since v0\.14\.0/);
+      assert.match(result.stdout, /actions\/runs\/7/);
+    } else {
+      assert.equal(result.stdout, '');
+    }
+  }
+});
