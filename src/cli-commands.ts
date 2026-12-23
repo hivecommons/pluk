@@ -111,9 +111,12 @@ export function cmdSessions(args: string[]): void {
   // and exits 1 instead of printing the healthy empty-fleet message. A missing
   // logs dir (nothing attached under this run dir yet) still exits 0. The tmux
   // warning is unconditional: over an empty fleet it would otherwise be
-  // reported nowhere at all.
+  // reported nowhere at all. It scopes itself to the sessions tmux hosts: a
+  // session behind a control socket keeps its real liveness from that socket,
+  // so a dead tmux server must not read as "everything died" over a mixed
+  // fleet.
   if (tmuxError) {
-    log('warn', `tmux list-sessions failed (${tmuxError}); every session shows as not tmux-alive (○)`);
+    log('warn', `tmux list-sessions failed (${tmuxError}); every session on tmux shows as not alive (○)`);
   }
 
   if (flags['json'] === 'true') {
