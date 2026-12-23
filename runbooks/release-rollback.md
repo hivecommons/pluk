@@ -133,7 +133,8 @@ spending time on the rest of this section.
    the fix, following the existing entries in `changelog.d/`.
 3. Bump the version in `package.json`, roll the fragments into a non-empty
    `## X.Y.Z` section of `CHANGELOG.md`, and land the fix through the normal
-   PR process.
+   PR process (the routine procedure is documented in
+   [Releases](../CONTRIBUTING.md#releases)).
 4. When the fix changes send or attach behavior, do the **consumers to
    notify** step from the `CONTRIBUTING.md` release checklist: open an issue
    in every repository that bundles `@hivecommons/pluk` — currently

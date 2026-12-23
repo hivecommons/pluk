@@ -53,7 +53,7 @@ non-empty `## X.Y.Z` section (the run shows a notice). Add the section on
 The tag does not match `package.json`, is not reachable from `main`, or
 `CHANGELOG.md` has no non-empty `## <version>` section. Nothing reached npm.
 
-1. Land the missing fix (version bump, changelog roll) on `main`.
+1. Land the missing fix (version bump, changelog roll) on `main` — the routine procedure is documented in [Releases](../CONTRIBUTING.md#releases).
 2. Move the tag to the corrected commit:
    ```sh
    git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z
