@@ -4,7 +4,7 @@ Start here when something is wrong with a pluk release or a monitored session.
 
 | Symptom | Runbook |
 | --- | --- |
-| `auto-release.yml` failed to tag or dispatch, or a publish run failed in `verify-tag`, `publish`, or `release` | [publish-failure.md](publish-failure.md) |
+| `auto-release.yml` failed to tag or dispatch, or a publish run failed in `verify-tag`, `publish`, `verify-registry`, or `release` | [publish-failure.md](publish-failure.md) |
 | A published version is broken and must be withdrawn or superseded | [release-rollback.md](release-rollback.md) |
 | `pluk subscribe` / `pluk watch` goes quiet for a session that should be active | [session-monitoring-failure.md](session-monitoring-failure.md) |
 | `pluk attach` fails, or the session is not captured / the rationguard watcher is missing | [attach-failure.md](attach-failure.md) |
@@ -15,4 +15,5 @@ Start here when something is wrong with a pluk release or a monitored session.
 | The weekly `OpenSSF Scorecard` run failed, or the Code scanning tab's last analysis is going stale | [scorecard-failure.md](scorecard-failure.md) |
 | A `pull_request_target` workflow (`pr-verifier`, `greetings`, `ai-fix`, `copilot-automation`) ends in `startup_failure` with no jobs | [pr-target-startup-failure.md](pr-target-startup-failure.md) |
 | The FOSSA license scan failed red, or opened its `FOSSA license scanning is not configured` tracking issue | [fossa-failure.md](fossa-failure.md) |
+| The nightly mutation report stopped appearing, or a `Mutation nightly produced no report` issue is open | [mutation-nightly-failure.md](mutation-nightly-failure.md) |
 | After any incident that reached users | [postmortem-template.md](postmortem-template.md) |

@@ -27,6 +27,13 @@ export interface AttachOptions {
   dangerouslySkipPermissions?: boolean;
   /** Explicit rationguard command (shell words); overrides PATH lookup. */
   rationguardBin?: string;
+  /**
+   * Exit 1 when capture is not confirmed (the post-wire verification failed,
+   * or no pluk binary was found so the pipe-pane was never wired) instead of
+   * warning and exiting 0 (#696). For scripted callers that check the exit
+   * status; the default keeps the interactive behavior.
+   */
+  requireCapture?: boolean;
 }
 
 export function shellQuote(value: string): string {
@@ -500,6 +507,18 @@ export function attach(opts: AttachOptions): void {
   const captureVerified = pipeCmd ? verifyCapture(session, runDir, wireStartedAt) : true;
   if (!captureVerified) {
     diagnosticLog('warn', `capture for ${session} was not confirmed (pane_pipe is not 1 or stats/watch-${session}.json did not appear); the session may be unmonitored. See runbooks/attach-failure.md`);
+  }
+  // A scripted caller (a hive agent wiring a monitored session) cannot read
+  // the stderr warnings above, so --require-capture turns them into the
+  // process's exit status: the session runs unmonitored and attach says so
+  // with exit 1 (#696). Checked before the rationguard spawn: a watcher
+  // reading a log nothing writes is not a session worth keeping, and before
+  // the tmux attach so a supervisor's terminal is not taken over first.
+  if (opts.requireCapture && (!pipeCmd || !captureVerified)) {
+    diagnosticLog('error', `--require-capture: ${pipeCmd
+      ? `capture for ${session} was not confirmed (pane_pipe is not 1 or stats/watch-${session}.json did not appear)`
+      : 'no pluk binary was found, so the pipe-pane was not wired'}; the session is running unmonitored. See runbooks/attach-failure.md`);
+    process.exit(1);
   }
 
   if (opts.rationguard) {

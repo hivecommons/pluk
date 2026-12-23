@@ -13,10 +13,11 @@ export const EMPTY_VALUE_MEANS_DEFAULT: ReadonlySet<string> = new Set(['run-dir'
 const BOOL_FLAGS = new Set([
   'from-beginning', 'verbose', 'include-raw', 'rationguard', 'no-raw',
   'no-open', 'dangerous', 'json', 'enter', 'literal', 'exit-on-gap', 'dry-run', 'active',
+  'require-capture',
 ]);
 
 export const COMMAND_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
-  attach: new Set(['cli', 'command', 'cli-args', 'run-dir', 'rationguard', 'rebuttal', 'no-raw', 'dir', 'no-open', 'verbose', 'dangerous', 'rationguard-bin']),
+  attach: new Set(['cli', 'command', 'cli-args', 'run-dir', 'rationguard', 'rebuttal', 'no-raw', 'dir', 'no-open', 'verbose', 'dangerous', 'rationguard-bin', 'require-capture']),
   sessions: new Set(['run-dir', 'json', 'active']),
   subscribe: new Set(['run-dir', 'filter', 'from-beginning', 'verbose', 'diagnostics', 'stall-after', 'exit-on-gap']),
   watch: new Set(['cli', 'patterns-dir', 'filter', 'include-raw', 'capture', 'pane', 'diagnostics', 'run-dir']),
