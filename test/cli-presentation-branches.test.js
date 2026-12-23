@@ -1,12 +1,13 @@
-// Branch-coverage tests for the last unexercised paths in src/cli.ts:
+// Branch-coverage tests for the last unexercised paths in the CLI command
+// modules (src/cli-watch.ts, src/cli-commands.ts):
 //
 //   cmdWatch   — the onEvent try/catch that swallows a console.log failure so
 //                the pipe-pane process stays alive (the only place a stdout
 //                write error can surface synchronously). This guard is
 //                tripled by watch.ts's own onEvent wrapper and the
 //                process-level uncaughtException handler, so the test pins
-//                the contract across all three layers rather than the cli.ts
-//                lines alone;
+//                the contract across all three layers rather than the
+//                cli-watch.ts lines alone;
 //   cmdSessions — the empty-table "Run dir:" fallback to resolveRunDir() when
 //                neither --run-dir nor PLUK_RUN_DIR is given (or either is
 //                given empty, #427), and the cyan coloring of an `idle` row;

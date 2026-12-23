@@ -104,6 +104,13 @@ alive but behind keeps delivering bytes, so the log is never silent: watch
    ls -l "${PLUK_RUN_DIR:-${TMPDIR:-/tmp}/pluk-$(id -u)}"/logs/             # without it
    ```
    Subscribers must use the same run directory as the publisher.
+   The default location is volatile storage: `$XDG_RUNTIME_DIR`
+   (`/run/user/<uid>` under systemd) is a tmpfs wiped on reboot and removed
+   on full logout, and `<tmpdir>` (`/tmp`) is tmpfs or age-cleaned by
+   systemd-tmpfiles on many distros. An empty `logs/` after a reboot or full
+   logout means the state was destroyed, not that nothing was monitored;
+   point `PLUK_RUN_DIR` at persistent storage before an incident if the
+   logs and stats need to survive one.
 2. Did `pluk subscribe` exit with `Timeout waiting for <path>`? The log did not
    appear within 60 s: the session was never attached, the name differs, or the
    run directory differs. See [attach-failure.md](attach-failure.md).
@@ -122,6 +129,7 @@ alive but behind keeps delivering bytes, so the log is never silent: watch
    | `outputErrors` (watch) | The watcher's survival guards swallowed a stdout write failure (full disk, closed pipe) or an absorbed exception; the watcher stays alive but its events are not being delivered — fix the sink and restart the watcher |
    | `eventsFiltered` | `--filter` is dropping the types you expect |
    | `malformedLines` (subscribe) | The log contains lines that are not pluk events — a log-integrity objective breach, often two watchers answering one session or a foreign process appending to the same log; `--stall-after` exits 1 while it keeps rising |
+   | `unknownVersionLines` (subscribe) | The log carries events from a newer schema version than this pluk reads (`v` above this build's, written by a newer `pluk watch` sharing the run dir); the subscriber warned once on stderr and keeps skipping those lines, so their events never arrive — upgrade pluk to read them (README, "Schema version bumps") |
    | `rotationGaps` (subscribe) | The subscriber fell more than the kept lines behind a log rotation, so lines between its last delivered event and the kept tail were never delivered; consume events faster or raise the rotation size, and run with `--exit-on-gap` to turn a rise into exit 1. `logRotations` alone rising is normal |
   | `bytesBehindTail` (subscribe) | Bytes written to the log but not yet read, sampled when the counter is reported: the subscriber is behind the writer right now. 0 when caught up; `null` when the tail has not started or the log cannot be stat'd. Sustained non-zero while the log grows means events are delivered late, not yet lost — once the lag passes the kept rotation tail it becomes a `rotationGaps` rise. Consume faster or reduce log volume; `linesRead` flat while `bytesBehindTail` grows means the tail is stuck, not slow |
    | `linesSeen` stuck at 0 (watch, stream mode) | Nothing reaches stdin; re-attach so `pipe-pane` is re-established |

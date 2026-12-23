@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
-import { type PlukEvent, type PlukEventType, parseEvent } from './event.js';
+import { type PlukEvent, type PlukEventType, classifyLine, EVENT_VERSION } from './event.js';
 import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { sanitizeField } from './ansi.js';
 import { log } from './diagnostics.js';
@@ -65,6 +65,12 @@ export interface SubscriberStats extends SubscriberRotationStats {
   linesRead: number;
   /** Lines that were not a well-formed pluk event and were skipped. */
   malformedLines: number;
+  /**
+   * Well-formed events skipped because their envelope schema version (`v`) is
+   * newer than this build understands — a newer `pluk watch` sharing the run
+   * dir. The subscriber warns once on stderr and keeps tailing.
+   */
+  unknownVersionLines: number;
   /** Well-formed events dropped by the --filter set. */
   eventsFiltered: number;
   /** Events emitted to listeners. */
@@ -123,7 +129,7 @@ export class Subscriber extends EventEmitter {
   private fileWaitTimeoutMs: number;
   private stallAfterMs: number | undefined;
   private exitOnRotationGap: boolean;
-  private counters: Omit<SubscriberStats, 'bytesBehindTail'> = { linesRead: 0, malformedLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
+  private counters: Omit<SubscriberStats, 'bytesBehindTail'> = { linesRead: 0, malformedLines: 0, unknownVersionLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
   /**
    * The tail's current byte offset into the log, null until the tail
    * starts. Mirrors the local `position` of {@link start} so {@link stats}
@@ -645,8 +651,8 @@ export class Subscriber extends EventEmitter {
     if (!line.trim()) return;
     this.lastLine = line;
     this.counters.linesRead++;
-    const event = parseEvent(line);
-    if (!event) {
+    const parsed = classifyLine(line);
+    if (parsed.kind === 'malformed') {
       this.counters.malformedLines++;
       this.malformedLastAt = Date.now();
       if (this.malformedFirstAt === 0) this.malformedFirstAt = this.malformedLastAt;
@@ -656,6 +662,26 @@ export class Subscriber extends EventEmitter {
     // restarts the malformed-lines breach window.
     this.malformedFirstAt = 0;
     this.malformedLastAt = 0;
+    // A line from a newer schema version cannot be delivered safely: a
+    // breaking bump may have renamed or re-typed fields a v:1 consumer
+    // dereferences — including the envelope fields v:1 validation checks,
+    // which is why classifyLine reads `v` before validating the envelope
+    // rather than letting such a line count as malformed. Skip it and
+    // count it instead — the same alerting surface `malformedLines` gives
+    // for unreadable lines — warn once on stderr, and keep tailing: during
+    // a bump's overlap window v:1 and newer lines flow in the same log, so
+    // a newer emitter sharing the run dir must not stop delivery of the
+    // v:1 lines around it (README, "Schema version bumps"). A missing or
+    // non-numeric `v` is not a newer version; it keeps today's permissive
+    // envelope validation.
+    if (parsed.kind === 'newer') {
+      this.counters.unknownVersionLines++;
+      if (this.counters.unknownVersionLines === 1) {
+        log('warn', `skipping events with schema version v=${parsed.v} (this pluk reads v=${EVENT_VERSION}); upgrade pluk to read them — further skips counted in unknownVersionLines`, '[pluk:sub]');
+      }
+      return;
+    }
+    const event = parsed.event;
     if (this.filterSet && !this.filterSet.has(event.type)) {
       this.counters.eventsFiltered++;
       return;

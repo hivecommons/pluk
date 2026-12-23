@@ -43,6 +43,8 @@ This does three things:
 2. Attaches pluk via `tmux pipe-pane` to classify all terminal output, including start-up output
 3. Starts `claude` inside it
 
+> **Note:** For step 2, `pluk attach` resolves the watcher binary it puts on the pipe-pane in three steps: a `pluk` (or `pluk-classify`) already on `PATH`; else `npx --yes @hivecommons/pluk@<version>` pinned to the running release — the probe may download the package from the npm registry, so on a stalled network attach pauses for up to 60 seconds before continuing; else the pipe-pane is skipped with a warning and the session runs without event capture (see [runbooks/attach-failure.md](runbooks/attach-failure.md)). A watcher running via npx keeps running the release that performed the attach until the session is re-attached, which matters during rollbacks — see [runbooks/release-rollback.md](runbooks/release-rollback.md).
+
 To also wire up rationguard for real-time excuse detection (requires rationguard to be installed; see [Install](#install)):
 
 ```bash
@@ -92,7 +94,7 @@ dir with no `logs/` directory yet is the normal empty state and exits 0
 
 `MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and the session's own `<run-dir>/stats/watch-<session>.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence); when no per-session snapshot exists (a watcher too old to write one) the shared `<run-dir>/stats/watch.json` is the fallback. It is `capture` when tmux is alive, no pipe is open, but the session's own snapshot is fresh — a capture-mode watcher, which polls tmux and opens no pipe-pane (the shared `watch.json` cannot earn this label: a sibling watcher rewrites it). It is `no-pipe` when tmux is alive without a pipe and no fresh snapshot of the session's own, `stale` when the pipe is open but the snapshot that applies is missing or older than that, and `dead` when the tmux session is gone. The shared `watch.json` is rewritten by every watcher in the run dir, so judging each row on the session's own snapshot keeps a live sibling watcher from masking a hung one; on the fallback, `stale` means no watcher in this run dir is publishing.
 
-After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 1 and for the session's own `stats/watch-<session>.json` to be written after wiring started. The shared `stats/watch.json` does not count here: every watcher in the run dir rewrites it, so a live sibling watcher could otherwise mask this session's watcher never starting. If that does not happen it keeps its exit code, prints a warning pointing to [runbooks/attach-failure.md](runbooks/attach-failure.md) and omits the "Session ready" hint.
+After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 1 and for the session's own `stats/watch-<session>.json` to be written after wiring started. The shared `stats/watch.json` does not count here: every watcher in the run dir rewrites it, so a live sibling watcher could otherwise mask this session's watcher never starting. If that does not happen it keeps its exit code, prints a warning pointing to [runbooks/attach-failure.md](runbooks/attach-failure.md) and omits the "Session ready" hint. Pass `--require-capture` to turn that outcome — and the missing-pluk-binary skip that leaves the pipe-pane unwired — into exit 1 with the warning, so a scripted caller that checks the exit status sees the session is running unmonitored instead of a success.
 
 `RATIONGUARD` (JSON key `rationguardWatchers`) is the number of rationguard watcher processes you own for that session, found with the same `pgrep -u <uid> -f` pattern `pluk attach --rationguard` uses to stop stale watchers. A session attached with `--rationguard` should show `1`: `0` means excuse detection and rebuttals have stopped (most often because the attaching terminal closed) and more than `1` means two watchers answer it. `?` (JSON `null`) means `pgrep` could not be run.
 
@@ -149,7 +151,7 @@ tmux attach -t my-agent
 
 | Variable | Default | What it does |
 |----------|---------|---------------|
-| `PLUK_RUN_DIR` | `$XDG_RUNTIME_DIR/pluk`, else `<tmpdir>/pluk-<uid>` | Directory for session metadata and JSONL event logs |
+| `PLUK_RUN_DIR` | `$XDG_RUNTIME_DIR/pluk`, else `<tmpdir>/pluk-<uid>` | Directory for session metadata and JSONL event logs. The default is volatile storage: `$XDG_RUNTIME_DIR` (`/run/user/<uid>` under systemd) is a tmpfs wiped on reboot and removed on full logout, and `<tmpdir>` (`/tmp`) is tmpfs or age-cleaned by systemd-tmpfiles on many distros, so logs and stats there are silently destroyed by a reboot or full logout. Point `PLUK_RUN_DIR` at persistent storage if you need the logs and stats after the fact (incident forensics, rollback fleet enumeration) |
 | `PLUK_LOG_MAX_BYTES` | `10485760` (10 MiB) | Positive integer byte cap for a session's event log: once exceeded, the log is trimmed to the newest lines that fit under it |
 | `PLUK_LOG_FORMAT` | `text` | Set exactly `json` for one `{"ts":"...","level":"info","message":"..."}` JSON object per pluk stderr diagnostic (`ts` is ISO 8601 wall-clock time, so a redirected log can be aligned with an incident timeline); other values retain human-readable text. `--diagnostics` health summaries are always JSON and unaffected by this variable |
 | `PLUK_LOG_KEEP_LINES` | `5000` | Positive integer; keep up to this many trailing lines across rotation, within the `PLUK_LOG_MAX_BYTES` cap |
@@ -218,6 +220,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `--cli-args="..."` | Extra arguments to pass to the CLI |
 | `--no-open` | Don't attach: without `--rationguard`, leave the session detached and print the attach hint; with `--rationguard`, don't open a new window (macOS) or print the hint (elsewhere) |
 | `--no-raw` | Suppress `raw_output` events from the watcher `attach` starts (on by default for `attach`, unlike plain `pluk watch`, which requires `--include-raw` to emit them) |
+| `--require-capture` | Exit 1 when capture is not confirmed — the post-wire verification failed, or no pluk binary was found so the pipe-pane was never wired — instead of warning and exiting 0. The session keeps running either way; this only makes the unmonitored state visible to a caller that checks the exit status (a script, supervisor or agent wiring monitored sessions). With `--rationguard`, attach exits before starting the watcher. Off by default |
 | `--verbose` | Show debug output |
 
 ### Watch, Subscribe, Sessions and Clean Flags
@@ -265,7 +268,7 @@ It writes one JSON line per period, plus a final one on exit, to **stderr** —
 stdout stays pure event JSONL:
 
 ```json
-{"pluk_diagnostics":1,"command":"watch","pid":4213,"ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4,"patternMatches":{"IDLE_PATTERN":8,"WORKING_PATTERNS":22,"RATE_LIMIT_PATTERN":0,"LOGIN_PATTERN":0,"TRUST_DIALOG_PATTERN":0,"BYPASS_PATTERN":0,"TOOL_START_PATTERN":0,"TOOL_END_PATTERN":0,"ERROR_PATTERN":1,"MODEL_PATTERN":0,"SESSION_END_PATTERN":0},"classifierMisses":780}
+{"pluk_diagnostics":1,"command":"watch","pid":4213,"ts":"2026-12-21T06:52:10.000Z","uptime_s":120,"final":false,"linesSeen":842,"framesPolled":0,"captureFailures":0,"classifyErrors":0,"inputErrors":0,"eventsEmitted":31,"emitErrors":0,"outputErrors":0,"eventsFiltered":4,"patternMatches":{"IDLE_PATTERN":8,"WORKING_PATTERNS":22,"RATE_LIMIT_PATTERN":0,"LOGIN_PATTERN":0,"TRUST_DIALOG_PATTERN":0,"BYPASS_PATTERN":0,"TOOL_START_PATTERN":0,"TOOL_END_PATTERN":0,"ERROR_PATTERN":1,"MODEL_PATTERN":0,"SESSION_END_PATTERN":0},"classifierMisses":780,"statsWriteFailures":0,"diagnosticsWriteFailures":0}
 ```
 
 Only fixed counter categories are reported — never the session name, raw
@@ -291,8 +294,22 @@ not yet read, sampled when the line is written. It is 0 when caught up and
 that stays above 0 while the log grows means the subscriber is alive but
 draining slower than the writer, so events are delivered late while every
 other counter stays healthy.
+
+`unknownVersionLines` counts events skipped because their `v` is newer than
+this build reads (see [Schema version bumps](#schema-version-bumps)): the
+subscriber warns once on stderr and keeps tailing.
+
+Both commands also count `diagnosticsWriteFailures`, failed writes of the
+process's stderr itself, in every `--diagnostics` line (and in every watch,
+subscribe and classify stats snapshot below): above 0, the reader of pluk's
+stderr — the wrapper, service manager or log shipper that spawned it — went
+away, so the health lines and warnings are being lost while the process keeps
+running (stdout events are unaffected); restart whatever reads stderr (#649).
 The same counters are available programmatically via `watch(...).stats()` and
-`Subscriber#stats()`. Library callers of `startDiagnostics` that pass a finite
+`Subscriber#stats()` — except `diagnosticsWriteFailures` and
+`statsWriteFailures`, which the CLI tracks itself and reports only in its
+`--diagnostics` lines and stats snapshots, so they are absent from the
+library `stats()` results. Library callers of `startDiagnostics` that pass a finite
 period above 2147483.647 seconds (about 24.9 days) have it capped at that value
 to stay within Node's timer limit; the CLI rejects out-of-range values as
 described above.
@@ -316,6 +333,10 @@ publisher and exits 1).
 `statsWriteFailures` counts failed writes of this file itself (for example an
 unwritable run dir), also shown in `watch --diagnostics`: when it is above 0, a
 stale `updated_at` means the watcher cannot write, not that it died.
+`diagnosticsWriteFailures` counts failed writes of the process's stderr (the
+reader of pluk's stderr went away), also shown in `watch --diagnostics`: when
+it is above 0, the health lines and warnings themselves are being lost while
+the watcher keeps classifying — restart whatever reads stderr.
 The pattern keys are the fixed keys in the
 [pattern file format](#pattern-file-format), including `WORKING_PATTERNS`.
 Matches count detector hits before event filtering and debounce, so repeated
@@ -338,9 +359,13 @@ while the pipe still exits 0. It deliberately does not write the shared
 `stats/watch.json`: that file is the freshness fallback for session'd
 watchers, and a session-less writer would mask a dead watcher there. The
 session-less pipe has no log file, so its snapshot carries no
-`logRotations` / `logRotationFailures`. Its `--diagnostics` health lines
-likewise label themselves `command: "classify"`, never `"watch"`, so a
-redirected stderr stream never attributes the pipe's health to a watcher.
+`logRotations` / `logRotationFailures`. `diagnosticsWriteFailures` in this
+snapshot marks the opposite loss: the reader of the pipe's own stderr went
+away, so those warnings and `--diagnostics` lines are lost while the pipe
+keeps classifying — restart whatever reads its stderr. Its `--diagnostics`
+health lines likewise label themselves `command: "classify"`, never
+`"watch"`, so a redirected stderr stream never attributes the pipe's health
+to a watcher.
 
 `pluk subscribe <session>` likewise publishes `<run-dir>/stats/subscribe.json`
 initially, every 30 seconds, and on exit, without requiring `--diagnostics`.
@@ -350,14 +375,19 @@ a dedicated `session` field; the shared file is replaced by every subscriber
 in the run dir, so its freshness only proves that *some* subscriber is alive —
 the per-session twin is what lets an operator (or a supervisor script) check
 one subscriber without a live sibling masking a dead one.
-It holds the `Subscriber#stats()` counters (`linesRead`, `malformedLines`,
-`logRotations`, `rotationGaps`, `bytesBehindTail`), so a subscriber started
-by another process can be inspected without restarting it or finding where
-its stderr goes.
+It holds every `Subscriber#stats()` counter (`linesRead`, `malformedLines`,
+`unknownVersionLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`,
+`rotationGaps`, `bytesBehindTail`), so
+a subscriber started by another process can be inspected without restarting it
+or finding where its stderr goes.
 `statsWriteFailures` counts failed writes of this file itself (for example an
 unwritable run dir), also shown in `subscribe --diagnostics`: when it is above
 0, a stale `updated_at` means the subscriber cannot write its stats, not that
 it is stuck.
+`diagnosticsWriteFailures` counts failed writes of the process's stderr (the
+reader of pluk's stderr went away), also shown in `subscribe --diagnostics`:
+when it is above 0, health lines and warnings are being lost while the
+subscriber keeps tailing — restart whatever reads stderr.
 
 The shared tmux send seam publishes `<run-dir>/stats/send.json` after each
 send-keys attempt, including attach's CLI launch. `tmuxSendFailures` counts
@@ -493,6 +523,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 |--------|-----------|---------|
 | `parseEvent` | `(line: string) => PlukEvent \| null` | Parse one JSONL log line into a `PlukEvent`, validating the envelope shape. Returns `null` for malformed JSON, non-objects, arrays, or objects missing a string `type`/`ts` and a `data` record of strings — anything a consumer that dereferences `event.data[...]` could not safely read. Use this to read pluk's JSONL logs instead of a blind `JSON.parse` cast. |
 | `createEvent` | `(session: string, pane: string, source: string, seq: number, type: PlukEventType, data: Record<string, string>) => PlukEvent` | Build a versioned `v: 1` event envelope in the [Event Schema](#event-schema) shape (timestamp and pid filled in). |
+| `EVENT_VERSION` | constant (`number`) | The envelope schema version `createEvent` stamps into `v` (currently `1`). Subscribers skip lines whose `v` is greater than this value; see [Schema version bumps](#schema-version-bumps) for the bump process. |
 | `PlukEvent` | type | The envelope interface: `v`, `ts`, `seq`, `pid`, `session`, `pane`, `source`, `type`, `data`. |
 | `PlukEventType` | type | Union of the event types listed under [Event Types](#event-types). |
 
@@ -537,7 +568,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `subscribe` | `(session: string, callback: (event: PlukEvent) => void, opts?: Omit<SubscriberOptions, 'session'>) => Subscriber` | Factory: constructs a `Subscriber`, registers the callback on its `event` event and starts the tail. |
 | `Subscriber` | class | `EventEmitter` tailing `logs/<session>.jsonl` with `tail -f` behavior, surviving the watcher's in-place log rotation. `new Subscriber(opts: SubscriberOptions)`; `start(): Promise<void>`; `stop()`; `stats(): SubscriberStats`; `reportError(err)` emits `error` only when someone listens (an unlistened `error` event would throw); the `logFile` getter exposes the tailed path. Events: `event` (`PlukEvent`), `error`. |
 | `SubscriberOptions` | type | Options for `Subscriber`/`subscribe`: see the table below. |
-| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`, `bytesBehindTail` (delivery lag in bytes: 0 when caught up, `null` before the tail has started or when the log cannot be stat'd). |
+| `SubscriberStats` | type | Counters snapshot: `linesRead`, `malformedLines`, `unknownVersionLines`, `eventsFiltered`, `eventsEmitted`, `logRotations`, `rotationGaps`, `bytesBehindTail` (delivery lag in bytes: 0 when caught up, `null` before the tail has started or when the log cannot be stat'd). |
 
 `SubscriberOptions` fields:
 
@@ -721,6 +752,15 @@ Every `data` value is a string (an empty string when the classifier could not ex
 `cli` names the CLI whose pattern set classified the line (present whenever a pattern set is loaded, which is always for bundled and `--patterns-dir` sets). `auto_approved` is `'false'` until an approval is auto-granted. `tool_call_started.input_preview` is the ANSI-stripped line truncated to 120 graphemes. `command_received` is reserved for `pluk send` telemetry and not currently emitted, so no live event carries its keys.
 
 `test/event-schema-docs.test.js` pins this table against the payloads `src/classifier.ts` actually emits, so a new event type or `data` key cannot ship without its payload being documented.
+
+### Schema version bumps
+
+The rules above keep version 1 additive forever. When a change cannot be made additively — a field is renamed, removed or re-typed, an event type is removed, or a `data` value stops being a string — the envelope version `v` increments, and the bump follows this process so consumers such as rationguard can depend on the envelope safely:
+
+1. **Criteria.** `v` increments only for a change that breaks the additive rules above. Anything that can ship additively — a new event type, a new `data` key, a new envelope field older readers can ignore — must ship within the current version. A release that needs `v: 2` answers "why is this not additive?" in its changelog fragment.
+2. **Notification.** The bump is announced before it takes effect: a `changed-` changelog fragment and a semver-major npm release (never a minor), plus a new `schema` event type — added under the additive rules — that the last `v: 1` release emits once at startup, whose `data` carries `from`, `to` and `effective` keys naming the release that will emit the new version, so running consumers see the transition on their own stream. This section is then updated with the new version's rules.
+3. **Overlap window.** The first release emitting the new version ships at least 30 days after the `schema`-announcing `v: 1` release, so operators running the previous version see the announcement. After it ships, `v: 1` lines keep flowing and stay readable: a newer `pluk subscribe` never refuses an older version, and logs written before the bump remain valid input.
+4. **Readers on unknown versions.** `pluk subscribe` (and the library `Subscriber`) skips a line whose `v` is a number greater than the version it understands — read before any envelope check, so a line whose bump renamed or re-typed `type`, `ts` or a `data` value is still counted as a newer version, not as a malformed line — warns once on stderr, and counts the skipped lines in `unknownVersionLines` (shown by `--diagnostics` and the `stats/subscribe-<session>.json` snapshot). It does not exit: during the overlap window both versions flow in one log, so a newer `pluk watch` sharing the run dir must not stop delivery of the `v: 1` lines around it. A missing or non-numeric `v` is not a newer version and is judged by the envelope validation alone.
 
 ## Send Command
 

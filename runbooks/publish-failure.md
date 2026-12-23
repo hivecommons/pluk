@@ -1,8 +1,9 @@
 # Runbook: a release whose tagging or publish pipeline failed
 
-`publish.yml` runs three jobs on every `v*` tag push (and when
-`auto-release.yml` dispatches it after a version-bump merge): `verify-tag`,
-then `publish` (npm), then `release` (GitHub release). Which job failed decides the
+`publish.yml` runs `verify-tag`, then `publish` (npm), then `verify-registry`
+(post-publish registry verification) and `release` (the GitHub release) on
+every `v*` tag push (and when `auto-release.yml` dispatches it after a
+version-bump merge). Which job failed decides the
 recovery. For a version that already reached npm and is bad, use
 `release-rollback.md` instead.
 
@@ -52,7 +53,7 @@ non-empty `## X.Y.Z` section (the run shows a notice). Add the section on
 The tag does not match `package.json`, is not reachable from `main`, or
 `CHANGELOG.md` has no non-empty `## <version>` section. Nothing reached npm.
 
-1. Land the missing fix (version bump, changelog roll) on `main`.
+1. Land the missing fix (version bump, changelog roll) on `main` — the routine procedure is documented in [Releases](../CONTRIBUTING.md#releases).
 2. Move the tag to the corrected commit:
    ```sh
    git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z
@@ -68,6 +69,27 @@ the publish, check the Trusted Publisher on npmjs.com (org `hivecommons`, repo
 `pluk`, workflow `publish.yml`, environment `npm`). Fix the cause, then use
 **Re-run failed jobs** on the run. If the fix needs a code change, follow the
 `verify-tag` path above to retag.
+
+## `verify-registry` failed (version published but not served)
+
+The publish step succeeded, but the post-publish verification job (#697)
+could not confirm what the registry serves: the version did not resolve
+(after five attempts spaced 30s apart to allow propagation), the `latest`
+dist-tag had not moved to it, or a clean install from the registry did not
+run the CLI. The failure issue is open; the run link names the failed check.
+
+1. Confirm what the registry serves by hand:
+   ```sh
+   npm view @hivecommons/pluk@X.Y.Z version
+   npm view @hivecommons/pluk dist-tags --json
+   ```
+2. If the version does not resolve, or installs but does not run, treat it as
+   a bad release and follow `release-rollback.md`.
+3. If the failure was slow propagation, use **Re-run failed jobs** on the
+   run: every check in the job is safe to re-run against an
+   already-published version. A re-dispatch of an older tag also stays green
+   here — the `latest` check only runs when the run itself published, so
+   `latest` correctly pointing at a newer release is not a failure.
 
 ## `publish` succeeded but `release` failed (version on npm)
 

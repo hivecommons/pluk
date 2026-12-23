@@ -1,4 +1,5 @@
-// Error-path and signal-handling tests for src/cli.ts, plus the branches of
+// Error-path and signal-handling tests for the pluk CLI (src/cli.ts and its
+// command modules), plus the branches of
 // sessions.ts / watch.ts they exercise end-to-end. Complements test/cli.test.js,
 // which covers the happy paths: here we pin the version fallback, subscribe
 // failure exits, SIGINT handlers, capture-mode polling, and the sessions
