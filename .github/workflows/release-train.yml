@@ -1,0 +1,127 @@
+name: Release train check
+
+# The release pipeline already alerts when it fails (`auto-release.yml` /
+# `publish.yml` open "Release pipeline failed" issues) and when a version bump
+# has no CHANGELOG section ("Release stalled"). The inverse failure mode —
+# maintainers simply never bump `package.json`, so merges accumulate on `main`
+# with no release — had no signal at all (#682): after v0.12.0 the train sat
+# idle ~6 weeks, reaching 41 commits and 18 unreleased fragments, and was only
+# found by manual inspection (#603). This check runs weekly, measures days
+# since the latest `v*` tag and the count of `changelog.d/` fragments on
+# `main`, and follows the auto-release.yml/fossa.yml search-then-create
+# convention to open or comment on one tracking issue once either threshold is
+# exceeded. Detection only: the run stays green (an idle train is a maintainer
+# process condition, not an infrastructure fault) and no gate, tag or publish
+# behavior changes — cutting the release is the fix.
+on:
+  schedule:
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: release-train-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      # Thresholds from #682's recommendation: two weeks without a release or
+      # twenty waiting fragments means merged fixes are not reaching `npm
+      # install -g` users or downstream consumers.
+      - name: Measure the unreleased backlog
+        id: train
+        shell: bash
+        run: |
+          set -euo pipefail
+          DAYS_THRESHOLD=14
+          FRAGMENT_THRESHOLD=20
+          latest_tag="$(git tag --list 'v*' --sort=-v:refname | head -1)"
+          if [ -z "$latest_tag" ]; then
+            echo "::error::No v* tag exists; cannot measure the release train"
+            exit 1
+          fi
+          # %ct (committer date, epoch seconds) rather than %cI + `date -d`:
+          # the test runs this step's shell verbatim on the macOS runners,
+          # where BSD date accepts neither -d nor -I shorthands.
+          tag_epoch="$(git log -1 --format=%ct "$latest_tag")"
+          days=$(( ( $(date +%s) - tag_epoch ) / 86400 ))
+          # Same notion of a fragment as test/changelog-fragments.test.js:
+          # every changelog.d/*.md except the README, directories disallowed.
+          # The arithmetic also strips the leading spaces BSD wc -l pads its
+          # counts with, so the output value is a bare integer everywhere.
+          fragments=$(( $(find changelog.d -maxdepth 1 -type f -name '*.md' ! -name 'README.md' | wc -l) ))
+          commits="$(git rev-list --count "$latest_tag"..HEAD)"
+          if [ "$days" -ge "$DAYS_THRESHOLD" ] || [ "$fragments" -ge "$FRAGMENT_THRESHOLD" ]; then
+            idle=true
+          else
+            idle=false
+          fi
+          {
+            echo "tag=$latest_tag"
+            echo "days=$days"
+            echo "fragments=$fragments"
+            echo "commits=$commits"
+            echo "idle=$idle"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$idle" = true ]; then
+            verdict="idle: $days days since $latest_tag, $fragments fragments and $commits commits unreleased (thresholds: $DAYS_THRESHOLD days or $FRAGMENT_THRESHOLD fragments)"
+          else
+            verdict="healthy: $days days since $latest_tag, $fragments fragments and $commits commits unreleased (under the $DAYS_THRESHOLD-day / $FRAGMENT_THRESHOLD-fragment thresholds)"
+          fi
+          echo "## Release train check" >> "$GITHUB_STEP_SUMMARY"
+          echo "$verdict" >> "$GITHUB_STEP_SUMMARY"
+          echo "$verdict"
+
+      # Search-then-create like auto-release.yml/fossa.yml, but on a stable
+      # title prefix: the counts in the title move with every run, so an exact
+      # search would open a second issue per new count. Any open
+      # "Release train idle:" issue is the tracker; each run past a threshold
+      # comments with the current numbers so the tracker stays current.
+      - name: Alert that the release train is idle
+        if: steps.train.outputs.idle == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.train.outputs.tag }}
+          DAYS: ${{ steps.train.outputs.days }}
+          FRAGMENTS: ${{ steps.train.outputs.fragments }}
+          COMMITS: ${{ steps.train.outputs.commits }}
+        run: |
+          title="Release train idle: $FRAGMENTS unreleased changes since $TAG"
+          body="The release train has not moved in $DAYS days (since $TAG): $COMMITS commits and $FRAGMENTS changelog.d/ fragments are sitting on main with no version bump, past the release-train check's thresholds (.github/workflows/release-train.yml). While this persists, fixes merged to main reach no npm install -g user and downstream consumers keep running the old version. Cut the release: roll the changelog.d/ fragments into the next CHANGELOG.md section and bump package.json (the routine release procedure in CONTRIBUTING.md; the roll mechanics and recovery are in runbooks/publish-failure.md); auto-release.yml then tags and publishes. Detected by $GITHUB_WORKFLOW: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"Release train idle:\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            # lifecycle/frozen keeps the stale bot from closing a still-live
+            # alert (#688); if the label is gone, alert without it rather than not at all.
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --label lifecycle/frozen \
+              || { echo "::warning::could not apply the lifecycle/frozen label; opening the alert without it, so the stale bot may close it"; gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; }
+          fi
+
+      # The recovery half of the alert step (#677): a healthy measurement
+      # means a release was cut, so close the open tracker. An open
+      # "Release train idle:" issue must mean the train is idle now, and the
+      # next idle period opens a fresh issue instead of appending to a
+      # recovered thread.
+      - name: Close the idle tracker once the train is healthy
+        if: steps.train.outputs.idle == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.train.outputs.tag }}
+          DAYS: ${{ steps.train.outputs.days }}
+          FRAGMENTS: ${{ steps.train.outputs.fragments }}
+        run: |
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"Release train idle:\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: $DAYS days since $TAG and $FRAGMENTS changelog.d/ fragments waiting, under the release-train thresholds: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
