@@ -1,0 +1,132 @@
+import { execFileSync } from 'node:child_process';
+import { lstatSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { callSocket, type ControlReply, type ControlRequest } from './control-protocol.js';
+import { resolveRunDir } from './run-dir.js';
+
+/**
+ * Sessions that do not live on a tmux server. Their host (crux with the
+ * libghostty backend) serves `<run-dir>/sessions/<name>.sock`, and pluk
+ * drives them through it exactly where it would otherwise run tmux. A session
+ * with a live control socket always wins over a tmux session of that name.
+ */
+
+const CONTROL_TIMEOUT_MS = 5000;
+/** A capture with scrollback or a long typed text exceeds execFileSync's 1 MiB default. */
+const CONTROL_MAX_BUFFER = 64 * 1024 * 1024;
+
+const CLIENT = fileURLToPath(new URL('./control-client.js', import.meta.url));
+
+/** Absolute, so commands built from it work from any directory. */
+export function controlSocketPath(session: string, runDir?: string): string {
+  return join(resolve(resolveRunDir(runDir)), 'sessions', `${session}.sock`);
+}
+
+/**
+ * True when a control socket this user may trust exists for the session.
+ * Whoever owns the socket receives what pluk types and supplies what it
+ * captures, so in a shared run dir another user's socket is ignored.
+ */
+export function hasControlSocket(session: string, runDir?: string): boolean {
+  // The same rule as validateSessionName, without throwing: tmux allows
+  // names that can never have a socket.
+  if (!/^[A-Za-z0-9_-]+$/.test(session)) return false;
+  try {
+    const info = lstatSync(controlSocketPath(session, runDir));
+    return info.isSocket() && (process.getuid === undefined || info.uid === process.getuid());
+  } catch {
+    return false;
+  }
+}
+
+/** Runs several requests in one child process; failures come back as `ok: false`. */
+function controlCalls(calls: Array<{ path: string; request: ControlRequest }>): ControlReply[] {
+  const out = execFileSync(process.execPath, [CLIENT, 'call'], {
+    input: JSON.stringify(calls),
+    encoding: 'utf-8',
+    stdio: ['pipe', 'pipe', 'ignore'],
+    timeout: CONTROL_TIMEOUT_MS,
+    maxBuffer: CONTROL_MAX_BUFFER,
+  });
+  return JSON.parse(out) as ControlReply[];
+}
+
+/** Runs one request against a session, throwing when it fails. */
+export function controlCall(session: string, request: ControlRequest, runDir?: string): ControlReply {
+  const [reply] = controlCalls([{ path: controlSocketPath(session, runDir), request }]);
+  if (!reply!.ok) throw new Error(reply!.error ?? 'session control failed');
+  return reply!;
+}
+
+function controlInfo(names: string[], runDir?: string): Map<string, ControlReply> {
+  const candidates = names.filter(name => hasControlSocket(name, runDir));
+  if (candidates.length === 0) return new Map();
+  const replies = controlCalls(candidates.map(name => ({ path: controlSocketPath(name, runDir), request: { op: 'info' } })));
+  return new Map(candidates.map((name, i) => [name, replies[i]!]));
+}
+
+/** State of each named session that is alive behind a control socket. */
+export function controlSessions(names: string[], runDir?: string): Map<string, ControlReply> {
+  return new Map([...controlInfo(names, runDir)].filter(([, reply]) => reply.ok && !reply.exited));
+}
+
+/**
+ * The named sessions not known to have ended: the ones that answer, and the
+ * ones whose host exists but did not. For callers that delete an ended
+ * session's data, where a host that is only slow must not read as ended.
+ */
+export function controlSessionsNotEnded(names: string[], runDir?: string): Set<string> {
+  try {
+    const ended = ({ ok, exited, code }: ControlReply): boolean => (ok ? exited === true : code === 'ECONNREFUSED' || code === 'ENOENT');
+    return new Set([...controlInfo(names, runDir)].filter(([, reply]) => !ended(reply)).map(([name]) => name));
+  } catch {
+    return new Set(names.filter(name => hasControlSocket(name, runDir)));
+  }
+}
+
+/**
+ * True when the session is alive behind a control socket. A socket left by a
+ * killed host refuses connections and reads as absent; a host that does not
+ * answer throws, like tmuxHasSession on a wedged server.
+ */
+export function controlHasSession(session: string, runDir?: string): boolean {
+  const reply = controlInfo([session], runDir).get(session);
+  if (reply?.code === 'ETIMEDOUT') throw new Error(`session "${session}": ${reply.error}`);
+  return reply !== undefined && reply.ok && !reply.exited;
+}
+
+/** The visible screen, as `tmux capture-pane -p` prints it. Asynchronous: capture mode polls it every second. */
+export async function controlCapture(session: string, runDir?: string): Promise<string> {
+  const reply = await callSocket(controlSocketPath(session, runDir), { op: 'capture' });
+  if (!reply.ok) throw new Error(reply.error);
+  if (reply.exited) throw new Error('session exited');
+  return reply.text ?? '';
+}
+
+/** Interactive, like tmuxAttach: returns when the user detaches or the session ends. */
+export function controlAttach(session: string, runDir?: string): void {
+  execFileSync(process.execPath, [CLIENT, 'attach', controlSocketPath(session, runDir)], { stdio: 'inherit' });
+}
+
+/** Starting a host includes the session's process, not only a socket call. */
+const HOST_START_TIMEOUT_MS = 15_000;
+
+/** Starts a detached crux-session host running the user's shell, like `tmux new-session -d`. */
+export function controlNewSession(session: string, workDir: string, runDir: string, backend: string): void {
+  try {
+    execFileSync(
+      process.env['PLUK_CRUX_SESSION_BIN'] || 'crux-session',
+      ['--detach', `--name=${session}`, `--dir=${workDir}`, `--run-dir=${runDir}`, `--backend=${backend}`],
+      { encoding: 'utf-8', stdio: ['ignore', 'ignore', 'pipe'], timeout: HOST_START_TIMEOUT_MS },
+    );
+  } catch (err) {
+    const { code, stderr } = err as { code?: string; stderr?: string };
+    if (code === 'ENOENT') {
+      throw new Error(
+        `--backend=${backend} needs crux-session on PATH (or PLUK_CRUX_SESSION_BIN), built from hivecommons/crux with -tags libghostty`,
+      );
+    }
+    throw new Error(`could not start a ${backend} session: ${stderr?.trim() || (err as Error).message}`);
+  }
+}

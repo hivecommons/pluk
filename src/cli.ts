@@ -4,7 +4,7 @@
 // text. The subcommand implementations live in sibling modules so concurrent
 // PRs touch separate files instead of one 800-line hotspot (#725): the
 // streaming pair in cli-subscribe.ts and cli-watch.ts, the one-shot commands
-// (attach, sessions, send, patterns, clean) in cli-commands.ts.
+// (attach, open, sessions, send, patterns, clean) in cli-commands.ts.
 
 import { basename } from 'node:path';
 import { ANSI_BOLD, ANSI_CYAN, ANSI_DIM, paintStdout } from './ansi.js';
@@ -13,13 +13,14 @@ import { packageVersion } from './version.js';
 import { COMMAND_FLAGS, parseArgs } from './cli-args.js';
 import { cmdSubscribe } from './cli-subscribe.js';
 import { cmdWatch } from './cli-watch.js';
-import { cmdAttach, cmdClean, cmdPatterns, cmdSend, cmdSessions } from './cli-commands.js';
+import { cmdAttach, cmdClean, cmdOpen, cmdPatterns, cmdSend, cmdSessions } from './cli-commands.js';
 
 function usage(): void {
   console.log(`${paintStdout(ANSI_BOLD, 'pluk')} — structured events from AI agent terminal output
 
 ${paintStdout(ANSI_CYAN, 'Usage:')}
-  pluk attach <session> [--cli=claude] [--rationguard] [--rationguard-bin=<cmd>] [--rebuttal=send] [--dangerous] [--verbose] [--command=<cmd>] [--cli-args=<args>] [--run-dir=<path>] [--no-raw] [--dir=<path>] [--no-open] [--require-capture]
+  pluk attach <session> [--cli=claude] [--rationguard] [--rationguard-bin=<cmd>] [--rebuttal=send] [--dangerous] [--verbose] [--command=<cmd>] [--cli-args=<args>] [--run-dir=<path>] [--no-raw] [--dir=<path>] [--no-open] [--require-capture] [--backend=tmux|libghostty]
+  pluk open <session> [--run-dir=<path>]
   pluk sessions [--run-dir=<path>] [--json] [--active]
   pluk subscribe <session> [--run-dir=<path>] [--filter=type1,type2] [--from-beginning] [--verbose] [--diagnostics[=secs]] [--stall-after=<secs>] [--exit-on-gap]
   pluk watch <session> [--cli=claude] [--filter=type1,type2] [--include-raw] [--capture[=ms]] [--diagnostics[=secs]] [--patterns-dir=<dir>] [--pane=<pane>] [--run-dir=<path>]
@@ -29,11 +30,12 @@ ${paintStdout(ANSI_CYAN, 'Usage:')}
   pluk version
 
 ${paintStdout(ANSI_CYAN, 'Commands:')}
-  attach      Create tmux session, start AI CLI, wire pluk + rationguard
+  attach      Create tmux (or libghostty) session, start AI CLI, wire pluk + rationguard
+  open        Connect this terminal to a running session (C-b d detaches)
   sessions    List active pluk-monitored sessions (alias: ls)
   subscribe   Tail a pluk JSONL log file (from pluk watch or any other publisher)
-  watch       Classify stdin line-by-line, or poll whole tmux frames (--capture) (alias: classify)
-  send        Send text to a tmux session (inject rebuttals, commands)
+  watch       Classify stdin line-by-line, or poll whole rendered frames (--capture) (alias: classify)
+  send        Send text to a session (inject rebuttals, commands)
   clean       Prune ended sessions' logs and per-session stats snapshots older than a retention age
   patterns    Show loaded patterns for a CLI
   version     Print version
@@ -115,6 +117,9 @@ function main(): void {
     switch (command) {
       case 'attach':
         cmdAttach(rest);
+        break;
+      case 'open':
+        cmdOpen(rest);
         break;
       case 'sessions':
       case 'ls':

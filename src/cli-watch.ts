@@ -86,13 +86,14 @@ export function cmdWatch(args: string[]): void {
     includeRaw: flags['include-raw'] === 'true' || noPatternSet,
     mode: capture ? 'capture' : 'stream',
     pane: flags['pane'],
+    runDir: flags['run-dir'],
     captureIntervalMs,
-    // A capture watcher that can no longer poll tmux is a dead pipeline with
-    // a live pid: report it once and exit 1 so a supervisor — or an operator
-    // reading the runbook — sees the dependency failure instead of a healthy
-    // quiet session (#570).
+    // A capture watcher that can no longer poll its session's host is a dead
+    // pipeline with a live pid: report it once and exit 1 so a supervisor —
+    // or an operator reading the runbook — sees the dependency failure
+    // instead of a healthy quiet session (#570).
     onCaptureFailureExit() {
-      log('error', `tmux capture-pane has failed continuously (${CAPTURE_FAILURE_EXIT_COUNT} polls in a row or ${Math.round(CAPTURE_FAILURE_EXIT_MS / 1000)}s, whichever comes first) — the pane or tmux server is gone, so no events can flow; exiting (see runbooks/session-monitoring-failure.md)`);
+      log('error', `capture-pane has failed continuously (${CAPTURE_FAILURE_EXIT_COUNT} polls in a row or ${Math.round(CAPTURE_FAILURE_EXIT_MS / 1000)}s, whichever comes first) — the pane, its session or its host is gone, so no events can flow; exiting (see runbooks/session-monitoring-failure.md)`);
       process.exit(1);
     },
     outputErrors,

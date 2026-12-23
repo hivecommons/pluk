@@ -17,6 +17,9 @@ Requirements:
 - Node.js 22 or newer
 - tmux, a tool that keeps terminal sessions running (`attach`, `send` and
   `watch --capture` drive those sessions)
+- For `--backend=libghostty` only: `crux-session` from
+  [Crux](https://github.com/hivecommons/crux) on `PATH`; see
+  [Sessions without tmux](#sessions-without-tmux)
 - For the live examples, an installed and authenticated coding-agent CLI
   such as Claude Code; pluk does not install or sign in to it for you
 
@@ -63,6 +66,21 @@ pluk attach my-agent --cli=goose
 
 By default, pluk attaches to the tmux session. Without `--rationguard`, it attaches in the current terminal. With `--rationguard` on macOS (iTerm2 / Terminal.app), it opens a new terminal window; elsewhere it prints a `tmux attach -t <session>` hint, since rationguard runs in the foreground. Use `--no-open` to suppress this: without `--rationguard` the session is left detached and the attach hint is printed instead; with `--rationguard` it suppresses the new window (macOS) or the hint (elsewhere).
 
+## Sessions Without tmux
+
+pluk can also run on sessions hosted by [Crux](https://github.com/hivecommons/crux)'s `crux-session`, which keeps each terminal in [libghostty](https://github.com/ghostty-org/ghostty)'s VT library instead of a tmux server:
+
+```bash
+pluk attach my-agent --cli=claude --backend=libghostty   # or PLUK_SESSION_BACKEND=libghostty
+pluk open my-agent                                       # connect again; C-b d detaches
+```
+
+`crux-session` must be on `PATH` (or named by `PLUK_CRUX_SESSION_BIN`) and built with `-tags libghostty`. Each session is its own process, so it keeps running when the terminal, pluk or whatever started it exits.
+
+The other commands need no backend flag. A session is reachable when its host serves `<run-dir>/sessions/<session>.sock`, and `attach`, `send`, `open`, `sessions` and `watch --capture` use that socket when it exists, and tmux otherwise. So use the same run directory (`--run-dir` or `PLUK_RUN_DIR`) as the session was started with: `pluk send` with another one looks on tmux. A live socket wins over a tmux session of the same name, and a socket owned by another user is ignored.
+
+`subscribe`, the event log and rationguard detection work the same on both. `--rebuttal=send` needs a rationguard release that bundles a pluk with this feature: rationguard sends with its own bundled `pluk-send`, and an older one only knows tmux and prints `Rebuttal delivery failed`. Differences: `--pane` is a tmux target and has no meaning here, and detaching is always `C-b d` whatever your tmux prefix is.
+
 ## See What's Running
 
 ```bash
@@ -92,7 +110,7 @@ naming the directory and exits 1 instead of reporting an empty fleet; a run
 dir with no `logs/` directory yet is the normal empty state and exits 0
 (unless capture-only sessions left stats snapshots behind).
 
-`MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and the session's own `<run-dir>/stats/watch-<session>.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence); when no per-session snapshot exists (a watcher too old to write one) the shared `<run-dir>/stats/watch.json` is the fallback. It is `capture` when tmux is alive, no pipe is open, but the session's own snapshot is fresh — a capture-mode watcher, which polls tmux and opens no pipe-pane (the shared `watch.json` cannot earn this label: a sibling watcher rewrites it). It is `no-pipe` when tmux is alive without a pipe and no fresh snapshot of the session's own, `stale` when the pipe is open but the snapshot that applies is missing or older than that, and `dead` when the tmux session is gone. The shared `watch.json` is rewritten by every watcher in the run dir, so judging each row on the session's own snapshot keeps a live sibling watcher from masking a hung one; on the fallback, `stale` means no watcher in this run dir is publishing.
+`MONITORING` (JSON keys `panePiped` and `monitoring`) is `ok` when the session's tmux pane has an open pipe-pane (`pane_pipe` is 1) and the session's own `<run-dir>/stats/watch-<session>.json` was updated within the last 60 seconds (twice the watcher's 30 second cadence); when no per-session snapshot exists (a watcher too old to write one) the shared `<run-dir>/stats/watch.json` is the fallback. It is `capture` when the session is alive, no pipe is open, but the session's own snapshot is fresh — a capture-mode watcher, which polls the session and opens no pipe-pane (the shared `watch.json` cannot earn this label: a sibling watcher rewrites it). It is `no-pipe` when the session is alive without a pipe and no fresh snapshot of the session's own, `stale` when the pipe is open but the snapshot that applies is missing or older than that, and `dead` when the session is gone. For a [session without tmux](#sessions-without-tmux) the same values come from its control socket, and the JSON row carries `backend` (for example `libghostty`). The shared `watch.json` is rewritten by every watcher in the run dir, so judging each row on the session's own snapshot keeps a live sibling watcher from masking a hung one; on the fallback, `stale` means no watcher in this run dir is publishing.
 
 After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 1 and for the session's own `stats/watch-<session>.json` to be written after wiring started. The shared `stats/watch.json` does not count here: every watcher in the run dir rewrites it, so a live sibling watcher could otherwise mask this session's watcher never starting. If that does not happen it keeps its exit code, prints a warning pointing to [runbooks/attach-failure.md](runbooks/attach-failure.md) and omits the "Session ready" hint. Pass `--require-capture` to turn that outcome — and the missing-pluk-binary skip that leaves the pipe-pane unwired — into exit 1 with the warning, so a scripted caller that checks the exit status sees the session is running unmonitored instead of a success.
 
@@ -100,7 +118,7 @@ After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 
 
 Session logs stay in the run dir after a session ends, so on a long-lived
 host the listing eventually includes long-dead sessions. `pluk sessions
---active` lists only sessions still alive in tmux (without reading the stale
+--active` lists only sessions still alive, in tmux or behind a control socket (without reading the stale
 logs), and `pluk clean --older-than=<days>` prunes ended sessions' logs and
 per-session stats snapshots on a retention age — see [Run dir
 growth](runbooks/run-dir-growth.md).
@@ -155,8 +173,10 @@ tmux attach -t my-agent
 | `PLUK_LOG_MAX_BYTES` | `10485760` (10 MiB) | Positive integer byte cap for a session's event log: once exceeded, the log is trimmed to the newest lines that fit under it |
 | `PLUK_LOG_FORMAT` | `text` | Set exactly `json` for one `{"ts":"...","level":"info","message":"..."}` JSON object per pluk stderr diagnostic (`ts` is ISO 8601 wall-clock time, so a redirected log can be aligned with an incident timeline); other values retain human-readable text. `--diagnostics` health summaries are always JSON and unaffected by this variable |
 | `PLUK_LOG_KEEP_LINES` | `5000` | Positive integer; keep up to this many trailing lines across rotation, within the `PLUK_LOG_MAX_BYTES` cap |
-| `PLUK_LOG_RETENTION_DAYS` | *(unset)* | Positive integer; default retention age in days for `pluk clean`, which prunes the event log and per-session stats snapshot of a session that no longer exists in tmux once the file's mtime is at least this old. Unset or invalid keeps retention off (`pluk clean` then requires `--older-than`) |
+| `PLUK_LOG_RETENTION_DAYS` | *(unset)* | Positive integer; default retention age in days for `pluk clean`, which prunes the event log and per-session stats snapshot of a session that no longer exists (in tmux or behind a control socket) once the file's mtime is at least this old. Unset or invalid keeps retention off (`pluk clean` then requires `--older-than`) |
 | `PLUK_RATIONGUARD_BIN` | *(unset)* | Rationguard command for `pluk attach --rationguard` when it is not on `PATH`; same as `--rationguard-bin` |
+| `PLUK_SESSION_BACKEND` | `tmux` | What hosts the sessions `pluk attach` creates: `tmux` or `libghostty`; same as `--backend` |
+| `PLUK_CRUX_SESSION_BIN` | `crux-session` on `PATH` | The `crux-session` executable that `--backend=libghostty` starts |
 | `NO_COLOR` | *(unset)* | When set, `pluk --help`, `pluk sessions`, `pluk patterns` and all stderr diagnostics are written without ANSI colour codes even on a TTY (colour is already off when the stream is not a TTY) |
 
 `PLUK_LOG_MAX_BYTES`, `PLUK_LOG_KEEP_LINES` and `PLUK_LOG_FORMAT` are read by the `pluk watch` that writes the log. `tmux pipe-pane` runs that watcher under the tmux server's environment, not your shell's, so `pluk attach` forwards all three on the pipe-pane command line (alongside `PLUK_RUN_DIR`) when they are set in the shell that runs it. When wiring `pipe-pane` by hand as above, prefix them onto the command yourself, e.g. `"PLUK_RUN_DIR=$PLUK_RUN_DIR PLUK_LOG_MAX_BYTES=1000000 pluk watch ..."`.
@@ -170,11 +190,12 @@ tmux attach -t my-agent
 | Command | What it does |
 |---------|-------------|
 | `pluk attach <session>` | Create tmux + start CLI + wire pluk (+ rationguard) |
+| `pluk open <session>` | Connect this terminal to a running session (`C-b d` detaches) |
 | `pluk sessions` | List active pluk-monitored sessions (`pluk ls` is an alias) |
 | `pluk subscribe <session>` | Tail a pluk JSONL log (like `tail -f`) |
 | `pluk watch <session>` | Classify stdin line-by-line (`pluk classify` is an alias) |
-| `pluk send <session> --text="..." --enter` | Send text to a tmux session |
-| `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive in tmux is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
+| `pluk send <session> --text="..." --enter` | Send text to a session |
+| `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive, in tmux or behind a control socket, is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
 | `pluk patterns --cli=claude` | Show loaded patterns for a CLI |
 | `pluk version` | Print the installed version |
 | `pluk <command> --help` / `-h` | Show usage (works after any subcommand) |
@@ -216,6 +237,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `--rationguard-bin=<cmd>` | Explicit rationguard command to run instead of the one on `PATH`, e.g. `--rationguard-bin='npx --yes @hivecommons/rationguard@0.13.0'` (also `PLUK_RATIONGUARD_BIN`); the flag is ignored with a warning without `--rationguard` |
 | `--rebuttal=log\|send` | Log rebuttals or auto-send them when rationguard detects excuses; other values exit with code 2 before attaching. Ignored with a warning without `--rationguard` |
 | `--dangerous` | Skip CLI permission prompts (`--dangerously-skip-permissions` for claude, `--allow-all-tools` for copilot, `--full-auto` for codex, `GOOSE_MODE=auto` for goose, `--approval-mode yolo` for omp, `--approval-mode yolo` for bob, `--yolo` for gemini, `--yes-always` for aider) |
+| `--backend=tmux\|libghostty` | What hosts a new session (default `tmux`, or `PLUK_SESSION_BACKEND`); other values exit with code 2. An existing session stays on its host; see [Sessions without tmux](#sessions-without-tmux) |
 | `--dir=/path` | Working directory for the agent (must be an existing directory) |
 | `--cli-args="..."` | Extra arguments to pass to the CLI |
 | `--no-open` | Don't attach: without `--rationguard`, leave the session detached and print the attach hint; with `--rationguard`, don't open a new window (macOS) or print the hint (elsewhere) |
@@ -230,7 +252,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `watch` | `--cli=claude` | CLI whose patterns classify the output; if no pattern set exists for the name (and none in `--patterns-dir`), pluk warns once on stderr and emits only `raw_output` (exit 0). `pluk patterns --cli=<name>` reports `no pattern set for <name>` and lists the available names |
 | `watch` | `--filter=type1,type2` | Emit only the listed event types (also accepted by `subscribe`); unknown or empty entries exit 2 |
 | `watch` | `--include-raw` | Also emit `raw_output` events |
-| `watch` | `--capture[=ms]` | Instead of reading stdin, poll `tmux capture-pane` and classify each whole rendered frame; useful for TUIs whose pipe-pane stream has no line feeds. Interval in milliseconds (positive integer), default `1000`. With `--include-raw`, `raw_output` `data.line` is a whole ANSI-stripped screen. Exits 1 with a stderr error after 60 consecutive failed polls or 60 s of continuous `tmux capture-pane` failure |
+| `watch` | `--capture[=ms]` | Instead of reading stdin, poll `tmux capture-pane` (or the session's control socket) and classify each whole rendered frame; useful for TUIs whose pipe-pane stream has no line feeds. Interval in milliseconds (positive integer), default `1000`. With `--include-raw`, `raw_output` `data.line` is a whole ANSI-stripped screen. Exits 1 with a stderr error after 60 consecutive failed polls or 60 s of continuous `tmux capture-pane` failure |
 | `watch` | `--pane=<target>` | tmux pane to poll in `--capture` mode (defaults to the session name); emitted events carry it in their `pane` field |
 | `watch` | `--patterns-dir=<dir>` | Load pattern files from this directory; a missing or unreadable `<cli>.patterns` is reported once on stderr and the bundled set is used |
 | `patterns` | `--patterns-dir=<dir>` | Show the patterns loaded from this directory (same lookup and stderr warning as `watch`) |
@@ -238,9 +260,9 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures` (at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count), `emitErrors`, `classifyErrors`, `inputErrors`, `outputErrors` or `logRotationFailures` rising between reads: a watcher discarding its input, classified events or sink writes, swallowing output and process faults, or a session log that can no longer be rotated and grows without bound), or the session's tmux pane having no pipe-pane open while tmux is alive — the same fact the `MONITORING` column of `pluk sessions` reports as `no-pipe`: a stream-mode watcher stays fresh, live and error-free in that state while no input can ever reach it, and only tmux answering that the session is alive and unpiped counts (a capture-mode watcher, `framesPolled` above 0, is exempt since it polls `tmux capture-pane` instead); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
 | `subscribe` | `--exit-on-gap` | Exit 1 with an error the moment a log rotation gets ahead of the subscriber (`rotationGaps` rises: its last delivered line was rotated away, so the lines in between were never delivered). The kept tail is still delivered first; restart with `--from-beginning` to replay the whole log. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
-| `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` accepts it too |
+| `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` and `open` accept it too |
 | `sessions` | `--json` | Print the session list as JSON instead of a table, as an object `{"sessions":[...]}` that also carries a `tmuxError` string when `tmux list-sessions` failed (tmux missing or the server down, so every row reads as not tmux-alive — the key is absent when the read was healthy), so a consumer can tell "all sessions dead" from "tmux unreachable"; exits 1 (with `{"sessions":[]}` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
-| `sessions` | `--active` | List only sessions whose tmux session still exists; ended sessions' logs are skipped without being read, so the listing stays cheap on a run dir that has accumulated stale logs |
+| `sessions` | `--active` | List only sessions that still exist, in tmux or behind a control socket; ended sessions' logs are skipped without being read, so the listing stays cheap on a run dir that has accumulated stale logs |
 | `clean` | `--older-than=<days>` | Positive integer retention age: a session's log and per-session stats snapshots (`stats/watch-<session>.json`, `stats/subscribe-<session>.json`) are pruned only when the session no longer exists in tmux **and** the file's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
 | `clean` | `--dry-run` | Report which files a real run would prune, and the kept count, without deleting anything |
 | `clean` | `--json` | Print the prune result as JSON (`runDir`, `olderThanDays`, `dryRun`, `pruned` paths, `kept`, `failures`) instead of a summary line; exit 1 when any file could not be removed |
@@ -407,6 +429,7 @@ that the totals restarted from zero.
 and a failed write also prints a `could not write stats/send.json` warning to
 the sending process's stderr, so a supervisor capturing it can tell a stale
 snapshot from transport health.
+Sends to a session without tmux go through the same counters.
 `pluk send` resolves the directory from `--run-dir`, else `PLUK_RUN_DIR`, else
 the default, while attach uses its selected run directory. A watcher does not
 send tmux keys.
@@ -764,7 +787,7 @@ The rules above keep version 1 additive forever. When a change cannot be made ad
 
 ## Send Command
 
-Inject text into a running tmux session — used by rationguard to send rebuttals, or by you to send commands:
+Inject text into a running session — used by rationguard to send rebuttals, or by you to send commands:
 
 ```bash
 # Send text and press Enter
