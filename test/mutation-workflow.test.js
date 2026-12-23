@@ -332,3 +332,104 @@ test('line-range guard flags a node that crosses the cut', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// #669: every job in this workflow is advisory or continue-on-error, so a
+// nightly that measures nothing used to finish green with no durable signal
+// (the silent-death mode of #425, #462 and #496). The notify job must follow
+// the fossa/auto-release search-then-create convention for exactly the two
+// total-failure shapes — select failed, or no shard produced a measurement —
+// and stay quiet on the known degraded states: per-shard timeouts (the state
+// #662 tracked before #674 raised the bound), a run cancelled mid-flight,
+// and an empty selection.
+test('mutation notify job waits for every shard and can write issues', () => {
+  assert.match(workflow, /\n  notify:\n    name: [^\n]*\n    needs: \[select, mutation\]\n    if: always\(\)\n/);
+  assert.match(workflow, /SELECT_RESULT: \$\{\{ needs\.select\.result \}\}/);
+  assert.match(workflow, /FILES: \$\{\{ needs\.select\.outputs\.files \}\}/);
+  const notify = workflow.split('\n  notify:')[1];
+  assert.match(notify, /issues: write/);
+  assert.match(notify, /actions: read/);
+});
+
+test('mutation notify step alerts on total failure and stays quiet on degraded states', () => {
+  const script = step(workflow, 'Alert that the nightly produced no report');
+  const baseEnv = {
+    ...process.env,
+    GITHUB_REPOSITORY: 'hivecommons/pluk',
+    GITHUB_RUN_ID: '7',
+    GITHUB_WORKFLOW: 'Mutation (advisory)',
+    GITHUB_REF_NAME: 'main',
+    GITHUB_SERVER_URL: 'https://github.com',
+  };
+  // Mock `gh`: `api` answers the artifacts and jobs listings by path, `issue
+  // list` echoes the existing tracking issue number (or nothing), and every
+  // other `issue` subcommand is recorded on stdout for the assertions.
+  const quoted = (lines) => lines.map((l) => `'${l}'`).join(' ');
+  const run = ({ select, files = '["src/a.ts"]', artifacts = ['mutation-report-7-0'], cancelled = [], existing = '' }) =>
+    spawnSync('bash', ['-e', '-c', `
+      gh() {
+        case "$1" in
+          api)
+            case "$3" in
+              *artifacts) printf '%s\\n' ${quoted(artifacts)};;
+              *jobs) printf '%s\\n' ${quoted(cancelled)};;
+            esac ;;
+          issue)
+            if [ "$2" = list ]; then
+              printf '%s\\n' '${existing}'
+            else
+              printf 'gh %s\\n' "$*"
+            fi ;;
+        esac
+      }
+      ${script}
+    `], { env: { ...baseEnv, SELECT_RESULT: select, FILES: files }, encoding: 'utf8' });
+
+  // select failed: alert, comment on an open tracking issue instead of
+  // duplicating it, and fail red so the run is not silently green.
+  for (const [existing, verb] of [['', 'create'], ['42', 'comment 42']]) {
+    const r = run({ select: 'failure', artifacts: [], existing });
+    assert.notEqual(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^gh issue ${verb} `, 'm'));
+    assert.match(r.stdout, /runbooks\/mutation-nightly-failure\.md/);
+    assert.match(r.stdout, /actions\/runs\/7/);
+  }
+
+  // select succeeded and at least one shard measured: quiet and green, even
+  // though other shards report "Not measured" (#662).
+  let r = run({ select: 'success' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /gh issue/);
+  assert.match(r.stdout, /produced a report/);
+
+  // Nothing to mutate, and a run stopped before selection finished: quiet.
+  for (const args of [{ select: 'success', files: '[]' }, { select: 'cancelled' }]) {
+    r = run(args);
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /gh issue/);
+  }
+
+  // No shard measured, but jobs were cancelled (run cancelled mid-flight):
+  // quiet, the next nightly re-measures.
+  r = run({ select: 'success', artifacts: [], cancelled: ['mutation (src/a.ts)', 'mutation (src/cli.ts)'] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /gh issue/);
+
+  // No shard measured and nothing was cancelled: total failure, alert and
+  // fail red — commenting when a tracking issue is already open.
+  for (const [existing, verb] of [['', 'create'], ['42', 'comment 42']]) {
+    r = run({ select: 'success', artifacts: [], existing });
+    assert.notEqual(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^gh issue ${verb} `, 'm'));
+    assert.match(r.stdout, /::error::/);
+  }
+
+  // Only mutation-report-* artifacts count as a measurement. Every shard
+  // uploads a mutation-outcome-<run>-<index> artifact even when Stryker
+  // fails, so a regression that loosens the grep prefix would count those,
+  // silence the alert and pass the cases above — reintroducing the exact
+  // silent-death mode of #669. Pin the prefix.
+  r = run({ select: 'success', artifacts: ['mutation-outcome-7-0', 'mutation-outcome-7-1'] });
+  assert.notEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^gh issue create /m);
+  assert.match(r.stdout, /::error::/);
+});

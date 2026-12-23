@@ -88,7 +88,7 @@ If your PR changes the Test workflow matrix or its `name:` template:
 2. List the new check names in the PR body and have a repository admin update the required status checks of the `main` branch protection rule (repository Settings → Branches → the `main` rule) to match, in the same change. Branch protection is repository settings, so it cannot travel with the PR — call the admin step out in the PR body so it is not forgotten.
 3. Do not work around a mismatch by unrequiring the checks or merging with a bypass. The required matrix is the only pre-merge gate that runs every leg: `auto-release.yml` tags and dispatches `publish.yml` on every push to `main`, and `publish.yml` re-tests a single leg only (Node 22, ubuntu-latest), so a regression visible only on Node 24/26 or macOS would otherwise ship to npm as `latest`.
 
-The [Mutation workflow](.github/workflows/mutation.yml) is deliberately **not** part of that gate. It is advisory (`stryker` `thresholds.break` is null, and every Stryker job is `continue-on-error`) and runs only on a nightly schedule and on manual dispatch. Its shards take 40-95 minutes — a source file too large for one runner window carries a `mutation-shard-cut` comment and runs as one shard per cut (`src/cli.ts`, `src/attach.ts` and `src/subscriber.ts` do today) — which is runner cost a report-only check should not add to every PR, and its `summary` job ends every run with a count of how many shards were measured, so a green nightly cannot hide an unmeasured part of `src/` (#662); until kubestellar/infra#166 marked the `mutation (...)` contexts optional org-wide, Tide also counted them as required for this repo and the pull-request run held merge admission for up to an hour, but that gate is fixed on the Prow side and is not the reason the trigger stays off. Do not add a `pull_request` trigger back: `test/mutation-workflow.test.js` fails `npm test` if one appears.
+The [Mutation workflow](.github/workflows/mutation.yml) is deliberately **not** part of that gate. It is advisory (`stryker` `thresholds.break` is null, and every Stryker job is `continue-on-error`) and runs only on a nightly schedule and on manual dispatch. Its shards take 40-95 minutes — a source file too large for one runner window carries a `mutation-shard-cut` comment and runs as one shard per cut (`src/cli.ts`, `src/attach.ts` and `src/subscriber.ts` do today) — which is runner cost a report-only check should not add to every PR, and its `summary` job ends every run with a count of how many shards were measured, so a green nightly cannot hide an unmeasured part of `src/` (#662), while a nightly that measures nothing at all opens a `Mutation nightly produced no report` tracking issue and finishes red (see `runbooks/mutation-nightly-failure.md`); until kubestellar/infra#166 marked the `mutation (...)` contexts optional org-wide, Tide also counted them as required for this repo and the pull-request run held merge admission for up to an hour, but that gate is fixed on the Prow side and is not the reason the trigger stays off. Do not add a `pull_request` trigger back: `test/mutation-workflow.test.js` fails `npm test` if one appears.
 
 ## Adding or fixing a pattern set
 
@@ -126,30 +126,44 @@ PR #225, which added `omp`, is a complete worked example.
 
 ## Releases
 
-Releases are cut from `main` by a release-preparation PR; the pipeline after
-merge is automated:
+Releases are cut from `main` by hand and published by automation. One PR — the *release roll* — folds the accumulated `changelog.d/` fragments into `CHANGELOG.md` and bumps `package.json`; once it merges, tagging and publishing need no further human steps.
 
-1. Roll every fragment in `changelog.d/` into a new `## <version> - <date>`
-   section of `CHANGELOG.md` and delete the rolled fragments (the 0.13.0
-   preparation PR, #605, is a worked example).
-2. Bump `version` in `package.json` (and `package-lock.json`).
-3. **Consumers to notify:** when the release changes send or attach behavior,
-   open an issue in every repository that bundles `@hivecommons/pluk` as an
-   npm dependency — currently
-   [rationguard](https://github.com/hivecommons/rationguard) — naming the
-   release and the behavior change, so the consumer can bump its dependency
-   and retest. Update this list when a repository starts or stops bundling
-   pluk.
-4. On merge, `auto-release.yml` tags the new version and dispatches
-   `publish.yml`, which re-tests one leg, smoke-tests the tarball and
-   publishes to npm.
+### What is unreleased
 
-A version bump whose `CHANGELOG.md` section is empty does not tag;
-`auto-release.yml` opens an issue when that happens (#611).
+Between releases, user-visible changes land as `changelog.d/` fragments (see [Making changes](#making-changes)). Unrolled fragments accumulating in `changelog.d/` is normal — they are changes that have merged but not yet shipped. To see what the next release would carry:
+
+```sh
+git fetch --tags
+git log --oneline $(git describe --tags --abbrev=0)..HEAD   # merged, unreleased commits
+ls changelog.d/
+```
+
+### The release roll
+
+1. Pick the next version `X.Y.Z`. While the project is `0.x`, user-visible changes have shipped as minor bumps (`0.12.0` → `0.13.0`).
+2. Add a `## X.Y.Z - YYYY-MM-DD` section to the top of `CHANGELOG.md`, just under the `# Changelog` heading, with Keep-a-Changelog subheadings (`### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, `### Security`) as the content requires.
+3. Move each fragment's bullets from `changelog.d/<category>-<slug>.md` under the subheading its filename prefix names (`fixed-…` → `### Fixed`, and so on), editing them to read as one section, and **delete every fragment file you rolled**. A fragment left behind after its bullets were rolled ships the same change twice — again in the next version's section. Fragments that merge while the roll PR is open can be rolled too (re-check `changelog.d/` just before merging) or left to ride the next version.
+4. Bump `"version"` in `package.json` to `X.Y.Z` and keep `package-lock.json` in step: it carries the version twice (the lock root and `packages[""]`), and the 0.13.0 roll (741deff) bumped all three fields. Running `npm install` (or `npm version X.Y.Z`) after editing `package.json` updates the lock for you.
+5. **Consumers to notify:** when the release changes send or attach behavior, open an issue in every repository that bundles `@hivecommons/pluk` as an npm dependency — currently [rationguard](https://github.com/hivecommons/rationguard) — naming the release and the behavior change, so the consumer can bump its dependency and retest. Update this list when a repository starts or stops bundling pluk.
+6. Open one PR carrying the roll and the bump (past rolls used titles like `chore(release): prepare 0.13.0`, e.g. #605). It passes the normal Test matrix like any other PR; the release gates described below run only after the merge.
+
+### What happens on merge
+
+On the push to `main`, [`auto-release.yml`](.github/workflows/auto-release.yml) checks that the tag `vX.Y.Z` does not already exist and that `CHANGELOG.md` has a non-empty `## X.Y.Z` section, then tags the merge commit and dispatches [`publish.yml`](.github/workflows/publish.yml) on the tag. `publish.yml` verifies the tag matches `package.json` and is reachable from `main`, re-runs the test suite (a single leg: Node 22 on ubuntu-latest — the full matrix is the PR gate, see [CI checks and branch protection](#ci-checks-and-branch-protection)), smoke-tests the packed tarball in a scratch project, publishes to npm via Trusted Publishing (there is no `NPM_TOKEN`), and creates the GitHub release with the `## X.Y.Z` section as its notes.
+
+Confirm the ship with:
+
+```sh
+npm view @hivecommons/pluk@latest version
+```
+
+### When it stalls
+
+A version bump **without** a rolled, non-empty `## X.Y.Z` section does not fail anything: `auto-release.yml` skips tagging, finishes green, and opens a `Release stalled: vX.Y.Z has no CHANGELOG section` issue (#611) — the release train then waits silently until the roll lands on `main` (the next push to `main` tags and dispatches). An already-existing `vX.Y.Z` tag also finishes green without publishing. Any failure in the version check, tagging, publish or release steps opens a `Release pipeline failed` issue instead. Both are triaged in [runbooks/publish-failure.md](runbooks/publish-failure.md); withdrawing a version that already reached npm is [runbooks/release-rollback.md](runbooks/release-rollback.md).
 
 ## Operations
 
-For failed publishes, bad releases, or silent monitored sessions, see the [runbooks](runbooks/README.md).
+To cut a release, see [Releases](#releases). For failed publishes, bad releases, or silent monitored sessions, see the [runbooks](runbooks/README.md).
 
 ## Developer Certificate of Origin
 
