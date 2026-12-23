@@ -21,6 +21,13 @@ One or two sentences: what broke, who was affected, how long.
 |------|-------|
 |      |       |
 
+Build the timeline from the run dir's evidence (`<run-dir>/logs/*.jsonl`
+event logs and `stats/*.json` snapshots). Their default location is
+volatile storage — wiped on reboot, removed on full logout — so on a
+rebooted host that evidence is gone; say so explicitly here instead of
+leaving the timeline blank, and note whether `PLUK_RUN_DIR` had been
+pointed at persistent storage.
+
 ## Root cause
 
 What condition made the failure possible, and why existing checks (tests,

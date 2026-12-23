@@ -100,3 +100,8 @@ is a rising `logRotationFailures` (see
 - `pluk clean` with no age available (`--older-than` absent and
   `PLUK_LOG_RETENTION_DAYS` unset or not a positive integer) exits 2 rather
   than guess a retention age.
+- The default run dir is volatile storage (tmpfs wiped on reboot, removed on
+  full logout, or age-cleaned by systemd-tmpfiles under `/tmp`), so the
+  retention model above — ended sessions' logs deliberately kept for days
+  until `pluk clean` selects them — only holds on a run dir pointed at
+  persistent storage via `PLUK_RUN_DIR`.
