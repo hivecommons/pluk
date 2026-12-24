@@ -100,8 +100,8 @@ test('stryker commandRunner marks the run so source-text guards can skip', () =>
 
 // This spawns the guard without the marker, so it cannot itself hold inside
 // the Stryker sandbox; skip it there like the guards it checks.
-test('cli-support-matrix skips its src/attach.ts text guards under PLUK_UNDER_STRYKER', {
-  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'spawns the attach.ts text guard against instrumented source',
+test('cli-support-matrix skips its src/ text guards under PLUK_UNDER_STRYKER', {
+  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'spawns the source-text guards against instrumented source',
 }, () => {
   const run = (env) => {
     const childEnv = { ...process.env, ...env };
@@ -119,7 +119,7 @@ test('cli-support-matrix skips its src/attach.ts text guards under PLUK_UNDER_ST
 
   const sandboxed = run({ PLUK_UNDER_STRYKER: '1' });
   assert.equal(sandboxed.status, 0, sandboxed.stdout + sandboxed.stderr);
-  assert.match(sandboxed.stdout, /^# skipped 6$/m, 'the six attach.ts text guards should skip');
+  assert.match(sandboxed.stdout, /^# skipped 7$/m, 'the seven src/ text guards should skip');
   assert.match(sandboxed.stdout, /^# pass [1-9]/m, 'the README/bundled-patterns tests still run');
 });
 

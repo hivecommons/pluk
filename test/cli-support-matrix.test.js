@@ -227,3 +227,48 @@ test('the prose-list matcher rejects a line that omits a CLI', () => {
   assert.equal(proseNames('Built-in sets for newclix', 'newcli'), false, 'an unmapped CLI name inside another word must not count');
   assert.ok(proseNames('Built-in sets for newcli', 'newcli'), 'an unmapped CLI matches under its own name');
 });
+
+// The bug report form (.github/ISSUE_TEMPLATE/bug_report.yml) offers the CLI
+// and command dropdowns as structured routing; keep them in step with the
+// code so a new CLI or command cannot leave the form behind (#678).
+const bugForm = readFileSync(join(repoRoot, '.github', 'ISSUE_TEMPLATE', 'bug_report.yml'), 'utf-8');
+const cliSource = readFileSync(join(repoRoot, 'src', 'cli.ts'), 'utf-8');
+
+function dropdownOptions(id) {
+  const lines = bugForm.split('\n');
+  const start = lines.findIndex((l) => l.trim() === `id: ${id}`);
+  assert.ok(start >= 0, `bug_report.yml should declare a dropdown with id ${id}`);
+  const opts = [];
+  let inOptions = false;
+  for (const l of lines.slice(start + 1)) {
+    if (/^\s*options:\s*$/.test(l)) {
+      inOptions = true;
+      continue;
+    }
+    if (!inOptions) continue;
+    const m = l.match(/^\s*-\s+(.*\S)\s*$/);
+    if (!m) break;
+    opts.push(m[1]);
+  }
+  assert.ok(opts.length > 0, `dropdown ${id} should list options`);
+  return opts;
+}
+
+test('bug report form --cli dropdown lists every bundled CLI', () => {
+  const offered = dropdownOptions('cli')
+    .map((o) => o.split(' ')[0])
+    .filter((o) => bundled.includes(o))
+    .sort();
+  assert.deepEqual(offered, bundled);
+});
+
+test('bug report form Command dropdown lists every dispatched command', {
+  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/cli.ts, which Stryker instruments in its sandbox',
+}, () => {
+  const words = new Set(dropdownOptions('command').flatMap((o) => [...o.matchAll(/[a-z]+/g)].map((m) => m[0])));
+  const dispatched = [...cliSource.matchAll(/^\s*case '([a-z]+)':/gm)].map((m) => m[1]);
+  assert.ok(dispatched.includes('clean'), 'src/cli.ts should still dispatch commands through case labels');
+  for (const cmd of dispatched.filter((c) => c !== 'version')) {
+    assert.ok(words.has(cmd), `bug_report.yml Command dropdown should offer \`${cmd}\` (dispatched in src/cli.ts)`);
+  }
+});
