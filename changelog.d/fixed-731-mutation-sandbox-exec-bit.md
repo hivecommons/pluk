@@ -1,0 +1,1 @@
+- The nightly mutation run measured nothing because Stryker's sandbox copy drops the executable bit, so the fake crux-session test host failed with `EACCES` in the dry run on every shard; the Stryker command now restores the bit first (#731).

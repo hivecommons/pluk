@@ -98,6 +98,14 @@ test('stryker commandRunner marks the run so source-text guards can skip', () =>
   assert.match(commandRunner.command, /(^|&& )PLUK_UNDER_STRYKER=1 node scripts\/run-tests\.mjs/);
 });
 
+// Stryker copies the project into its sandbox without the executable bit, so
+// the fake crux-session host failed with EACCES in the dry run and the nightly
+// measured nothing (#731). The command restores the bit before running tests.
+test('stryker commandRunner restores the executable bit on test helpers copied into the sandbox', () => {
+  const { commandRunner } = JSON.parse(readFileSync(join(process.cwd(), 'stryker.config.json'), 'utf-8'));
+  assert.match(commandRunner.command, /^chmod \+x test\/helpers\/\*\.js && /);
+});
+
 // This spawns the guard without the marker, so it cannot itself hold inside
 // the Stryker sandbox; skip it there like the guards it checks.
 test('cli-support-matrix skips its src/ text guards under PLUK_UNDER_STRYKER', {
