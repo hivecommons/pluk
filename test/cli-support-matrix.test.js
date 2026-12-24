@@ -262,7 +262,9 @@ test('bug report form --cli dropdown lists every bundled CLI', () => {
   assert.deepEqual(offered, bundled);
 });
 
-test('bug report form Command dropdown lists every dispatched command', sourceText, () => {
+test('bug report form Command dropdown lists every dispatched command', {
+  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/cli.ts, which Stryker instruments in its sandbox',
+}, () => {
   const words = new Set(dropdownOptions('command').flatMap((o) => [...o.matchAll(/[a-z]+/g)].map((m) => m[0])));
   const dispatched = [...cliSource.matchAll(/^\s*case '([a-z]+)':/gm)].map((m) => m[1]);
   assert.ok(dispatched.includes('clean'), 'src/cli.ts should still dispatch commands through case labels');
