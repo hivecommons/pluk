@@ -28,6 +28,8 @@ export interface AttachOptions {
   dangerouslySkipPermissions?: boolean;
   /** Explicit rationguard command (shell words); overrides PATH lookup. */
   rationguardBin?: string;
+  /** Extra arguments appended to the rationguard `watch` command after pluk's own flags. */
+  rationguardArgs?: string[];
   /**
    * Exit 1 when capture is not confirmed (the post-wire verification failed,
    * or no pluk binary was found so the pipe-pane was never wired) instead of
@@ -619,6 +621,7 @@ export function attach(opts: AttachOptions): void {
       `--cli=${cli}`,
       ...(opts.rebuttal ? [`--rebuttal=${opts.rebuttal}`] : []),
       ...(verbose ? ['--verbose'] : []),
+      ...(opts.rationguardArgs ?? []),
     ];
     log(`rationguard command: ${rgArgs.map(shellQuote).join(' ')}`);
 

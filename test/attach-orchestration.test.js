@@ -602,3 +602,25 @@ test('attach to a new session does not warn about --command/--cli-args/--dir', (
   assert.equal(code, 0);
   assert.doesNotMatch(stderr, /but session already exists/);
 });
+
+test('attach forwards AttachOptions.rationguardArgs after pluk flags and matches the reap pattern', async () => {
+  const { rationguardWatcherPattern } = await import('../dist/attach.js');
+  const stubs = makeStubs({ which: ['tmux', 'pluk', 'rationguard'] });
+  const runDir = makeRunDir();
+  const script = `import { attach } from './dist/attach.js'; attach(${JSON.stringify({
+    session: 'agent-rgargs',
+    runDir,
+    noOpen: true,
+    rationguard: true,
+    rationguardArgs: ['--diagnostics', '--log-format=json'],
+  })});`;
+  const res = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, PATH: `${stubs.dir}:${process.env.PATH}` },
+    encoding: 'utf-8',
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const rgLine = stubs.log('rationguard').trim();
+  assert.equal(rgLine, `watch agent-rgargs --run-dir=${runDir} --cli=claude --diagnostics --log-format=json`);
+  const re = new RegExp(rationguardWatcherPattern('agent-rgargs'));
+  assert.ok(re.test(`rationguard ${rgLine}`));
+});

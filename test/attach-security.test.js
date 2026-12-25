@@ -205,3 +205,13 @@ test('pgrepUserScope restricts the watcher reap to the invoking uid', () => {
 test('pgrepUserScope adds nothing on runtimes without getuid', () => {
   assert.deepEqual(pgrepUserScope(null), []);
 });
+
+test('rationguardWatcherPattern matches a watcher spawned with extra rationguardArgs', () => {
+  const defaultRe = new RegExp(rationguardWatcherPattern('agent'));
+  assert.ok(defaultRe.test('rationguard watch agent --run-dir=/run/pluk --cli=claude --diagnostics --log-format=json'));
+
+  const binRe = new RegExp(rationguardWatcherPattern('agent', 'npx --yes @hivecommons/rationguard@0.11.0'));
+  assert.ok(
+    binRe.test('npx --yes @hivecommons/rationguard@0.11.0 watch agent --run-dir=/run/pluk --cli=claude --diagnostics --log-format=json'),
+  );
+});

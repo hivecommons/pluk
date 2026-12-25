@@ -700,6 +700,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `runDir` | string | run-dir resolution | Root holding `logs/` and `stats/` |
 | `rationguard` | boolean | `false` | Start a rationguard watcher for the session (reaps this user's stale watchers for it first) |
 | `rationguardBin` | string | PATH lookup | Explicit rationguard command (shell words); overrides PATH lookup |
+| `rationguardArgs` | string[] | — | Extra arguments appended to the rationguard `watch` command after pluk's own flags |
 | `rebuttal` | `'log' \| 'send'` | — | Rationguard rebuttal mode: `send` injects text into the session, `log` only records |
 | `dangerouslySkipPermissions` | boolean | `false` | Launch the CLI with its permission-skip flag (see `--dangerous`). Only bypass prompts in an environment you have deliberately isolated and authorized |
 | `noRaw` | boolean | `false` | Do not include raw output events |
