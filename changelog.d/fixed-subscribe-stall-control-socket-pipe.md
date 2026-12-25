@@ -1,0 +1,1 @@
+- `pluk subscribe --stall-after=<secs>` now judges the pipe of a session with a live control socket from its host's `info` reply (`piped`) instead of asking tmux, so a libghostty session with no pipe open is reported, and an unpiped tmux session of the same name no longer makes a piped one look dead. A host that does not answer proves nothing (#742).

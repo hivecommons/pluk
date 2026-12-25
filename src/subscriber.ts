@@ -7,6 +7,7 @@ import { type PlukEvent, type PlukEventType, classifyLine, EVENT_VERSION } from 
 import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { sanitizeField } from './ansi.js';
 import { log } from './diagnostics.js';
+import { controlPipeDetached } from './control.js';
 import { tmuxPanePipeActive } from './tmux.js';
 
 const POLL_INTERVAL_MS = 200;
@@ -24,6 +25,7 @@ const SNAPSHOT_OTHER_SESSION_REASON = 'the publisher snapshot is attributed to a
 const PATTERN_DRIFT_REASON = 'input is flowing but no pattern matches — the monitored CLI output format may have drifted';
 const SNAPSHOT_NO_PID_REASON = 'the publisher snapshot has no pid';
 const NO_PIPE_REASON = 'the tmux session is alive but no pipe-pane is open on its pane, so no input can ever reach the watcher — re-run pluk attach';
+const NO_HOST_PIPE_REASON = 'the session host is alive but has no pipe open, so no input can ever reach the watcher — re-run pluk attach';
 /**
  * Failed capture polls in an unbroken run before `captureFailures` counts as a
  * dead publisher. The run only grows across snapshot reads in which nearly
@@ -102,9 +104,9 @@ export interface SubscriberOptions {
    * is discarding its input (rising capture/emit/classify/input errors, or
    * input flowing while no pattern matches for a further full stall window,
    * unlike the error counters, where one rise between reads is enough), or
-   * the session's tmux pane has no pipe-pane open while tmux is alive (a
-   * stream-mode watcher stays fresh and error-free in that state, yet no
-   * input can ever reach it) — or
+   * the session is alive with no pipe open, as reported by its control-socket
+   * host or, when it has none running, by tmux (a stream-mode watcher stays
+   * fresh and error-free in that state, yet no input can ever reach it) — or
    * when lines keep arriving for this long but none are well-formed pluk
    * events (`malformedLines` rising: a corrupt or interleaved log). Off by
    * default.
@@ -477,10 +479,11 @@ export class Subscriber extends EventEmitter {
    * silent while the publisher stays fresh, live and error-free). Anything
    * unreadable counts as dead: the caller only asks after the log has already
    * been silent for the stall window. Finally, with the snapshot otherwise
-   * healthy, it fails when the session's tmux pane has no pipe-pane open
-   * while tmux is alive ({@link publisherPipeDetached}): a stream-mode
-   * watcher is healthy-but-inputless in that state, so the log would stay
-   * silent forever with every check above green.
+   * healthy, it fails when the session is alive with no pipe open, as
+   * reported by its control-socket host or, when it has none running, by tmux
+   * ({@link publisherPipeDetached}): a stream-mode watcher is
+   * healthy-but-inputless in that state, so the log would stay silent forever
+   * with every check above green.
    *
    * The session's own `stats/watch-<session>.json` is preferred: the shared
    * `stats/watch.json` is replaced by every watcher in the run dir, so a live
@@ -589,35 +592,40 @@ export class Subscriber extends EventEmitter {
     // — fresh snapshot, live pid, flat counters, no drift (drift needs
     // *advancing* input) — while no input can ever arrive, so the silence
     // stall would poll green forever (#695). Only ask once the snapshot is
-    // otherwise healthy, and only a positive answer from tmux counts.
+    // otherwise healthy, and only a positive answer from the session's host
+    // (its control socket, else tmux) counts.
     if (rising === null && updated !== this.pipeCheckedSnapshotAt) {
       this.pipeCheckedSnapshotAt = updated;
-      if (this.publisherPipeDetached(snap)) return NO_PIPE_REASON;
+      return this.publisherPipeDetached(snap);
     }
     return rising;
   }
 
   /**
-   * True when the session's tmux pane has no pipe-pane open while the
-   * publisher snapshot describes a stream-mode watcher: no input can ever
+   * The breach reason when the session has no pipe open while the publisher
+   * snapshot describes a stream-mode watcher, else null: no input can ever
    * reach it, so for delivery purposes the publisher is dead even though it
-   * keeps republishing a fresh, healthy snapshot. Uses the same seam
-   * `pluk sessions` uses for its MONITORING column (`no-pipe`).
+   * keeps republishing a fresh, healthy snapshot. As for the MONITORING
+   * column of `pluk sessions` (`no-pipe`), a live control socket is asked in
+   * preference to a tmux session of the same name.
    *
    * A capture-mode watcher (`framesPolled` above zero) is exempt: it polls
    * `tmux capture-pane` and never has a pipe-pane, so a missing pipe is its
-   * healthy state, not a breach. A query tmux cannot answer — no tmux
-   * installed, no such session, a wedged server after the query timeout —
-   * throws and proves nothing (a gone session already breaches the
+   * healthy state, not a breach. A control host that does not answer proves
+   * nothing, and tmux is not asked in its place. A query tmux cannot answer —
+   * no tmux installed, no such session, a wedged server after the query
+   * timeout — throws and proves nothing (a gone session already breaches the
    * freshness and liveness objectives once the watcher's EOF'd stdin ends
-   * it), so only a live session that tmux reports as unpiped counts.
+   * it), so only a live session reported as unpiped counts.
    */
-  private publisherPipeDetached(snap: { framesPolled?: unknown }): boolean {
-    if (typeof snap.framesPolled === 'number' && snap.framesPolled > 0) return false;
+  private publisherPipeDetached(snap: { framesPolled?: unknown }): string | null {
+    if (typeof snap.framesPolled === 'number' && snap.framesPolled > 0) return null;
     try {
-      return !tmuxPanePipeActive(this.session);
+      const hostDetached = controlPipeDetached(this.session, this.runDir);
+      if (hostDetached !== undefined) return hostDetached ? NO_HOST_PIPE_REASON : null;
+      return tmuxPanePipeActive(this.session) ? null : NO_PIPE_REASON;
     } catch {
-      return false;
+      return null;
     }
   }
 

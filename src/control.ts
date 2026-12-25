@@ -78,6 +78,11 @@ export function controlSessions(names: string[], runDir?: string): { live: Map<s
   };
 }
 
+/** A reply that proves the session is gone: it exited, or nothing listens on its socket any more. */
+function hasEnded({ ok, exited, code }: ControlReply): boolean {
+  return ok ? exited === true : code === 'ECONNREFUSED' || code === 'ENOENT';
+}
+
 /**
  * The named sessions not known to have ended: the ones that answer, and the
  * ones whose host exists but did not. For callers that delete an ended
@@ -85,11 +90,21 @@ export function controlSessions(names: string[], runDir?: string): { live: Map<s
  */
 export function controlSessionsNotEnded(names: string[], runDir?: string): Set<string> {
   try {
-    const ended = ({ ok, exited, code }: ControlReply): boolean => (ok ? exited === true : code === 'ECONNREFUSED' || code === 'ENOENT');
-    return new Set([...controlInfo(names, runDir)].filter(([, reply]) => !ended(reply)).map(([name]) => name));
+    return new Set([...controlInfo(names, runDir)].filter(([, reply]) => !hasEnded(reply)).map(([name]) => name));
   } catch {
     return new Set(names.filter(name => hasControlSocket(name, runDir)));
   }
+}
+
+/**
+ * Whether the session's host says no pipe is open. Undefined when no control
+ * session of that name is running, so the caller can ask tmux instead. A host
+ * that is there but gives no usable answer proves nothing and reads as false.
+ */
+export function controlPipeDetached(session: string, runDir?: string): boolean | undefined {
+  const reply = controlInfo([session], runDir).get(session);
+  if (reply === undefined || hasEnded(reply)) return undefined;
+  return reply.ok && reply.piped === false;
 }
 
 /**
