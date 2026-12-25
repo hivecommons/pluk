@@ -173,6 +173,21 @@ test('rationguardWatcherPattern matches watchers started with an explicit --rati
   assert.ok(!re.test('npx --yes @hivecommons/rationguardX0Y11Z0 watch SESSION'));
 });
 
+test('rationguardWatcherPattern matches a watcher spawned with extra rationguardArgs', () => {
+  // attach() appends AttachOptions.rationguardArgs after its own flags, so a
+  // watcher carrying forwarded flags must still match the reap pattern built
+  // from the bin alone — that is what lets a wrapper pass rationguardArgs
+  // instead of splicing the flags into the bin, where the reap cannot see
+  // them (#748).
+  const re = new RegExp(rationguardWatcherPattern('agent'));
+  assert.ok(re.test('rationguard watch agent --run-dir=/run --cli=claude --diagnostics=30 --log-format=json'));
+  const bin = 'node /opt/rationguard/cli.js';
+  const reBin = new RegExp(rationguardWatcherPattern('agent', bin));
+  assert.ok(reBin.test('node /opt/rationguard/cli.js watch agent --run-dir=/run --diagnostics'));
+  // A flagged watcher of a different session is still not reaped.
+  assert.ok(!re.test('rationguard watch agent-2 --run-dir=/run --diagnostics=30'));
+});
+
 test('resolveRationguardBin keeps a which-resolved path with spaces as one word', async () => {
   const { resolveRationguardBin } = await import('../dist/attach.js');
   const result = resolveRationguardBin(undefined, {}, () => '/opt/my tools/bin/rationguard');
