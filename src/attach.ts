@@ -29,6 +29,16 @@ export interface AttachOptions {
   /** Explicit rationguard command (shell words); overrides PATH lookup. */
   rationguardBin?: string;
   /**
+   * Extra arguments appended to the spawned rationguard watcher command,
+   * after `watch`, the session name and pluk's own flags. Lets a programmatic
+   * caller forward watcher flags (e.g. `--diagnostics`, `--log-format`)
+   * without composing them into {@link rationguardBin}: the stale-watcher
+   * reap pattern is built from the bin's words immediately followed by
+   * `watch <session>`, so flags spliced into the bin hide the watcher from
+   * the reap (#748). Omitting the field keeps today's command line.
+   */
+  rationguardArgs?: string[];
+  /**
    * Exit 1 when capture is not confirmed (the post-wire verification failed,
    * or no pluk binary was found so the pipe-pane was never wired) instead of
    * warning and exiting 0 (#696). For scripted callers that check the exit
@@ -619,6 +629,7 @@ export function attach(opts: AttachOptions): void {
       `--cli=${cli}`,
       ...(opts.rebuttal ? [`--rebuttal=${opts.rebuttal}`] : []),
       ...(verbose ? ['--verbose'] : []),
+      ...(opts.rationguardArgs ?? []),
     ];
     log(`rationguard command: ${rgArgs.map(shellQuote).join(' ')}`);
 

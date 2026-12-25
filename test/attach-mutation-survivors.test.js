@@ -367,3 +367,38 @@ attach({ session: 'agent-defv', runDir: ${JSON.stringify(makeRunDir())}, noOpen:
   assert.match(res.stderr, /Starting claude: 'claude'/);
   assert.doesNotMatch(res.stderr, /^\[pluk\] /m);
 });
+
+test('attach() appends rationguardArgs after its own flags and the reap pattern still matches the spawn', () => {
+  // No CLI flag carries watcher arguments: AttachOptions.rationguardArgs
+  // exists for programmatic callers (rationguard's attach wrapper), so it is
+  // only reachable through a direct attach() call (#748). The flags must land
+  // after `watch <session>` and pluk's own flags — never between the bin
+  // words and `watch`, where the stale-watcher reap pattern, built from the
+  // bin alone, could no longer match the spawned command line.
+  const stubs = makeStubs({ which: ['tmux', 'pluk', 'rationguard'] });
+  const runDir = makeRunDir();
+  const script = `import { attach } from ${JSON.stringify(ATTACH)};
+attach({ session: 'agent-rga', runDir: ${JSON.stringify(runDir)}, noOpen: true, rationguard: true, rationguardArgs: ['--diagnostics=30', '--log-format=json'] });`;
+  const res = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf-8',
+    timeout: 15000,
+    env: { ...process.env, PATH: `${stubs.dir}:${process.env.PATH}`, TERM_PROGRAM: '' },
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(
+    stubs.log('rationguard').trim(),
+    `watch agent-rga --run-dir=${runDir} --cli=claude --diagnostics=30 --log-format=json`,
+  );
+  // The invariant #748 exists for: every reap pattern the attach ran must
+  // match the command line the spawn produced, forwarded flags included.
+  const spawned = `${stubs.dir}/rationguard ${stubs.log('rationguard').trim()}`;
+  const pgrepCalls = stubs.log('pgrep').trim().split('\n').filter(Boolean);
+  assert.ok(pgrepCalls.length > 0, 'the stale-watcher reap must have run');
+  for (const call of pgrepCalls) {
+    const pattern = call.replace(/^-u \d+ -f /, '');
+    assert.ok(
+      new RegExp(pattern).test(spawned),
+      `reap pattern must match the flagged watcher it may have to reap: ${pattern}`,
+    );
+  }
+});
