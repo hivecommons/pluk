@@ -54,8 +54,8 @@
     "url": "https://github.com/hivecommons/pluk"
   },
   "devDependencies": {
-    "@stryker-mutator/core": "10.1.1",
-    "@stryker-mutator/typescript-checker": "10.1.1",
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/typescript-checker": "10.2.0",
     "@types/node": "^26.1.0",
     "typescript": "^5.8.0"
   },
