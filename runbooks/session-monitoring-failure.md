@@ -252,6 +252,10 @@ alive but behind keeps delivering bytes, so the log is never silent: watch
    - A stderr warning that `tmux list-sessions failed` means the TMUX column
      is unknowable this run, not that every session died; check the tmux
      server separately (`tmux has-session -t "=<session>:"`).
+   - A stderr warning that `control-socket hosts unreachable` (the
+     `controlError` key with `--json`) means the named sessions' hosts did not
+     answer, so they can show as not alive while still running; check the host
+     process before treating the session as ended.
 
 ## Common causes
 

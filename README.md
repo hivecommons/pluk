@@ -269,7 +269,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `subscribe` | `--exit-on-gap` | Exit 1 with an error the moment a log rotation gets ahead of the subscriber (`rotationGaps` rises: its last delivered line was rotated away, so the lines in between were never delivered). The kept tail is still delivered first; restart with `--from-beginning` to replay the whole log. Off by default |
 | `subscribe` | `--verbose` | Show debug output |
 | `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` and `open` accept it too |
-| `sessions` | `--json` | Print the session list as JSON instead of a table, as an object `{"sessions":[...]}` that also carries a `tmuxError` string when `tmux list-sessions` failed (tmux missing or the server down, so every tmux-hosted row reads as not tmux-alive; a session behind a live control socket keeps its own liveness, and the key is absent when no tmux read was needed or the read was healthy), so a consumer can tell "all sessions dead" from "tmux unreachable"; exits 1 (with `{"sessions":[]}` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
+| `sessions` | `--json` | Print the session list as JSON instead of a table, as an object `{"sessions":[...]}` that also carries a `tmuxError` string when `tmux list-sessions` failed (tmux missing or the server down, so every tmux-hosted row reads as not tmux-alive; a session behind a live control socket keeps its own liveness, and the key is absent when no tmux read was needed or the read was healthy), so a consumer can tell "all sessions dead" from "tmux unreachable"; a `controlError` string does the same for control-socket hosts that did not answer (absent when all were reachable); exits 1 (with `{"sessions":[]}` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
 | `sessions` | `--active` | List only sessions that still exist, in tmux or behind a control socket; ended sessions' logs are skipped without being read, so the listing stays cheap on a run dir that has accumulated stale logs |
 | `clean` | `--older-than=<days>` | Positive integer retention age: a session's log and per-session stats snapshots (`stats/watch-<session>.json`, `stats/subscribe-<session>.json`) are pruned only when the session is neither in tmux nor behind a control socket **and** the file's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
 | `clean` | `--dry-run` | Report which files a real run would prune, and the kept count, without deleting anything |
@@ -495,7 +495,7 @@ for (const s of sessions) {
 }
 // discoverSessionsWithStatus() returns the same list plus the read status, so
 // "nothing is monitored" can be told from "the run dir cannot be read":
-// const { sessions, logsDirError, tmuxError } = discoverSessionsWithStatus('/tmp/pluk-run');
+// const { sessions, logsDirError, tmuxError, controlError } = discoverSessionsWithStatus('/tmp/pluk-run');
 
 // Classify individual lines
 const patterns = getPatterns('claude');
@@ -657,7 +657,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `discoverSessions` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionInfo[]` | List the sessions that have logs under a run dir, plus capture-mode sessions known only from their `stats/watch-<session>.json` snapshot. |
 | `discoverSessionsWithStatus` | `(runDir?: string, opts?: DiscoverSessionsOptions) => SessionDiscovery` | The same list plus the status of the reads behind it, so "nothing is monitored" can be told from "the run dir cannot be read". |
 | `SessionInfo` | type | One row: `session`, `cli`, `state`, `lastActivity`, `lastActivityAgo`, `eventCount`, `logFile`, `tmuxAlive`, `panePiped` (a pipe-pane is open), `monitoring` (`'ok'`, `'capture'`, `'no-pipe'`, `'stale'`, `'dead'`), `backend` (`'tmux'`, the backend a live control socket reports such as `'libghostty'`, or `'unknown'`; absent when the session is not alive), `rationguardWatchers` (count of this user's rationguard watchers for the session, or `null` when pgrep could not answer). |
-| `SessionDiscovery` | type | `sessions: SessionInfo[]`, `logsDir`, and optional `logsDirError` (the logs dir exists but could not be read) and `tmuxError` (`tmux list-sessions` failed, so every tmux-hosted session reads as not tmux-alive; sessions behind a live control socket are unaffected, and the key is absent when no tmux read was needed). |
+| `SessionDiscovery` | type | `sessions: SessionInfo[]`, `logsDir`, and optional `logsDirError` (the logs dir exists but could not be read) and `tmuxError` (`tmux list-sessions` failed, so every tmux-hosted session reads as not tmux-alive; sessions behind a live control socket are unaffected, and the key is absent when no tmux read was needed), and `controlError` (a control-socket host did not answer, so its session can read as not alive while running). |
 | `DiscoverSessionsOptions` | type | `activeOnly?: boolean` — list only sessions still alive on their host (a tmux server or a control socket). |
 
 #### Retention

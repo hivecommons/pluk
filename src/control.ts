@@ -66,9 +66,16 @@ function controlInfo(names: string[], runDir?: string): Map<string, ControlReply
   return new Map(candidates.map((name, i) => [name, replies[i]!]));
 }
 
-/** State of each named session that is alive behind a control socket. */
-export function controlSessions(names: string[], runDir?: string): Map<string, ControlReply> {
-  return new Map([...controlInfo(names, runDir)].filter(([, reply]) => reply.ok && !reply.exited));
+/**
+ * State of each named session that is alive behind a control socket, and the
+ * names whose host did not answer in time. Those may well be running.
+ */
+export function controlSessions(names: string[], runDir?: string): { live: Map<string, ControlReply>; unanswered: string[] } {
+  const replies = [...controlInfo(names, runDir)];
+  return {
+    live: new Map(replies.filter(([, reply]) => reply.ok && !reply.exited)),
+    unanswered: replies.filter(([, reply]) => reply.code === 'ETIMEDOUT').map(([name]) => name),
+  };
 }
 
 /**
