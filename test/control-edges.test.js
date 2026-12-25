@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { controlBackend, controlCall, controlCapture, controlClearStaleSocket, controlHasSession, controlNewSession, controlSessions, controlSessionsNotEnded } from '../dist/control.js';
 import { discoverSessions, discoverSessionsWithStatus, watch } from '../dist/index.js';
+import { Subscriber } from '../dist/subscriber.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 let scratch;
@@ -252,4 +253,53 @@ test('controlClearStaleSocket removes only a socket that refuses connections', a
   await cannedHost(dir, 'live', JSON.stringify({ ok: true, exited: false }) + '\n');
   assert.equal(controlClearStaleSocket('live', dir), false);
   assert.ok(readdirSync(join(dir, 'sessions')).includes('live.sock'), 'a live host keeps its socket');
+});
+
+/** Stall errors from a silent log whose publisher is otherwise healthy, with tmux answering from `bin`. */
+async function stallErrors(dir, name, bin, waitMs) {
+  mkdirSync(join(dir, 'stats'));
+  writeFileSync(join(dir, 'stats', `watch-${name}.json`), JSON.stringify({ session: name, pid: process.pid, updated_at: new Date().toISOString() }));
+  writeFileSync(join(dir, 'logs', `${name}.jsonl`), '');
+  const sub = new Subscriber({ session: name, runDir: dir, stallAfterMs: 50 });
+  const errors = [];
+  sub.on('error', err => errors.push(err.message));
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  const done = sub.start(); // settles only once stopped
+  try {
+    const deadline = Date.now() + waitMs;
+    while (errors.length === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+  } finally {
+    sub.stop();
+    await done;
+    process.env.PATH = oldPath;
+  }
+  return errors;
+}
+
+test('subscribe --stall-after reports a control session whose host has no pipe open', async () => {
+  const dir = runDir();
+  await cannedHost(dir, 'bare', '{"ok":true,"exited":false,"piped":false}\n');
+  const errors = await stallErrors(dir, 'bare', stubTmux('exit 1').bin, 10_000);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /session host is alive but has no pipe open/);
+});
+
+test('subscribe --stall-after ignores an unpiped tmux session shadowed by a control session', async () => {
+  // Piped; no usable answer; an answer that does not say.
+  for (const reply of ['{"ok":true,"exited":false,"piped":true}\n', 'not json\n', '{"ok":true,"exited":false}\n']) {
+    const dir = runDir();
+    await cannedHost(dir, 'shadow', reply);
+    const tmux = stubTmux('echo 0');
+    assert.deepEqual(await stallErrors(dir, 'shadow', tmux.bin, 1500), [], reply);
+    assert.throws(tmux.log, { code: 'ENOENT' }, 'tmux is never asked');
+  }
+});
+
+test('subscribe --stall-after asks tmux when the control session has ended', async () => {
+  const dir = runDir();
+  await cannedHost(dir, 'ended', '{"ok":true,"exited":true}\n');
+  const errors = await stallErrors(dir, 'ended', stubTmux('echo 0').bin, 10_000);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /no pipe-pane is open/);
 });
