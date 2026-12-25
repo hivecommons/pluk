@@ -120,7 +120,7 @@ dir with no `logs/` directory yet is the normal empty state and exits 0
 
 After wiring capture, `pluk attach` waits up to 3 seconds for `pane_pipe` to be 1 and for the session's own `stats/watch-<session>.json` to be written after wiring started. The shared `stats/watch.json` does not count here: every watcher in the run dir rewrites it, so a live sibling watcher could otherwise mask this session's watcher never starting. If that does not happen it keeps its exit code, prints a warning pointing to [runbooks/attach-failure.md](runbooks/attach-failure.md) and omits the "Session ready" hint. Pass `--require-capture` to turn that outcome — and the missing-pluk-binary skip that leaves the pipe-pane unwired — into exit 1 with the warning, so a scripted caller that checks the exit status sees the session is running unmonitored instead of a success.
 
-`RATIONGUARD` (JSON key `rationguardWatchers`) is the number of rationguard watcher processes you own for that session, found with the same `pgrep -u <uid> -f` pattern `pluk attach --rationguard` uses to stop stale watchers. A session attached with `--rationguard` should show `1`: `0` means excuse detection and rebuttals have stopped (most often because the attaching terminal closed) and more than `1` means two watchers answer it. `?` (JSON `null`) means `pgrep` could not be run.
+`RATIONGUARD` (JSON key `rationguardWatchers`) is the number of rationguard watcher processes you own for that session, found with the same `pgrep -u <uid> -f` pattern `pluk attach --rationguard` uses to stop stale watchers. For a [session without tmux](#sessions-without-tmux), whose name is only unique within its run dir, both consider only watchers started with the same `--run-dir`. A session attached with `--rationguard` should show `1`: `0` means excuse detection and rebuttals have stopped (most often because the attaching terminal closed) and more than `1` means two watchers answer it. `?` (JSON `null`) means `pgrep` could not be run.
 
 Session logs stay in the run dir after a session ends, so on a long-lived
 host the listing eventually includes long-dead sessions. `pluk sessions
@@ -698,7 +698,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `cliCommand` | string | the CLI's launch command | Override the command entirely |
 | `cliArgs` | string | — | Extra arguments appended to the launch command |
 | `runDir` | string | run-dir resolution | Root holding `logs/` and `stats/` |
-| `rationguard` | boolean | `false` | Start a rationguard watcher for the session (reaps this user's stale watchers for it first) |
+| `rationguard` | boolean | `false` | Start a rationguard watcher for the session (reaps this user's stale watchers for it first; without tmux, only those of the same run dir) |
 | `rationguardBin` | string | PATH lookup | Explicit rationguard command (shell words); overrides PATH lookup |
 | `rationguardArgs` | string[] | — | Extra arguments appended to the spawned rationguard watcher, after `watch`, the session and pluk's own flags; forwarding watcher flags through `rationguardBin` instead hides the watcher from the stale-watcher reap |
 | `rebuttal` | `'log' \| 'send'` | — | Rationguard rebuttal mode: `send` injects text into the session, `log` only records |

@@ -72,13 +72,32 @@ export function shellQuote(value: string): string {
  * wildcards with the same overmatch effect. Escape them and require a
  * word boundary (a space — pgrep renders cmdline arg separators as
  * spaces — or end-of-cmdline) after the session name.
+ *
+ * `runDir` narrows the match to watchers of that run dir. Pass it for a
+ * session on a control socket, whose name is only unique within its run dir
+ * (#750); leave it out for tmux, where the name is unique on the server and a
+ * re-attach under another run dir must still find the old watcher.
  */
-export function rationguardWatcherPattern(session: string, rgBin?: string): string {
+export function rationguardWatcherPattern(session: string, rgBin?: string, runDir?: string): string {
   const escaped = session.replace(/\./g, '\\.');
   const prefix = rgBin
-    ? splitShellWords(rgBin).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(' ')
+    ? splitShellWords(rgBin).map(escapeRegex).join(' ')
     : 'rationguard';
+  if (runDir !== undefined) return `${prefix} watch ${escaped}${runDirArgPattern(runDir)}`;
   return `${prefix} watch ${escaped}( |$)`;
+}
+
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * ERE for the `--run-dir=` argument of a watcher, resolved the way attach
+ * writes it. A run dir may contain spaces, so only a following flag or the end
+ * of the command line ends it: `/run/a` must not match `/run/a b`.
+ */
+export function runDirArgPattern(runDir: string): string {
+  return `( .*)? --run-dir=${escapeRegex(resolve(runDir))}( -|$)`;
 }
 
 /**
@@ -588,7 +607,9 @@ export function attach(opts: AttachOptions): void {
     }
 
     // Both patterns may match the same process; collect PIDs once so kill never sees duplicates.
-    const patterns = new Set([rationguardWatcherPattern(session, rgBin), rationguardWatcherPattern(session)]);
+    // A control-socket session shares its name with sessions in other run dirs, whose watchers must live.
+    const scope = controlled ? runDir : undefined;
+    const patterns = new Set([rationguardWatcherPattern(session, rgBin, scope), rationguardWatcherPattern(session, undefined, scope)]);
     const pids = new Set<string>();
     for (const pattern of patterns) {
       try {

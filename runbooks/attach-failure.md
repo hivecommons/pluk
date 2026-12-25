@@ -52,6 +52,8 @@ with no excuse detection and no rebuttals.
    ```sh
    pgrep -u "$(id -u)" -fa "rationguard.* watch <session>( |$)"
    ```
+   For a session without tmux, only the processes whose `--run-dir=` is this
+   run dir count: another run dir may hold a session of the same name.
 5. Does the tmux server answer for the session's owner?
    ```sh
    tmux has-session -t "=<session>:"

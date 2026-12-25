@@ -87,6 +87,58 @@ test('attach to a host whose pipe cannot be confirmed warns', async () => {
   assert.match(r.stdout, new RegExp(`rg run dir: ${dir}`), 'rebuttals must find the session by run dir');
 });
 
+// Session names are unique per run dir on a control socket but per server on tmux (#750).
+test('same-named sessions in two run dirs keep and count their own rationguard watcher', async () => {
+  const [a, b] = [runDir(), runDir()];
+  for (const dir of [a, b]) {
+    await cannedHost(dir, 'agent', '{"ok":true,"exited":false,"backend":"libghostty","piped":true}\n');
+    writeFileSync(join(dir, 'logs', 'agent.jsonl'), '');
+  }
+  const { bin } = stubTmux('exit 1');
+  const onTmux = stubTmux('[ "$1" = list-sessions ] && echo agent; exit 0').bin;
+  const stub = (dir, name, body) => {
+    writeFileSync(join(dir, name), body);
+    chmodSync(join(dir, name), 0o755);
+  };
+  // pgrep over a fixed process table, so the test needs no real watchers.
+  const processes = watchers => {
+    const table = watchers.map(([pid, dir, name = 'rationguard']) => [pid, `node /opt/${name} watch agent --run-dir=${dir} --cli=claude`]);
+    for (const dir of [bin, onTmux]) {
+      stub(dir, 'pgrep', `#!${process.execPath}
+const hits = ${JSON.stringify(table)}.filter(([, args]) => new RegExp(process.argv.at(-1)).test(args));
+hits.forEach(([pid]) => console.log(pid));
+process.exit(hits.length ? 0 : 1);
+`);
+    }
+  };
+  for (const dir of [bin, onTmux]) {
+    stub(dir, 'pluk', '#!/bin/sh\nexit 0\n');
+    stub(dir, 'rationguard', '#!/bin/sh\nexit 0\n');
+    stub(dir, 'kill', `#!/bin/sh\necho "$1" >> '${dir}/killed'\n`);
+  }
+  const extra = { PLUK_RATIONGUARD_BIN: '' };
+  const attach = (dir, path) => pluk(['attach', 'agent', '--rationguard', '--no-open', `--run-dir=${dir}`], path, extra);
+  const count = (args, env = {}) => JSON.parse(pluk(['sessions', '--json', ...args], bin, { ...extra, ...env }).stdout).sessions[0].rationguardWatchers;
+
+  processes([['101', a], ['202', b]]);
+  assert.equal(attach(b, bin).status, 0);
+  assert.equal(readFileSync(join(bin, 'killed'), 'utf-8'), '202\n', 'only the watcher of the same run dir is stale');
+  assert.equal(count([`--run-dir=${a}`]), 1);
+
+  processes([['202', b]]);
+  assert.equal(count([`--run-dir=${a}`]), 0, 'the loss must show');
+  assert.equal(count([], { PLUK_RUN_DIR: a }), 0, 'also when the run dir comes from the environment');
+  assert.equal(count([`--run-dir=${b}`]), 1);
+  processes([['303', b, 'custom-guard']]);
+  assert.equal(count([`--run-dir=${a}`]), 0, 'a custom watcher elsewhere says nothing about this run dir');
+  assert.equal(count([`--run-dir=${b}`]), null);
+
+  // On tmux it is one session, so a re-attach under a new run dir replaces the old watcher.
+  processes([['101', a]]);
+  assert.equal(attach(runDir(), onTmux).status, 0);
+  assert.equal(readFileSync(join(onTmux, 'killed'), 'utf-8'), '101\n');
+});
+
 test('sessions mixes hosts and warns only about the ones on tmux', async () => {
   const dir = runDir();
   await cannedHost(dir, 'here', '{"ok":true,"exited":false,"backend":"libghostty","piped":false}\n');
