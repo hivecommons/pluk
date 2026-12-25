@@ -41,6 +41,10 @@ npm run build && node --test test/patterns-semantics.test.js
 
 `node --test` accepts multiple files, so a subset works the same way. To run the whole suite without the coverage thresholds, use `node scripts/run-tests.mjs --no-coverage` — the same escape hatch the mutation run uses so a result is decided by assertions, not a coverage dip. Run plain `npm test` before opening a PR; it is the exact build + full suite + coverage gate that CI runs.
 
+### Control-socket contract
+
+`node --test test/control-contract.test.js` (after `npm run build`) checks the control-socket protocol pluk uses for libghostty sessions. By default it runs against the stand-in `test/helpers/fake-crux-session.js`. Set `PLUK_CRUX_SESSION_BIN` to a real `crux-session` binary to check against that instead. For a plain `go build ./cmd/crux-session` (no libghostty), also set `PLUK_CONTRACT_BACKEND=tmux`, which needs tmux installed. CI does this on the `test (ubuntu-latest, 24)` leg with a pinned crux ref (see the [Test workflow](.github/workflows/test.yml)).
+
 ### Mutation testing
 
 `npm run test:mutation` (`stryker run`, configured by `stryker.config.json`) runs the mutation suite locally. Two things to know before you start it:
