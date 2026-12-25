@@ -227,7 +227,8 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | 1 | `watch --capture`: sustained capture failure on the session's host — `tmux capture-pane` or its control socket (60 consecutive failed polls or 60 s, whichever comes first) |
 | 1 | `sessions`: the run dir's `logs/` directory exists but cannot be read (table and `--json` alike) |
 | 1 | `send`: the send failed (rejected by tmux or by the session's control socket) |
-| 1 | `clean`: at least one selected file could not be removed, or live sessions could not be determined (a wedged tmux server times out after 5 s; nothing is removed) |
+| 1 | `clean`: at least one selected file could not be removed |
+| 1 | `clean`: `tmux list-sessions` timed out, so live sessions are unknown and nothing is removed |
 | 1 | Any unexpected error caught at the top level (reported on stderr) |
 | 2 | Unknown, misspelled, or wrong-subcommand `--flag` |
 | 2 | A value flag with an empty or whitespace-only value (except `--run-dir=`), a bare value-taking flag without `=<value>`, or a boolean flag given a non-`true`/`false` value |
@@ -663,7 +664,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 
 | Export | Signature | Purpose |
 |--------|-----------|---------|
-| `pruneEndedSessionLogs` | `(opts: PruneOptions) => PruneResult` | The library counterpart of `pluk clean`: removes `logs/<session>.jsonl` and the per-session `stats/watch-<session>.json` / `stats/subscribe-<session>.json` snapshots of ended sessions whose mtime is past the retention window. A live session's files are never touched, however old — liveness asks tmux and the run dir's control sockets. |
+| `pruneEndedSessionLogs` | `(opts: PruneOptions) => PruneResult` | The library counterpart of `pluk clean`: removes `logs/<session>.jsonl` and the per-session `stats/watch-<session>.json` / `stats/subscribe-<session>.json` snapshots of ended sessions whose mtime is past the retention window. A live session's files are never touched, however old — liveness asks tmux and the run dir's control sockets. Throws, removing nothing, when `tmux list-sessions` times out (unless `aliveSessions` is passed). |
 | `logRetentionDays` | `() => number \| undefined` | The `PLUK_LOG_RETENTION_DAYS` default retention age: a positive integer, or `undefined` when unset or invalid (retention off). |
 | `PruneOptions` | type | Options for `pruneEndedSessionLogs`: see the table below. |
 | `PruneResult` | type | `runDir`, `olderThanDays`, `dryRun`, `pruned: string[]` (files removed — on a dry run, the ones a real run would remove), `kept: number`, `failures: PruneFailure[]`. |

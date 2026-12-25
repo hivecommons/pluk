@@ -86,6 +86,34 @@ function eventLine(ts) {
   });
 }
 
+// --- unanswered or absent tmux (#735) ---------------------------------------------
+
+test('pluk clean removes nothing and exits 1 when tmux list-sessions times out', () => {
+  const hungBin = mkdtempSync(join(scratch, 'bin-hung-'));
+  writeFileSync(join(hungBin, 'tmux'), '#!/bin/sh\nexec sleep 30\n');
+  chmodSync(join(hungBin, 'tmux'), 0o755);
+  const dir = makeRunDir();
+  const log = writeLog(dir, 'agent-idle.jsonl', 30);
+
+  const { code, stdout, stderr } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`], { bin: hungBin });
+
+  assert.equal(code, 1);
+  assert.match(stderr, /tmux list-sessions timed out, so live sessions are unknown; nothing was removed/);
+  assert.equal(stdout, '');
+  assert.equal(existsSync(log), true, 'an unanswered liveness query must not delete anything');
+});
+
+test('pluk clean still prunes when tmux is not installed', () => {
+  const emptyBin = mkdtempSync(join(scratch, 'bin-none-'));
+  const dir = makeRunDir();
+  const log = writeLog(dir, 'agent-gone.jsonl', 30);
+
+  const { code } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`], { env: { PATH: emptyBin } });
+
+  assert.equal(code, 0);
+  assert.equal(existsSync(log), false);
+});
+
 // --- flag validation --------------------------------------------------------------
 
 test('pluk clean without an age exits 2 and names both ways to give one', () => {
@@ -235,7 +263,7 @@ test('pluk clean on a wedged tmux server removes nothing and exits 1 with a mess
     const twin = writeStats(dir, 'watch-agent-live.json', 365);
     const { code, stdout, stderr } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`], { bin: hungBin });
     assert.equal(code, 1, stdout + stderr);
-    assert.match(stderr, /could not determine live sessions; nothing was removed/);
+    assert.match(stderr, /could not determine live sessions: tmux list-sessions timed out/);
     assert.equal(existsSync(log), true, 'a live session log must never be pruned on a failed liveness read');
     assert.equal(existsSync(twin), true, 'a live session twin must never be pruned on a failed liveness read');
   } finally {

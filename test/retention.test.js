@@ -270,9 +270,10 @@ test('without an alive set the sweep queries tmux for live sessions', () => {
 
 test('a wedged tmux server fails the sweep instead of reading as no live sessions', () => {
   // Stub `tmux` on PATH that never answers: execFileSync kills it at
-  // TMUX_QUERY_TIMEOUT_MS (5 s) and raises ETIMEDOUT. Before #735 that
-  // error was swallowed as "no session is alive", so a live but idle
-  // session's log was deleted from under its open pipe-pane.
+  // TMUX_QUERY_TIMEOUT_MS (5 s) and raises ETIMEDOUT, which the sweep
+  // rethrows as a descriptive Error (#736). Before #735 that error was
+  // swallowed as "no session is alive", so a live but idle session's log
+  // was deleted from under its open pipe-pane.
   const bin = mkdtempSync(join(tmpdir(), 'pluk-ret-bin-'));
   const stub = join(bin, 'tmux');
   writeFileSync(stub, '#!/bin/sh\nsleep 30\n');
@@ -284,7 +285,7 @@ test('a wedged tmux server fails the sweep instead of reading as no live session
     const log = writeLog(dir, 'wedged-live.jsonl', 10);
     assert.throws(
       () => pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7 }),
-      err => err.code === 'ETIMEDOUT',
+      /timed out, so live sessions are unknown; nothing was removed/,
       'the list-sessions timeout must propagate, not read as an empty fleet',
     );
     assert.equal(existsSync(log), true, 'a sweep that could not ask tmux must remove nothing');

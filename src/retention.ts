@@ -61,13 +61,12 @@ function liveTmuxSessions(): Set<string> {
   try {
     return new Set(tmuxListSessionNames());
   } catch (err) {
-    // A wedged tmux server answers `list-sessions` with ETIMEDOUT after
-    // TMUX_QUERY_TIMEOUT_MS. Reading that as "no session is alive" would
-    // count every live session as ended, so — exactly as `tmuxHasSession`
-    // rethrows for the same reason — the timeout propagates and the sweep
-    // never runs. tmux not running or not installed still means no session
-    // is alive, which cron and entrypoint runs rely on (#735).
-    if ((err as NodeJS.ErrnoException).code === 'ETIMEDOUT') throw err;
+    // A wedged tmux server must not read as "no session is alive" (see
+    // tmuxHasSession): the sweep would delete a live session's files.
+    if ((err as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
+      throw new Error('tmux list-sessions timed out, so live sessions are unknown; nothing was removed');
+    }
+    // tmux not running or not installed: no session is alive.
     return new Set();
   }
 }

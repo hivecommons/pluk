@@ -281,7 +281,7 @@ export function cmdClean(args: string[]): void {
     // reading that as an empty fleet would delete live sessions' files, so
     // the sweep removes nothing and the scheduler that invoked it sees the
     // failure (#735).
-    log('error', `could not determine live sessions; nothing was removed: ${(err as Error).message}`);
+    log('error', `could not determine live sessions: ${(err as Error).message}`);
     process.exit(1);
   }
 
