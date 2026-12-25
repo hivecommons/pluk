@@ -76,7 +76,27 @@ spending time on the rest of this section.
    delete the release or its tag: the tag is what `publish.yml`'s
    `verify-tag` job and the npm provenance record point at.
 5. If the bad version broke `pluk attach`/`watch` for active hive sessions,
-   tell operators to pin the last known-good version until a fix ships:
+   tell operators to pin the last known-good version until a fix ships.
+
+   **Before downgrading a host, list its [sessions without
+   tmux](../README.md#sessions-without-tmux).** pluk `0.13.0` and earlier
+   cannot drive them: `sessions` reads them as `dead`, `send` fails, and
+   `attach` (which has no `--backend` flag there and ignores
+   `PLUK_SESSION_BACKEND`) starts a second agent in a new tmux session of the
+   same name while the first keeps running. Still on the newer version, run
+   this for each run dir in use and note every row whose `backend` is present
+   and is not `tmux`:
+   ```sh
+   pluk sessions --json [--run-dir=<path>]
+   ```
+   If the output has a `controlError` key, a host did not answer and the list
+   may be incomplete. If the last good version is `0.13.0` or earlier, do not
+   re-attach those sessions with it (step 6). Either leave them until the fix
+   ships (their watchers keep running the newer code), or end each one before
+   downgrading (`pluk open <session> [--run-dir=<path>]`, stop the agent and
+   `exit` its shell) and re-attach it on tmux.
+
+   Then install the last good version:
    ```sh
    npm install -g @hivecommons/pluk@<last-good-version>
    ```
@@ -100,7 +120,8 @@ spending time on the rest of this section.
       were monitored during the bad release can no longer be reconstructed
       from it. Operators who need this list after the fact must have
       pointed `PLUK_RUN_DIR` at persistent storage before the incident.
-   2. Re-run `pluk attach <session>` with the original options for each one.
+   2. Re-run `pluk attach <session>` with the original options for each one
+      (except the sessions without tmux that step 5 says not to re-attach).
       Re-attaching to an existing session is safe and idempotent (see the
       Recovery section of [attach-failure.md](attach-failure.md)): it
       re-installs the pipe-pane, replacing the running watcher with one

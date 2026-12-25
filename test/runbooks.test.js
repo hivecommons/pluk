@@ -281,3 +281,15 @@ test('the session-monitoring Objectives section states a delivery-timeliness obj
   assert.ok(/delivery timeliness/i.test(section), 'the Objectives table has no delivery-timeliness row');
   assert.ok(section.includes('`bytesBehindTail`'), 'the delivery-timeliness objective does not name the bytesBehindTail signal');
 });
+
+// pluk 0.13.0 knows only tmux: re-attaching a control-socket session with it
+// starts a second agent beside the one still running (#746).
+test('the release-rollback runbook lists sessions without tmux before the downgrade', () => {
+  const doc = read('release-rollback.md');
+  const contain = doc.slice(doc.indexOf('## Contain'), doc.indexOf('6. **Contain the running fleet.**'));
+  const listing = contain.indexOf('pluk sessions --json');
+  assert.ok(listing >= 0, 'no enumeration command before the fleet re-attach step');
+  assert.ok(listing < contain.indexOf('npm install -g @hivecommons/pluk@<last-good-version>'), 'the enumeration comes after the downgrade');
+  assert.ok(contain.includes('`backend`'), 'the enumeration does not say which field marks a session without tmux');
+  assert.ok(/do not\s+re-attach/.test(contain), 'no warning against re-attaching with a version that lacks support');
+});

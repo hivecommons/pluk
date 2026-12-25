@@ -1,0 +1,1 @@
+- The release rollback runbook now says to list sessions without tmux before downgrading, because pluk 0.13.0 and earlier read them as dead and a re-attach starts a second agent beside the running one.
