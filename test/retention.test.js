@@ -268,6 +268,53 @@ test('without an alive set the sweep queries tmux for live sessions', () => {
   }
 });
 
+test('a wedged tmux server fails the sweep instead of reading as no live sessions', () => {
+  // Stub `tmux` on PATH that never answers: execFileSync kills it at
+  // TMUX_QUERY_TIMEOUT_MS (5 s) and raises ETIMEDOUT. Before #735 that
+  // error was swallowed as "no session is alive", so a live but idle
+  // session's log was deleted from under its open pipe-pane.
+  const bin = mkdtempSync(join(tmpdir(), 'pluk-ret-bin-'));
+  const stub = join(bin, 'tmux');
+  writeFileSync(stub, '#!/bin/sh\nsleep 30\n');
+  chmodSync(stub, 0o755);
+  const dir = makeRunDir();
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}:${previousPath}`;
+  try {
+    const log = writeLog(dir, 'wedged-live.jsonl', 10);
+    assert.throws(
+      () => pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7 }),
+      err => err.code === 'ETIMEDOUT',
+      'the list-sessions timeout must propagate, not read as an empty fleet',
+    );
+    assert.equal(existsSync(log), true, 'a sweep that could not ask tmux must remove nothing');
+  } finally {
+    process.env.PATH = previousPath;
+    rmSync(bin, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a tmux that is merely absent still prunes as before', () => {
+  // No `tmux` anywhere on PATH: the spawn fails ENOENT, which is "not
+  // installed", not "wedged" — the sweep must run exactly as it does for a
+  // down server (the state a cron or entrypoint run sees between fleets).
+  const bin = mkdtempSync(join(tmpdir(), 'pluk-ret-bin-'));
+  const dir = makeRunDir();
+  const previousPath = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    const log = writeLog(dir, 'gone.jsonl', 10);
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7 });
+    assert.deepEqual(result.pruned, [log]);
+    assert.equal(existsSync(log), false);
+  } finally {
+    process.env.PATH = previousPath;
+    rmSync(bin, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // --- per-session stats snapshots (#647) -------------------------------------------
 
 test('the per-session stats twins of an ended session past the retention age are removed beside its log', () => {

@@ -90,6 +90,11 @@ is a rising `logRotationFailures` (see
 - `pluk clean` never removes the log or per-session stats snapshot of a
   session still alive, in tmux or behind a control socket, however old its mtime is, and never follows or
   unlinks a symlink planted over a swept file name (`lstat`, not `stat`).
+- A tmux server that is wedged (it stops answering `list-sessions`) is not
+  read as "no live sessions": `pluk clean` removes nothing and exits 1 with
+  `could not determine live sessions` on stderr, so a scheduler can tell a
+  failed sweep from a completed one (#735). tmux merely being down or absent
+  still prunes as before.
 - The per-session stats snapshots (`stats/watch-<session>.json`,
   `stats/subscribe-<session>.json`, one per session-attributed watcher or
   subscriber) are swept under the same two guards as the logs; the shared

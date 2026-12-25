@@ -60,8 +60,14 @@ export function logRetentionDays(): number | undefined {
 function liveTmuxSessions(): Set<string> {
   try {
     return new Set(tmuxListSessionNames());
-  } catch {
-    // tmux not running or not installed: no session is alive.
+  } catch (err) {
+    // A wedged tmux server answers `list-sessions` with ETIMEDOUT after
+    // TMUX_QUERY_TIMEOUT_MS. Reading that as "no session is alive" would
+    // count every live session as ended, so — exactly as `tmuxHasSession`
+    // rethrows for the same reason — the timeout propagates and the sweep
+    // never runs. tmux not running or not installed still means no session
+    // is alive, which cron and entrypoint runs rely on (#735).
+    if ((err as NodeJS.ErrnoException).code === 'ETIMEDOUT') throw err;
     return new Set();
   }
 }
@@ -137,7 +143,10 @@ function statsCandidates(statsDir: string): PruneCandidate[] {
  * With tmux itself down every tmux session counts as ended, which is the state a
  * `pluk clean` scheduled from cron or a container entrypoint sees between
  * agent fleets; the mtime guard is what keeps such a run from touching
- * anything recent. Each entry is `lstat`ed (never followed), so a symlink
+ * anything recent. A tmux server that is wedged rather than down
+ * (`list-sessions` times out) is never read as an empty fleet: the error
+ * propagates, the sweep removes nothing, and the caller fails loudly (#735).
+ * Each entry is `lstat`ed (never followed), so a symlink
  * planted over a swept name is neither read through nor unlinked.
  *
  * Logs that are not `*.jsonl` and stats entries that are not per-session
