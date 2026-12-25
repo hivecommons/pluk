@@ -60,7 +60,12 @@ export function logRetentionDays(): number | undefined {
 function liveTmuxSessions(): Set<string> {
   try {
     return new Set(tmuxListSessionNames());
-  } catch {
+  } catch (err) {
+    // A wedged tmux server must not read as "no session is alive" (see
+    // tmuxHasSession): the sweep would delete a live session's files.
+    if ((err as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
+      throw new Error('tmux list-sessions timed out, so live sessions are unknown; nothing was removed');
+    }
     // tmux not running or not installed: no session is alive.
     return new Set();
   }
