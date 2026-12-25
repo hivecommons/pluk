@@ -20,7 +20,7 @@ const ALERTS = [
   ['auto-release.yml', 'Alert that the release pipeline failed'],
   ['fossa.yml', 'Alert when FOSSA_API_KEY is not configured'],
   ['test.yml', 'Open or update the failure issue'],
-  ['mutation.yml', 'Alert that the nightly produced no report'],
+  ['mutation.yml', 'Alert that the nightly did not measure every selected shard'],
   ['release-train.yml', 'Alert that the release train is idle'],
 ];
 

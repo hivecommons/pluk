@@ -16,9 +16,11 @@
 # and src/subscriber.ts do today; src/cli.ts stopped needing one when #725
 # split it into four smaller modules). The nightly run mutates
 # every file from scratch (no incremental restore, so a result is always a
-# fresh measurement). A ratchet is a separate decision. A total failure of
-# the nightly (nothing measured at all) still leaves a durable signal: the
-# notify job at the end opens a tracking issue (#669).
+# fresh measurement). A ratchet is a separate decision. A nightly that does
+# not measure every selected shard still leaves a durable signal: the notify
+# job at the end opens a tracking issue and fails the run red -- #669 for a
+# nightly that measured nothing at all, #752 for one that measured only part
+# of the tree.
 name: Mutation (advisory)
 
 on:
@@ -94,8 +96,9 @@ jobs:
     # timeout before Stryker wrote any report (#662). 240 minutes is ~2.5x
     # the slowest expected post-split shard, which absorbs that variance
     # while staying inside the 360-minute hosted-runner job cap; anything
-    # still running past it is pathological, and the summary job reports
-    # the shard as not measured instead of letting a green run hide it.
+    # still running past it is pathological, and the notify job at the end
+    # turns the run red when it leaves the nightly short of a full report
+    # (#752), so a green run can no longer hide it.
     timeout-minutes: 250
     continue-on-error: true
     strategy:
@@ -171,8 +174,9 @@ jobs:
           retention-days: 14
 
   # Run-level visibility for the advisory gate: the per-shard jobs above
-  # cannot fail the run, so the only honest top-line signal is a count of how
-  # many shards actually produced a score (#662).
+  # cannot fail the run, so the run-level summary counts how many shards
+  # actually produced a score (#662); the notify job below turns a count
+  # short of the selection into a red run (#752).
   summary:
     needs: [select, mutation]
     if: ${{ !cancelled() && needs.select.outputs.files != '[]' }}
@@ -217,28 +221,32 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Total-failure alert (#669). Everything above is advisory: `select` and
-  # the `summary` count are the only jobs that can fail the run, every
-  # `mutation` shard is continue-on-error, and a timed-out or errored shard
-  # just reports "Not measured". That is the right shape for a report — but it also means a
-  # nightly that is broken outright (select errors, `npm ci` fails after a
-  # dependency or runner-image change, Stryker exits non-zero on every shard)
-  # finishes green with nothing but "Not measured" summary lines, exactly the
-  # silent-death mode of #425, #462 and #496. This job follows the
-  # fossa/auto-release search-then-create convention and opens (or comments
-  # on) a single titled issue, then exits 1 so the run is red. It alerts on
-  # the two total-failure shapes only: `select` failed, or `select` picked
-  # files yet no shard produced a measurement. Per-shard timeouts and "Not
-  # measured" summaries are a per-shard degraded state, not a total failure
-  # (#662 tracked the original episode; #674 raised the bound that caused
-  # it), and never alert; a run cancelled mid-flight (concurrency with a
-  # manual dispatch) measures nothing but the next nightly re-measures, so it
-  # does not alert either. Unlike fossa/auto-release there is deliberately
-  # no recovery half that closes the issue on a green run: a green nightly
-  # can still carry "Not measured" shards, so a person confirms recovery and
-  # closes the tracking issue by hand (runbooks/mutation-nightly-failure.md).
+  # Missing-report alert (#669, #752). Everything above is advisory:
+  # `select` and the `summary` count are the only jobs that can fail the run,
+  # every `mutation` shard is continue-on-error, and a timed-out or errored
+  # shard just reports "Not measured". That is the right shape for a score --
+  # but not for coverage of the measurement itself, and it used to mean a
+  # nightly that did not measure every selected shard finished green with
+  # nothing but "Not measured" summary lines, exactly the silent-death mode
+  # of #425, #462 and #496. This job follows the fossa/auto-release
+  # search-then-create convention and opens (or comments on) a single titled
+  # issue, then exits 1 so the run is red. It counts reports, not scores: a
+  # shard whose Stryker step failed wrote no `mutation-report-` artifact, so
+  # `measured` below is the number of selected shards that reported, and
+  # anything short of the selection alerts -- #669 covered the total-failure
+  # shapes (`select` failed, or no shard produced a measurement) and #752
+  # accepted extending the gate to a partial result, because a scheduled run
+  # that measures only part of the tree must not finish green either. The
+  # mutation scores themselves stay advisory and pull-request runs are
+  # unchanged (this workflow has no pull_request trigger). A run cancelled
+  # mid-flight (concurrency with a manual dispatch) measures only part of the
+  # tree but is not green to begin with and the next nightly re-measures, so
+  # it does not alert. Unlike fossa/auto-release there is deliberately
+  # no recovery half that closes the issue on a green run: a person
+  # confirms recovery and closes the tracking issue by hand
+  # (runbooks/mutation-nightly-failure.md).
   notify:
-    name: Alert when the nightly produced no report
+    name: Alert when the nightly did not measure every selected shard
     needs: [select, mutation]
     if: always()
     runs-on: ubuntu-latest
@@ -247,7 +255,7 @@ jobs:
       issues: write
       actions: read
     steps:
-      - name: Alert that the nightly produced no report
+      - name: Alert that the nightly did not measure every selected shard
         env:
           GH_TOKEN: ${{ github.token }}
           SELECT_RESULT: ${{ needs.select.result }}
@@ -255,7 +263,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$SELECT_RESULT" = "failure" ]; then
+            scope="nothing"
             reason="the select job failed, so no shard ran"
+            title="Mutation nightly produced no report"
           elif [ "$SELECT_RESULT" != "success" ]; then
             echo "select ended '$SELECT_RESULT' (run stopped before selection finished); nothing to alert."
             exit 0
@@ -265,8 +275,9 @@ jobs:
           else
             names="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[]?.name')"
             measured="$(printf '%s\n' "$names" | grep -c '^mutation-report-' || true)"
-            if [ "$measured" -gt 0 ]; then
-              echo "$measured shard(s) produced a report; per-shard 'Not measured' summaries are a per-shard degraded state, not a total failure."
+            expected="$(printf '%s' "$FILES" | jq 'length')"
+            if [ "$measured" -ge "$expected" ]; then
+              echo "All $expected selected shard(s) produced a report; mutation scores stay advisory."
               exit 0
             fi
             names="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[]? | select(.conclusion == "cancelled") | .name')"
@@ -275,10 +286,17 @@ jobs:
               echo "$cancelled job(s) were cancelled (run cancelled mid-flight); the next nightly re-measures, so nothing to alert."
               exit 0
             fi
-            reason="select succeeded but no shard produced a measurement (npm ci, Stryker setup, or runner failure)"
+            if [ "$measured" -eq 0 ]; then
+              scope="nothing"
+              reason="select succeeded but no shard produced a measurement (npm ci, Stryker setup, or runner failure)"
+              title="Mutation nightly produced no report"
+            else
+              scope="only $measured of $expected selected shards"
+              reason="$((expected - measured)) selected shard(s) timed out or failed before Stryker wrote a report"
+              title="Mutation nightly produced an incomplete report"
+            fi
           fi
-          title="Mutation nightly produced no report"
-          body="$GITHUB_WORKFLOW on $GITHUB_REF_NAME measured nothing: $reason. Every shard is advisory and continue-on-error, so the run finishes green without this issue. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/mutation-nightly-failure.md)"
+          body="$GITHUB_WORKFLOW on $GITHUB_REF_NAME measured $scope: $reason. Every shard is advisory and continue-on-error, so the run finishes green without this issue. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/mutation-nightly-failure.md)"
           num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$num" ]; then
             gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
