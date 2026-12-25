@@ -1,0 +1,1 @@
+- The run-dir-growth runbook now documents `pluk clean`'s tmux-timeout exit-1 mode: when `tmux list-sessions` times out nothing is removed and no paths are named, so an operator following the recovery steps is sent to restart the wedged tmux server instead of hunting for per-file failures (#736).
