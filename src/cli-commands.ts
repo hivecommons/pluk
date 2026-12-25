@@ -104,7 +104,7 @@ export function cmdOpen(args: string[]): void {
 export function cmdSessions(args: string[]): void {
   const { flags } = parseArgs(args, COMMAND_FLAGS['sessions']!, 'sessions');
   const runDir = flags['run-dir'] ?? process.env['PLUK_RUN_DIR'];
-  const { sessions, logsDirError, tmuxError } = discoverSessionsWithStatus(runDir, { activeOnly: flags['active'] === 'true' });
+  const { sessions, logsDirError, tmuxError, controlError } = discoverSessionsWithStatus(runDir, { activeOnly: flags['active'] === 'true' });
 
   // The runbooks send operators here during incidents, so "cannot read" must
   // not look like "nothing monitored": an unreadable logs dir warns on stderr
@@ -119,12 +119,16 @@ export function cmdSessions(args: string[]): void {
     log('warn', `tmux list-sessions failed (${tmuxError}); every session on tmux shows as not alive (○)`);
   }
 
+  if (controlError) {
+    log('warn', `control-socket hosts unreachable (${controlError}); their sessions can show as not alive (○) while still running`);
+  }
+
   if (flags['json'] === 'true') {
     // Same "cannot read ≠ nothing there" distinction as the logs dir, but in
     // the payload itself: a tmux read failure is a degraded view of the fleet,
     // not an empty or all-dead one, and stderr text is invisible to a consumer
     // that only parses stdout. The key is absent when the read was healthy.
-    console.log(JSON.stringify({ sessions, ...(tmuxError ? { tmuxError } : {}) }, null, 2));
+    console.log(JSON.stringify({ sessions, ...(tmuxError ? { tmuxError } : {}), ...(controlError ? { controlError } : {}) }, null, 2));
     if (logsDirError) {
       log('warn', `${logsDirError} (nothing can be listed until it is readable; see runbooks/run-dir-refused.md)`);
       process.exit(1);

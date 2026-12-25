@@ -1,0 +1,1 @@
+- `pluk sessions` now warns, and `--json` carries `controlError`, when a control-socket host does not answer, instead of silently showing its session as not alive.

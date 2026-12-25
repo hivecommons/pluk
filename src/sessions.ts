@@ -137,6 +137,11 @@ export interface SessionDiscovery {
    * there is no such session. The session list itself is still valid.
    */
   tmuxError?: string;
+  /**
+   * A control-socket host did not answer, or the hosts could not be asked at
+   * all, so those sessions can read as not alive while still running.
+   */
+  controlError?: string;
 }
 
 export interface DiscoverSessionsOptions {
@@ -295,10 +300,14 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
   // capture-mode twins, whose watcher polls a socket session that has no log.
   const names = [...new Set([...files.map(f => f.replace('.jsonl', '')), ...twinSessions])];
   let controlled = new Map<string, ControlReply>();
+  let controlError: string | undefined;
   try {
-    controlled = controlSessions(names, runDir);
-  } catch {
+    const { live, unanswered } = controlSessions(names, runDir);
+    controlled = live;
+    if (unanswered.length > 0) controlError = `no answer in time from: ${unanswered.join(', ')}`;
+  } catch (err) {
     // The client process failed as a whole: fall back to what tmux knows.
+    controlError = `could not ask any host: ${(err as Error).message}`;
   }
   // tmux being absent is no fault when nothing here needs it. The empty-fleet
   // case still asks tmux (the first disjunct, not implied by the second when
@@ -439,6 +448,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
     sessions: results,
     logsDir,
     ...(tmuxError ? { tmuxError } : {}),
+    ...(controlError ? { controlError } : {}),
   };
 }
 

@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, u
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { controlBackend, controlCall, controlCapture, controlClearStaleSocket, controlHasSession, controlNewSession, controlSessions, controlSessionsNotEnded } from '../dist/control.js';
-import { discoverSessions, watch } from '../dist/index.js';
+import { discoverSessions, discoverSessionsWithStatus, watch } from '../dist/index.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 let scratch;
@@ -127,9 +127,26 @@ test('when hosts cannot be asked at all, sessions falls back to tmux and clean k
   try {
     assert.deepEqual([...controlSessionsNotEnded(['here', 'none'], dir)], ['here']);
     assert.deepEqual(discoverSessions(dir).map(s => [s.session, s.tmuxAlive]), [['here', false]]);
+    assert.match(discoverSessionsWithStatus(dir).controlError, /could not ask any host/);
   } finally {
     process.execPath = execPath;
   }
+});
+
+test('sessions says so when a host does not answer, instead of only showing it dead', async () => {
+  const dir = runDir();
+  // Accepts the connection and never replies, like a wedged host.
+  const path = join(dir, 'sessions', 'wedged.sock');
+  const child = spawn(process.execPath, ['-e', `require('net').createServer(s => s.on('error', () => {})).listen(${JSON.stringify(path)}, () => console.log('up'))`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  hosts.push(child);
+  await new Promise(resolve => child.stdout.once('data', resolve));
+  writeFileSync(join(dir, 'logs', 'wedged.jsonl'), '');
+  const { bin } = stubTmux('exit 0');
+
+  const json = pluk(['sessions', '--json', `--run-dir=${dir}`], bin);
+  assert.equal(json.status, 0, json.stderr);
+  assert.equal(JSON.parse(json.stdout).controlError, 'no answer in time from: wedged');
+  assert.match(json.stderr, /control-socket hosts unreachable \(no answer in time from: wedged\)/);
 });
 
 test('controlBackend reports undefined when the session cannot be asked', async () => {
@@ -151,8 +168,8 @@ test('host errors are passed on, with a fallback when there is no text', async (
   assert.throws(() => controlCall('vague', { op: 'info' }, dir), /session control failed/);
   assert.throws(() => controlCall('garbled', { op: 'info' }, dir), /without a reply/);
   assert.equal(controlHasSession('refuses', dir), false);
-  assert.equal(controlSessions(['refuses', 'garbled', 'none'], dir).size, 0);
-  assert.equal(controlSessions([], dir).size, 0);
+  assert.equal(controlSessions(['refuses', 'garbled', 'none'], dir).live.size, 0);
+  assert.equal(controlSessions([], dir).live.size, 0);
 });
 
 test('a session host that cannot be run at all is reported', () => {
