@@ -104,9 +104,9 @@ export interface SubscriberOptions {
    * is discarding its input (rising capture/emit/classify/input errors, or
    * input flowing while no pattern matches for a further full stall window,
    * unlike the error counters, where one rise between reads is enough), or
-   * the session's tmux pane has no pipe-pane open while tmux is alive (a
-   * stream-mode watcher stays fresh and error-free in that state, yet no
-   * input can ever reach it) — or
+   * the session is alive with no pipe open, as reported by its control-socket
+   * host or, when it has none running, by tmux (a stream-mode watcher stays
+   * fresh and error-free in that state, yet no input can ever reach it) — or
    * when lines keep arriving for this long but none are well-formed pluk
    * events (`malformedLines` rising: a corrupt or interleaved log). Off by
    * default.
@@ -479,10 +479,11 @@ export class Subscriber extends EventEmitter {
    * silent while the publisher stays fresh, live and error-free). Anything
    * unreadable counts as dead: the caller only asks after the log has already
    * been silent for the stall window. Finally, with the snapshot otherwise
-   * healthy, it fails when the session's tmux pane has no pipe-pane open
-   * while tmux is alive ({@link publisherPipeDetached}): a stream-mode
-   * watcher is healthy-but-inputless in that state, so the log would stay
-   * silent forever with every check above green.
+   * healthy, it fails when the session is alive with no pipe open, as
+   * reported by its control-socket host or, when it has none running, by tmux
+   * ({@link publisherPipeDetached}): a stream-mode watcher is
+   * healthy-but-inputless in that state, so the log would stay silent forever
+   * with every check above green.
    *
    * The session's own `stats/watch-<session>.json` is preferred: the shared
    * `stats/watch.json` is replaced by every watcher in the run dir, so a live

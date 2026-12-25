@@ -76,7 +76,7 @@ and error-free in that state while no input can ever reach it, and only tmux
 answering that the session is alive and unpiped counts (a missing session or
 an unanswerable tmux proves nothing, and a capture-mode publisher,
 `framesPolled` above 0, is exempt; a session with a live control socket is
-judged on its host's `info` reply instead of tmux), or when lines keep arriving that long but none are
+judged on the `piped` field of its host's `info` reply instead of tmux), or when lines keep arriving that long but none are
 well-formed pluk events (the log integrity objective — a corrupt log or a
 second writer interleaving it, see [attach-failure.md](attach-failure.md)), so
 a supervisor can restart the pipeline. Liveness is read

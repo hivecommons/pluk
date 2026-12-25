@@ -284,8 +284,8 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 output-sink write failures, absorbed exceptions and malformed log lines so the pipe-pane process never dies. `pluk subscribe`
 only tails the JSONL log and never runs `capture-pane` itself; with
 `--stall-after` it detects a capture-mode watcher that cannot read its pane,
-and a live tmux session whose pane has no pipe-pane open (a stream-mode
-watcher that is healthy but inputless).
+and a live session with no pipe open, as reported by its control-socket host
+or else by tmux (a stream-mode watcher that is healthy but inputless).
 `pluk watch --capture` tolerates
 failed polls only up to a bound: after 60 consecutive failures or 60 s of
 continuous failure it exits 1, so supervisors should treat that exit as a tmux
@@ -611,7 +611,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `fromBeginning` | boolean | `false` | Read the existing log from byte 0 instead of only new lines (a log that did not exist at start is always read from the beginning) |
 | `verbose` | boolean | `false` | Progress lines on stderr |
 | `fileWaitTimeoutMs` | number | `60000` | How long `start()` waits for the log file to appear before erroring |
-| `stallAfterMs` | number | — | Off by default. When set: report an error when no bytes arrive for this long and the publisher's stats snapshot is stale, its pid is gone or its health counters keep rising; when the session's tmux pane has no pipe-pane open while tmux is alive (a stream-mode watcher is healthy but inputless; a capture watcher, `framesPolled` above 0, is exempt); when lines keep arriving but none are well-formed pluk events; or when input flows while no pattern matches (CLI output-format drift) |
+| `stallAfterMs` | number | — | Off by default. When set: report an error when no bytes arrive for this long and the publisher's stats snapshot is stale, its pid is gone or its health counters keep rising; when the session's tmux pane has no pipe-pane open while tmux is alive (a stream-mode watcher is healthy but inputless; a capture watcher, `framesPolled` above 0, is exempt; a session with a live [control socket](#sessions-without-tmux) is judged on the `piped` field of its host's `info` reply instead of tmux, and a host that does not answer proves nothing); when lines keep arriving but none are well-formed pluk events; or when input flows while no pattern matches (CLI output-format drift) |
 | `exitOnRotationGap` | boolean | `false` | Report an error and stop the tail when a log rotation got ahead of the subscriber: its last delivered line is no longer in the kept tail, so lines in between were never delivered |
 
 #### Watching
