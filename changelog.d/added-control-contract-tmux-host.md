@@ -1,0 +1,1 @@
+- The control-socket contract tests can run against a real `crux-session` built without libghostty (`PLUK_CONTRACT_BACKEND=tmux`).

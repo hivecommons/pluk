@@ -5,16 +5,23 @@
 // Default host: test/helpers/fake-crux-session.js. To run against the real
 // one: PLUK_CRUX_SESSION_BIN=/path/to/crux-session (built with
 // -tags libghostty) node --test test/control-contract.test.js
+//
+// A plain `go build ./cmd/crux-session` serves the same control socket over
+// its tmux backend. Add PLUK_CONTRACT_BACKEND=tmux to check the protocol
+// against that build, which needs no libghostty.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
-const HOST = process.env.PLUK_CRUX_SESSION_BIN || join(process.cwd(), 'test', 'helpers', 'fake-crux-session.js');
+const REAL_HOST = process.env.PLUK_CRUX_SESSION_BIN || join(process.cwd(), 'test', 'helpers', 'fake-crux-session.js');
+// What the host reports about itself; pluk is always asked for libghostty.
+const BACKEND = process.env.PLUK_CONTRACT_BACKEND || 'libghostty';
+let host = REAL_HOST;
 
 let scratch; // short: socket paths are limited to ~100 bytes
 let bin;
@@ -27,6 +34,19 @@ before(() => {
   chmodSync(join(bin, 'tmux'), 0o755);
   writeFileSync(join(bin, 'pluk'), `#!/bin/sh\nexec '${process.execPath}' '${CLI}' "$@"\n`);
   chmodSync(join(bin, 'pluk'), 0o755);
+  if (BACKEND === 'tmux') {
+    // The host needs a real tmux on a server of its own; pluk still gets the
+    // failing one above.
+    const tmuxBin = join(scratch, 'tmux-bin');
+    mkdirSync(tmuxBin);
+    symlinkSync(execFileSync('/bin/sh', ['-c', 'command -v tmux'], { encoding: 'utf-8' }).trim(), join(tmuxBin, 'tmux'));
+    host = join(bin, 'crux-session-tmux');
+    writeFileSync(host, `#!/bin/sh
+for a in "$@"; do shift; [ "$a" = --backend=libghostty ] && a=--backend=tmux; set -- "$@" "$a"; done
+PATH='${tmuxBin}':"$PATH" TMUX_TMPDIR='${scratch}' exec '${REAL_HOST}' "$@"
+`);
+    chmodSync(host, 0o755);
+  }
   // An "agent CLI": prints what the claude patterns classify, then echoes.
   writeFileSync(join(bin, 'agent'), `#!/bin/sh
 echo "$PPID" >> '${scratch}/shells'
@@ -47,7 +67,7 @@ after(async () => {
 });
 
 function env(extra = {}) {
-  const e = { ...process.env, PATH: `${bin}:${process.env.PATH}`, SHELL: '/bin/sh', PLUK_CRUX_SESSION_BIN: HOST, ...extra };
+  const e = { ...process.env, PATH: `${bin}:${process.env.PATH}`, SHELL: '/bin/sh', PLUK_CRUX_SESSION_BIN: host, ...extra };
   for (const k of ['TMUX', 'PLUK_RUN_DIR', 'PLUK_SESSION_BACKEND']) if (!(k in extra)) delete e[k];
   return e;
 }
@@ -118,7 +138,7 @@ test('sessions reports the live session, its backend and its pipe', async () => 
   const [row] = s.list();
   assert.equal(row.session, 'listed');
   assert.equal(row.tmuxAlive, true);
-  assert.equal(row.backend, 'libghostty');
+  assert.equal(row.backend, BACKEND);
   assert.equal(row.panePiped, true);
   assert.equal(row.monitoring, 'ok');
   const table = pluk(['sessions', `--run-dir=${s.runDir}`]);
@@ -132,9 +152,9 @@ test('a repeat attach re-wires the running session instead of creating another',
   // No --backend: the running session is found anyway.
   const r = pluk(['attach', 'again', '--command=agent', '--dangerous', '--no-open', `--run-dir=${s.runDir}`]);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /Attaching to existing libghostty session: again/);
+  assert.match(r.stderr, new RegExp(`Attaching to existing ${BACKEND} session: again`));
   assert.match(r.stderr, /To restart with permissions skipped: pluk send again C-c --run-dir=/);
-  assert.doesNotMatch(r.stderr, /tmux|was not confirmed/);
+  assert.doesNotMatch(r.stderr, BACKEND === 'tmux' ? /was not confirmed/ : /tmux|was not confirmed/);
   pluk(['send', 'again', '--text=after', '--enter', `--run-dir=${s.runDir}`]);
   await eventually('events after re-attach', () => s.log().includes('heard:after'));
   const heard = s.log().split('\n').filter(l => l.includes('"raw_output"') && l.includes('heard:after'));

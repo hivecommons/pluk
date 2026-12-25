@@ -54,8 +54,34 @@ jobs:
       - name: Install tmux for test/tmux-contract.test.js (macOS)
         if: runner.os == 'macOS'
         run: brew install tmux
+      # The real host for test/control-contract.test.js, on one leg. The crux ref
+      # is pinned so a crux change cannot turn pluk PRs red on its own; bump the
+      # pin to check a newer protocol. The tmux backend needs no libghostty.
+      - if: matrix.os == 'ubuntu-latest' && matrix.node-version == 24
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: hivecommons/crux
+          ref: 9f171f32ba16f7df66d36ede3f755517797b02c3
+          path: .crux
+          persist-credentials: false
+      - if: matrix.os == 'ubuntu-latest' && matrix.node-version == 24
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .crux/go.mod
+          cache: false
+      - name: Build the real crux-session host
+        if: matrix.os == 'ubuntu-latest' && matrix.node-version == 24
+        run: |
+          (cd .crux && go build -o "$RUNNER_TEMP/crux-session" ./cmd/crux-session)
+          rm -rf .crux
       - run: npm ci
       - run: npm test
+      - name: Control-socket contract against the real crux-session
+        if: matrix.os == 'ubuntu-latest' && matrix.node-version == 24
+        env:
+          PLUK_CRUX_SESSION_BIN: ${{ runner.temp }}/crux-session
+          PLUK_CONTRACT_BACKEND: tmux
+        run: node --test test/control-contract.test.js
 
   # A red Test run on `main` used to leave no durable signal: it went red in
   # the Actions tab and nothing else happened. The release path does not
