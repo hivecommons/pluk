@@ -8,7 +8,7 @@ import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { tmuxListSessionNames, tmuxPanePipeActive } from './tmux.js';
 import { LOCAL_STATS_INTERVAL_MS, readLocalStatsUpdatedAt } from './local-stats.js';
 import { sanitizeField } from './ansi.js';
-import { pgrepUserScope, rationguardWatcherPattern } from './attach.js';
+import { pgrepUserScope, rationguardWatcherPattern, runDirArgPattern } from './attach.js';
 
 // Re-exported for existing consumers; the sanitizer now lives in ansi.ts so
 // every module that prints untrusted log-derived text shares one definition.
@@ -45,7 +45,8 @@ export interface SessionInfo {
   monitoring: 'ok' | 'capture' | 'no-pipe' | 'stale' | 'dead';
   /**
    * Running rationguard watcher processes for this session, owned by the
-   * invoking user (the pattern `pluk attach --rationguard` reaps with).
+   * invoking user (the pattern `pluk attach --rationguard` reaps with; on a
+   * control socket, only those of this run dir).
    * A `--rationguard` session should have exactly 1; null when pgrep could
    * not be run.
    */
@@ -83,15 +84,18 @@ const runPgrep: PgrepRunner = args =>
  * but a process still shows attach's `watch <session> --run-dir=` signature,
  * the answer is unknown (null), not 0: that signature cannot be told apart
  * from `pluk watch`, so it is never counted, only used to veto a false 0.
+ * `runDir` limits all of this to watchers of that run dir, as attach does for
+ * a session on a control socket.
  */
 export function countRationguardWatchers(
   session: string,
   env: NodeJS.ProcessEnv = process.env,
   pgrep: PgrepRunner = runPgrep,
+  runDir?: string,
 ): number | null {
   const override = (env['PLUK_RATIONGUARD_BIN'] ?? '').trim();
-  const patterns = new Set([rationguardWatcherPattern(session)]);
-  if (override) patterns.add(rationguardWatcherPattern(session, override));
+  const patterns = new Set([rationguardWatcherPattern(session, undefined, runDir)]);
+  if (override) patterns.add(rationguardWatcherPattern(session, override, runDir));
   const pids = new Set<string>();
   for (const pattern of patterns) {
     let output: string;
@@ -106,7 +110,7 @@ export function countRationguardWatchers(
     }
   }
   if (pids.size === 0) {
-    const signature = `watch ${session.replace(/\./g, '\\.')} --run-dir=`;
+    const signature = `watch ${session.replace(/\./g, '\\.')}${runDir === undefined ? ' --run-dir=' : runDirArgPattern(runDir)}`;
     try {
       if (pgrep([...pgrepUserScope(), '-f', signature]).trim()) return null;
     } catch (err) {
@@ -341,6 +345,10 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
     return watchFreshFor(session) ? 'ok' : 'stale';
   };
 
+  // A name is unique per tmux server but only per run dir on a control socket (#750).
+  const watchersFor = (session: string): number | null =>
+    countRationguardWatchers(session, process.env, runPgrep, controlled.has(session) ? dir : undefined);
+
   for (const file of files) {
     const session = sanitizeField(file.replace('.jsonl', ''));
     const filePath = join(logsDir, file);
@@ -370,7 +378,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
         ...backend,
         panePiped,
         monitoring,
-        rationguardWatchers: countRationguardWatchers(session),
+        rationguardWatchers: watchersFor(session),
       });
       continue;
     }
@@ -404,7 +412,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
       ...backend,
       panePiped,
       monitoring,
-      rationguardWatchers: countRationguardWatchers(session),
+      rationguardWatchers: watchersFor(session),
     });
   }
 
@@ -439,7 +447,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
       ...backend,
       panePiped,
       monitoring: monitoringFor(session, tmuxAlive, panePiped),
-      rationguardWatchers: countRationguardWatchers(session),
+      rationguardWatchers: watchersFor(session),
     });
   }
 

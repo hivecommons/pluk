@@ -188,6 +188,17 @@ test('rationguardWatcherPattern matches a watcher spawned with extra rationguard
   assert.ok(!re.test('rationguard watch agent-2 --run-dir=/run --diagnostics=30'));
 });
 
+test('rationguardWatcherPattern with a run dir matches only watchers of that run dir', () => {
+  const re = new RegExp(rationguardWatcherPattern('agent', undefined, '/run/a.b/'));
+  assert.ok(re.test('rationguard watch agent --run-dir=/run/a.b --cli=claude'));
+  assert.ok(re.test('rationguard watch agent --cli=claude --run-dir=/run/a.b'));
+  for (const other of ['/run/aXb', '/run/a.b2', '/run/a.b/c', '/run/a.b c', '/x/run/a.b']) {
+    assert.ok(!re.test(`rationguard watch agent --run-dir=${other} --cli=claude`), other);
+  }
+  assert.ok(!re.test('rationguard watch agent-2 --run-dir=/run/a.b'));
+  assert.ok(!re.test('rationguard watch agent'));
+});
+
 test('resolveRationguardBin keeps a which-resolved path with spaces as one word', async () => {
   const { resolveRationguardBin } = await import('../dist/attach.js');
   const result = resolveRationguardBin(undefined, {}, () => '/opt/my tools/bin/rationguard');
