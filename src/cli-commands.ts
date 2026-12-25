@@ -3,7 +3,7 @@
 // no-pattern fallback message, so it is exported to cli-watch.ts.
 
 import { discoverSessionsWithStatus } from './sessions.js';
-import { pruneEndedSessionLogs, logRetentionDays } from './retention.js';
+import { pruneEndedSessionLogs, logRetentionDays, type PruneResult } from './retention.js';
 import { resolveRunDir } from './run-dir.js';
 import { attach, SESSION_BACKENDS, splitShellWords } from './attach.js';
 import { controlAttach, controlHasSession } from './control.js';
@@ -273,7 +273,17 @@ export function cmdClean(args: string[]): void {
     process.exit(2);
   }
 
-  const result = pruneEndedSessionLogs({ runDir, olderThanDays, dryRun: flags['dry-run'] === 'true' });
+  let result: PruneResult;
+  try {
+    result = pruneEndedSessionLogs({ runDir, olderThanDays, dryRun: flags['dry-run'] === 'true' });
+  } catch (err) {
+    // A wedged tmux server times out instead of answering "no sessions";
+    // reading that as an empty fleet would delete live sessions' files, so
+    // the sweep removes nothing and the scheduler that invoked it sees the
+    // failure (#735).
+    log('error', `could not determine live sessions: ${(err as Error).message}`);
+    process.exit(1);
+  }
 
   if (flags['json'] === 'true') {
     console.log(JSON.stringify(result, null, 2));

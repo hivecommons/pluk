@@ -22,17 +22,23 @@ const CLI = join(process.cwd(), 'dist', 'cli.js');
 let scratch;
 let deadBin; // dir holding fake tmux that knows no sessions
 let aliveBin; // dir holding fake tmux that reports agent-live
+let hungBin; // dir holding fake tmux that never answers (wedged server)
 
 before(() => {
   scratch = mkdtempSync(join(tmpdir(), 'pluk-clean-'));
   deadBin = join(scratch, 'bin-dead');
   aliveBin = join(scratch, 'bin-alive');
+  hungBin = join(scratch, 'bin-hung');
   mkdirSync(deadBin, { recursive: true });
   mkdirSync(aliveBin, { recursive: true });
+  mkdirSync(hungBin, { recursive: true });
 
   writeFileSync(join(deadBin, 'tmux'), '#!/bin/sh\n[ "$1" = "list-sessions" ] && exit 1\nexit 0\n');
   writeFileSync(join(aliveBin, 'tmux'), '#!/bin/sh\n[ "$1" = "list-sessions" ] && { echo agent-live; exit 0; }\nexit 0\n');
-  for (const f of [join(deadBin, 'tmux'), join(aliveBin, 'tmux')]) {
+  // Longer than the CLI's 5 s TMUX_QUERY_TIMEOUT_MS: execFileSync kills the
+  // stub and raises ETIMEDOUT, the shape a wedged tmux server produces (#735).
+  writeFileSync(join(hungBin, 'tmux'), '#!/bin/sh\nsleep 30\n');
+  for (const f of [join(deadBin, 'tmux'), join(aliveBin, 'tmux'), join(hungBin, 'tmux')]) {
     chmodSync(f, 0o755);
   }
 });
@@ -246,6 +252,21 @@ test('pluk clean exits 1 and warns when a selected log cannot be removed', t => 
     assert.equal(existsSync(log), true);
   } finally {
     chmodSync(join(dir, 'logs'), 0o700);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pluk clean on a wedged tmux server removes nothing and exits 1 with a message', () => {
+  const dir = makeRunDir();
+  try {
+    const log = writeLog(dir, 'agent-live.jsonl', 365);
+    const twin = writeStats(dir, 'watch-agent-live.json', 365);
+    const { code, stdout, stderr } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`], { bin: hungBin });
+    assert.equal(code, 1, stdout + stderr);
+    assert.match(stderr, /could not determine live sessions: tmux list-sessions timed out/);
+    assert.equal(existsSync(log), true, 'a live session log must never be pruned on a failed liveness read');
+    assert.equal(existsSync(twin), true, 'a live session twin must never be pruned on a failed liveness read');
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

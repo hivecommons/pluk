@@ -142,7 +142,10 @@ function statsCandidates(statsDir: string): PruneCandidate[] {
  * With tmux itself down every tmux session counts as ended, which is the state a
  * `pluk clean` scheduled from cron or a container entrypoint sees between
  * agent fleets; the mtime guard is what keeps such a run from touching
- * anything recent. Each entry is `lstat`ed (never followed), so a symlink
+ * anything recent. A tmux server that is wedged rather than down
+ * (`list-sessions` times out) is never read as an empty fleet: the error
+ * propagates, the sweep removes nothing, and the caller fails loudly (#735).
+ * Each entry is `lstat`ed (never followed), so a symlink
  * planted over a swept name is neither read through nor unlinked.
  *
  * Logs that are not `*.jsonl` and stats entries that are not per-session
