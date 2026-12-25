@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSessionName } from './run-dir.js';
 import { log as diagnosticLog } from './diagnostics.js';
 import { readLocalStatsUpdatedAt } from './local-stats.js';
@@ -91,6 +91,54 @@ export function rationguardWatcherPattern(session: string, rgBin?: string): stri
  */
 export function pgrepUserScope(getuid: (() => number) | null | undefined = process.getuid): string[] {
   return typeof getuid === 'function' ? ['-u', String(getuid())] : [];
+}
+
+/** Returns a process's command line as `ps` prints it; throws on a non-zero exit. */
+export type PsRunner = (pid: string) => string;
+
+const PS_TIMEOUT_MS = 2000;
+
+const runPs: PsRunner = pid =>
+  execFileSync('ps', ['-ww', '-o', 'args=', '-p', pid], {
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: PS_TIMEOUT_MS,
+  });
+
+function canonicalDir(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return resolve(dir);
+  }
+}
+
+/**
+ * Whether the watcher process `pid` was started with a `--run-dir=` that
+ * resolves to `runDir`. Control-socket session names are unique only per run
+ * dir, so the session name alone would match a namesake's watcher (#750). A
+ * missing or relative value proves nothing (it depends on the watcher's own
+ * environment or cwd) and does not match, nor does a process that has exited.
+ * Throws when `ps` itself cannot run.
+ */
+export function watcherUsesRunDir(pid: string, runDir: string, ps: PsRunner = runPs): boolean {
+  let args: string;
+  try {
+    args = ps(pid);
+  } catch (err) {
+    if ((err as { status?: unknown }).status === 1) return false;
+    throw err;
+  }
+  const value = / --run-dir=(.*)/.exec(args.replace(/\n+$/, ''))?.[1];
+  if (value === undefined) return false;
+  const target = canonicalDir(runDir);
+  // ps joins arguments with spaces and a path may hold spaces too, so try
+  // each place where the next flag could start.
+  const parts = value.split(' --');
+  return parts.some((_, i) => {
+    const candidate = parts.slice(0, i + 1).join(' --');
+    return isAbsolute(candidate) && canonicalDir(candidate) === target;
+  });
 }
 
 function appleScriptString(value: string): string {
@@ -597,10 +645,13 @@ export function attach(opts: AttachOptions): void {
           stdio: ['ignore', 'pipe', 'ignore'],
         }).trim();
         for (const p of existing.split('\n')) {
-          if (p && p !== String(process.pid)) pids.add(p);
+          if (!p || p === String(process.pid)) continue;
+          // A same-named session in another run dir keeps its watcher.
+          if (controlled && !watcherUsesRunDir(p, runDir)) continue;
+          pids.add(p);
         }
       } catch {
-        // no existing watchers for this pattern
+        // no existing watchers for this pattern, or ps cannot tell whose they are
       }
     }
     if (pids.size > 0) {

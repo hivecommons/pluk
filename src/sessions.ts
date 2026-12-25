@@ -2,13 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEvent, type PlukEvent } from './event.js';
-import { controlSessions } from './control.js';
+import { controlSessions, hasControlSocket } from './control.js';
 import type { ControlReply } from './control-protocol.js';
 import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { tmuxListSessionNames, tmuxPanePipeActive } from './tmux.js';
 import { LOCAL_STATS_INTERVAL_MS, readLocalStatsUpdatedAt } from './local-stats.js';
 import { sanitizeField } from './ansi.js';
-import { pgrepUserScope, rationguardWatcherPattern } from './attach.js';
+import { pgrepUserScope, rationguardWatcherPattern, watcherUsesRunDir, type PsRunner } from './attach.js';
 
 // Re-exported for existing consumers; the sanitizer now lives in ansi.ts so
 // every module that prints untrusted log-derived text shares one definition.
@@ -83,12 +83,21 @@ const runPgrep: PgrepRunner = args =>
  * but a process still shows attach's `watch <session> --run-dir=` signature,
  * the answer is unknown (null), not 0: that signature cannot be told apart
  * from `pluk watch`, so it is never counted, only used to veto a false 0.
+ * Pass `runDir` for a control-socket session, whose name is unique only per
+ * run dir: watchers of any other run dir are then ignored (#750), and a `ps`
+ * that cannot run makes the answer unknown.
  */
 export function countRationguardWatchers(
   session: string,
   env: NodeJS.ProcessEnv = process.env,
   pgrep: PgrepRunner = runPgrep,
+  runDir?: string,
+  ps?: PsRunner,
 ): number | null {
+  const inScope = (output: string): string[] =>
+    output.split('\n')
+      .map(pid => pid.trim())
+      .filter(pid => pid && (runDir === undefined || watcherUsesRunDir(pid, runDir, ps)));
   const override = (env['PLUK_RATIONGUARD_BIN'] ?? '').trim();
   const patterns = new Set([rationguardWatcherPattern(session)]);
   if (override) patterns.add(rationguardWatcherPattern(session, override));
@@ -101,14 +110,16 @@ export function countRationguardWatchers(
       if ((err as { status?: unknown }).status === 1) continue;
       return null;
     }
-    for (const pid of output.split('\n')) {
-      if (pid.trim()) pids.add(pid.trim());
+    try {
+      for (const pid of inScope(output)) pids.add(pid);
+    } catch {
+      return null;
     }
   }
   if (pids.size === 0) {
     const signature = `watch ${session.replace(/\./g, '\\.')} --run-dir=`;
     try {
-      if (pgrep([...pgrepUserScope(), '-f', signature]).trim()) return null;
+      if (inScope(pgrep([...pgrepUserScope(), '-f', signature])).length > 0) return null;
     } catch (err) {
       if ((err as { status?: unknown }).status !== 1) return null;
     }
@@ -341,6 +352,13 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
     return watchFreshFor(session) ? 'ok' : 'stale';
   };
 
+  // Only a session on tmux is matched by name alone. A socket that did not
+  // answer still marks its session as this run dir's.
+  const watchersFor = (session: string): number | null => {
+    const onSocket = controlled.has(session) || (!tmuxSessions.has(session) && hasControlSocket(session, runDir));
+    return countRationguardWatchers(session, process.env, runPgrep, onSocket ? dir : undefined);
+  };
+
   for (const file of files) {
     const session = sanitizeField(file.replace('.jsonl', ''));
     const filePath = join(logsDir, file);
@@ -370,7 +388,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
         ...backend,
         panePiped,
         monitoring,
-        rationguardWatchers: countRationguardWatchers(session),
+        rationguardWatchers: watchersFor(session),
       });
       continue;
     }
@@ -404,7 +422,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
       ...backend,
       panePiped,
       monitoring,
-      rationguardWatchers: countRationguardWatchers(session),
+      rationguardWatchers: watchersFor(session),
     });
   }
 
@@ -439,7 +457,7 @@ export function discoverSessionsWithStatus(runDir?: string, opts: DiscoverSessio
       ...backend,
       panePiped,
       monitoring: monitoringFor(session, tmuxAlive, panePiped),
-      rationguardWatchers: countRationguardWatchers(session),
+      rationguardWatchers: watchersFor(session),
     });
   }
 

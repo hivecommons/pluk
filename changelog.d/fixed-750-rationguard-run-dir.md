@@ -1,0 +1,1 @@
+- `pluk attach --rationguard` no longer stops the watcher of a same-named control-socket session in another run dir, and `pluk sessions` no longer counts it.
