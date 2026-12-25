@@ -54,7 +54,10 @@ is a rising `logRotationFailures` (see
    per-session snapshots (`watch-<session>.json`, `subscribe-<session>.json`)
    are candidates; the shared per-command snapshots are replaced in place and
    never removed. With tmux itself down every session counts as ended; the
-   mtime guard is what keeps such a run from touching anything recent.
+   mtime guard is what keeps such a run from touching anything recent. A
+   wedged tmux server — running but not answering — is not that case:
+   `pluk clean` cannot tell which sessions are alive, so it removes nothing
+   and exits 1 (see Recovery step 1) instead of guessing.
 
 ## Recovery
 
@@ -62,9 +65,16 @@ is a rising `logRotationFailures` (see
    ```sh
    pluk clean --older-than=7            # or --older-than=<days> --json from a scheduler
    ```
-   Exit 0 means every selected file was removed; exit 1 means some could not
-   be removed (each is named on stderr; `--json` reports its errno code) —
-   inspect those paths, then re-run. `--json` prints `{runDir, olderThanDays,
+   Exit 0 means every selected file was removed. Exit 1 means one of two
+   things. Either some files could not be removed — each is named on stderr
+   and `--json` reports its errno code; inspect those paths, then re-run. Or
+   `tmux list-sessions` timed out, so which sessions are still alive is
+   unknown and nothing was removed: the message names no paths because the
+   problem is the tmux server, not the files. That is a wedged server
+   (accepting the socket but never answering): time `tmux list-sessions`
+   yourself, and if it takes more than a few seconds restart the tmux server
+   (see [session-monitoring-failure.md](session-monitoring-failure.md)), then
+   re-run `pluk clean`. `--json` prints `{runDir, olderThanDays,
    dryRun, pruned, kept, failures}` for schedulers.
 2. Make it standing: set `PLUK_LOG_RETENTION_DAYS` to a positive integer and
    schedule `pluk clean` (cron, systemd timer, or a container entrypoint
@@ -84,6 +94,7 @@ is a rising `logRotationFailures` (see
 | New session logging breaks; `logRotationFailures` rises | Run dir filesystem full (tmpfs default) | Free space with `pluk clean`, then see [session-monitoring-failure.md](session-monitoring-failure.md) |
 | `stats/` per-session files (`watch-<session>.json`, `subscribe-<session>.json`) rise, never fall | Ended sessions' snapshots are never removed otherwise | Schedule `pluk clean` with `--older-than` or `PLUK_LOG_RETENTION_DAYS`, exactly as for logs |
 | Shared `stats/<command>.json` files | Not this runbook | Bounded by design: one snapshot file per command, atomically replaced |
+| `pluk clean` exits 1 with `tmux list-sessions timed out`, nothing removed | tmux server wedged (accepts the socket, never answers) | Time `tmux list-sessions` and restart the tmux server, see [session-monitoring-failure.md](session-monitoring-failure.md); then re-run `pluk clean` |
 
 ## Notes
 
