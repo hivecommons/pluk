@@ -36,10 +36,21 @@ async function cannedHost(dir, name, reply) {
   await new Promise(resolve => child.stdout.once('data', resolve));
 }
 
+/**
+ * A stub-bin dir whose `tmux` runs `body`. It also shadows `pgrep` (no
+ * watchers) and `kill` (records, signals nothing): `attach --rationguard` reaps
+ * stale watchers with `pgrep -u <uid> -f <pattern>` then `kill <pid>`, and under
+ * a Stryker mutant that empties or widens the pattern the real pair kills every
+ * process of the test's user -- on CI that is the runner agent itself, which
+ * cancels the shard before it can write a report (#764). A test that needs a
+ * process table overwrites these stubs in the same dir.
+ */
 function stubTmux(body) {
   const bin = mkdtempSync(join(scratch, 'b'));
   writeFileSync(join(bin, 'tmux'), `#!/bin/sh\necho "$*" >> '${bin}/log'\n${body}\n`);
-  chmodSync(join(bin, 'tmux'), 0o755);
+  writeFileSync(join(bin, 'pgrep'), '#!/bin/sh\nexit 1\n');
+  writeFileSync(join(bin, 'kill'), `#!/bin/sh\necho "$1" >> '${bin}/killed'\n`);
+  for (const name of ['tmux', 'pgrep', 'kill']) chmodSync(join(bin, name), 0o755);
   return { bin, log: () => readFileSync(join(bin, 'log'), 'utf-8') };
 }
 
