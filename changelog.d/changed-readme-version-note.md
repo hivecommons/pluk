@@ -1,0 +1,1 @@
+- Added a note under Install in the README saying it documents `main`, which can be ahead of the npm release, and telling readers to run `pluk version` and read the README at the matching `vX.Y.Z` tag for the docs of their installed version (#759).

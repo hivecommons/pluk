@@ -27,6 +27,8 @@ Requirements:
 npm install -g @hivecommons/pluk
 ```
 
+> **Note:** This README describes `main`, which can be ahead of the npm release. Run `pluk version`, then read the README at the matching tag (`https://github.com/hivecommons/pluk/blob/vX.Y.Z/README.md`) for the docs of your installed version.
+
 Optional: install [rationguard](https://www.npmjs.com/package/@hivecommons/rationguard) only if you want `pluk attach --rationguard`. pluk never fetches it for you; without it on `PATH` (or `--rationguard-bin`), `--rationguard` exits with an error.
 
 ```bash
