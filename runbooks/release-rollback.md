@@ -135,6 +135,24 @@ spending time on the rest of this section.
       running a deprecated version. Install the good version on `PATH`
       (which `pluk attach` prefers when resolving the watcher binary) before
       re-attaching there, or new attaches keep pulling the bad release.
+   5. Restart the watchers and subscribers that attach did not start.
+      Re-attaching replaces only the pipe-pane watcher: a hand-run or
+      supervised `pluk watch` (including `--capture`) and every
+      `pluk subscribe` keep executing the version they were started with
+      until the process exits. After installing the good version, list them
+      with their start times:
+      ```sh
+      ps -u "$(id -u)" -o pid=,lstart=,args= | grep -E '[p]luk (watch|classify|subscribe)( |$)|[p]luk-subscribe '
+      ```
+      Restart, with the same options, each one that started before the
+      install, through its supervisor if it has one. A `capture` row in
+      `pluk sessions` is such a watcher: restart it instead of re-attaching
+      the session. A restarted subscriber reads only new lines, so events
+      logged while it was down are skipped unless it gets `--from-beginning`,
+      which replays the whole log to its consumer. Programs that import pluk
+      as a library need their own dependency downgraded and a restart. A
+      `--capture` watcher on a session without tmux cannot be restarted on a
+      version that step 5 says cannot drive it.
 7. **Contain bundled consumers.** Steps 1–6 act on the pluk registry entry,
    GitHub and host installs; none of them reach a consumer that bundles pluk.
    A released rationguard carries the pluk copy it was published with, so its
