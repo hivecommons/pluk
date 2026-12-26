@@ -298,10 +298,10 @@ export function cmdClean(args: string[]): void {
         ` (ended sessions, logs and per-session stats snapshots at least ${result.olderThanDays}d old; run dir ${result.runDir})`,
     );
     for (const failure of result.failures) {
-      log('warn', `could not remove ${failure.file} (see --json for the errno code)`);
+      log('warn', `could not remove or list ${failure.file} (see --json for the errno code)`);
     }
   }
-  // A sweep that could not remove everything it selected must not report
+  // A sweep that could not list or remove everything must not report
   // success to the scheduler that invoked it.
   if (result.failures.length > 0) process.exit(1);
 }

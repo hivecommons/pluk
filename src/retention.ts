@@ -9,7 +9,10 @@ const MS_PER_DAY = 86_400_000;
 /** Commands whose session-attributed publishers write a per-session stats twin. */
 const SESSION_STATS_COMMANDS = ['watch', 'subscribe'] as const;
 
-/** A file that retention could not remove; `code` is the errno code when one was reported. */
+/**
+ * A file that retention could not remove, or a directory it could not list;
+ * `code` is the errno code when one was reported.
+ */
 export interface PruneFailure {
   file: string;
   code?: string;
@@ -23,7 +26,7 @@ export interface PruneResult {
   pruned: string[];
   /** Files inspected and deliberately left in place. */
   kept: number;
-  /** Files that could not be removed. */
+  /** Files that could not be removed, and directories that could not be listed. */
   failures: PruneFailure[];
 }
 
@@ -77,19 +80,22 @@ interface PruneCandidate {
   session: string;
 }
 
-function readdirSafe(dir: string): string[] {
+function readdirSafe(dir: string, failures: PruneFailure[]): string[] {
   try {
     return readdirSync(dir);
-  } catch {
-    // No such directory (or unreadable): nothing to prune in it.
+  } catch (err) {
+    // A missing directory holds nothing to prune. Any other failure means its
+    // contents are unknown, which must not read as a clean, empty sweep.
+    const { code } = err as NodeJS.ErrnoException;
+    if (code !== 'ENOENT') failures.push({ file: dir, code });
     return [];
   }
 }
 
 /** `logs/<session>.jsonl`: one candidate per session event log. */
-function logCandidates(logsDir: string): PruneCandidate[] {
+function logCandidates(logsDir: string, failures: PruneFailure[]): PruneCandidate[] {
   const candidates: PruneCandidate[] = [];
-  for (const file of readdirSafe(logsDir)) {
+  for (const file of readdirSafe(logsDir, failures)) {
     if (!file.endsWith('.jsonl')) continue;
     candidates.push({ file: join(logsDir, file), session: file.slice(0, -'.jsonl'.length) });
   }
@@ -106,9 +112,9 @@ function logCandidates(logsDir: string): PruneCandidate[] {
  * `<command>-` prefix is stripped: `watch-subscribe-x.json` is the watch
  * twin of session `subscribe-x`.
  */
-function statsCandidates(statsDir: string): PruneCandidate[] {
+function statsCandidates(statsDir: string, failures: PruneFailure[]): PruneCandidate[] {
   const candidates: PruneCandidate[] = [];
-  for (const file of readdirSafe(statsDir)) {
+  for (const file of readdirSafe(statsDir, failures)) {
     if (!file.endsWith('.json')) continue;
     const stem = file.slice(0, -'.json'.length);
     const command = SESSION_STATS_COMMANDS.find(c => stem.startsWith(`${c}-`));
@@ -168,8 +174,8 @@ export function pruneEndedSessionLogs(opts: PruneOptions): PruneResult {
 
   // Logs first, then per-session stats snapshots, so `pruned` order is stable.
   const candidates = [
-    ...logCandidates(join(runDir, 'logs')),
-    ...statsCandidates(join(runDir, 'stats')),
+    ...logCandidates(join(runDir, 'logs'), result.failures),
+    ...statsCandidates(join(runDir, 'stats'), result.failures),
   ];
 
   const names = [...new Set(candidates.map(c => c.session))];

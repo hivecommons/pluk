@@ -248,7 +248,7 @@ test('pluk clean exits 1 and warns when a selected log cannot be removed', t => 
     const { code, stderr, stdout } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`]);
     chmodSync(logs, 0o700);
     assert.equal(code, 1, stdout + stderr);
-    assert.match(stderr, new RegExp(`could not remove ${escapeRegExp(log)}`));
+    assert.match(stderr, new RegExp(`could not remove or list ${escapeRegExp(log)}`));
     assert.equal(existsSync(log), true);
   } finally {
     chmodSync(join(dir, 'logs'), 0o700);

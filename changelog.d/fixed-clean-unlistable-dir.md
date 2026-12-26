@@ -1,0 +1,1 @@
+- `pluk clean` now reports a `logs/` or `stats/` directory it cannot list in `failures` and exits 1, instead of reporting a successful sweep with nothing to prune.

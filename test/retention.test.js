@@ -463,3 +463,20 @@ test('a twin that cannot be unlinked is reported as a failure, not a crash', () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a logs or stats path that cannot be listed is a failure, not an empty sweep', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pluk-ret-'));
+  try {
+    // A regular file where the directory belongs fails readdir for root too.
+    writeFileSync(join(dir, 'logs'), '');
+    writeFileSync(join(dir, 'stats'), '');
+    const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+    assert.deepEqual(result.failures, [
+      { file: join(dir, 'logs'), code: 'ENOTDIR' },
+      { file: join(dir, 'stats'), code: 'ENOTDIR' },
+    ]);
+    assert.deepEqual(result.pruned, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

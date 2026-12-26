@@ -227,7 +227,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | 1 | `watch --capture`: sustained capture failure on the session's host — `tmux capture-pane` or its control socket (60 consecutive failed polls or 60 s, whichever comes first) |
 | 1 | `sessions`: the run dir's `logs/` directory exists but cannot be read (table and `--json` alike) |
 | 1 | `send`: the send failed (rejected by tmux or by the session's control socket) |
-| 1 | `clean`: at least one selected file could not be removed |
+| 1 | `clean`: at least one selected file could not be removed, or `logs/` or `stats/` could not be listed |
 | 1 | `clean`: `tmux list-sessions` timed out, so live sessions are unknown and nothing is removed |
 | 1 | Any unexpected error caught at the top level (reported on stderr) |
 | 2 | Unknown, misspelled, or wrong-subcommand `--flag` |
@@ -273,7 +273,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `sessions` | `--active` | List only sessions that still exist, in tmux or behind a control socket; ended sessions' logs are skipped without being read, so the listing stays cheap on a run dir that has accumulated stale logs |
 | `clean` | `--older-than=<days>` | Positive integer retention age: a session's log and per-session stats snapshots (`stats/watch-<session>.json`, `stats/subscribe-<session>.json`) are pruned only when the session is neither in tmux nor behind a control socket **and** the file's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
 | `clean` | `--dry-run` | Report which files a real run would prune, and the kept count, without deleting anything |
-| `clean` | `--json` | Print the prune result as JSON (`runDir`, `olderThanDays`, `dryRun`, `pruned` paths, `kept`, `failures`) instead of a summary line; exit 1 when any file could not be removed |
+| `clean` | `--json` | Print the prune result as JSON (`runDir`, `olderThanDays`, `dryRun`, `pruned` paths, `kept`, `failures`) instead of a summary line; exit 1 when any file could not be removed or `logs/` or `stats/` could not be listed |
 
 ### Health diagnostics (`watch`, `subscribe`)
 
@@ -668,7 +668,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `logRetentionDays` | `() => number \| undefined` | The `PLUK_LOG_RETENTION_DAYS` default retention age: a positive integer, or `undefined` when unset or invalid (retention off). |
 | `PruneOptions` | type | Options for `pruneEndedSessionLogs`: see the table below. |
 | `PruneResult` | type | `runDir`, `olderThanDays`, `dryRun`, `pruned: string[]` (files removed — on a dry run, the ones a real run would remove), `kept: number`, `failures: PruneFailure[]`. |
-| `PruneFailure` | type | A file retention could not remove: `file` and, when reported, the errno `code`. |
+| `PruneFailure` | type | A file retention could not remove, or a directory it could not list: `file` and, when reported, the errno `code`. |
 
 `PruneOptions` fields:
 
