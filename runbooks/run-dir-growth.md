@@ -66,8 +66,10 @@ is a rising `logRotationFailures` (see
    pluk clean --older-than=7            # or --older-than=<days> --json from a scheduler
    ```
    Exit 0 means every selected file was removed. Exit 1 means one of two
-   things. Either some files could not be removed — each is named on stderr
-   and `--json` reports its errno code; inspect those paths, then re-run. Or
+   things. Either some files could not be removed, or `logs/` or `stats/`
+   could not be listed (typically the scheduler runs as a different user from
+   the sessions); each path is named on stderr and `--json` reports its errno
+   code; inspect those paths, then re-run. Or
    `tmux list-sessions` timed out, so which sessions are still alive is
    unknown and nothing was removed: the message names no paths because the
    problem is the tmux server, not the files. That is a wedged server
@@ -93,6 +95,7 @@ is a rising `logRotationFailures` (see
 | `pluk sessions` slow, buries live sessions | Every invocation reads every stale log in full | Use `pluk sessions --active`; prune with `pluk clean` |
 | New session logging breaks; `logRotationFailures` rises | Run dir filesystem full (tmpfs default) | Free space with `pluk clean`, then see [session-monitoring-failure.md](session-monitoring-failure.md) |
 | `stats/` per-session files (`watch-<session>.json`, `subscribe-<session>.json`) rise, never fall | Ended sessions' snapshots are never removed otherwise | Schedule `pluk clean` with `--older-than` or `PLUK_LOG_RETENTION_DAYS`, exactly as for logs |
+| `pluk clean` exits 1 naming `logs/` or `stats/` itself | The directory cannot be listed (wrong user, permissions, or not a directory) | Run `pluk clean` as the user that owns the run dir |
 | Shared `stats/<command>.json` files | Not this runbook | Bounded by design: one snapshot file per command, atomically replaced |
 | `pluk clean` exits 1 with `tmux list-sessions timed out`, nothing removed | tmux server wedged (accepts the socket, never answers) | Time `tmux list-sessions` and restart the tmux server, see [session-monitoring-failure.md](session-monitoring-failure.md); then re-run `pluk clean` |
 
