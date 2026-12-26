@@ -50,6 +50,18 @@ gh run view <run-id> --log-failed
   with a `mutation-shard-cut` comment, or split the file itself as #725 did
   for `src/cli.ts`), while a Stryker failure names its own cause. Fix on
   `main`, then re-dispatch below.
+- **A shard died minutes in with its Stryker step `cancelled`** ("The
+  operation was canceled."), every later `if: always()` step skipped, and no
+  log beyond that: the runner agent itself was killed, and a mutant run by
+  the suite is the likely killer. If the same shard dies this way night after
+  night, it is not a flake. Look for a test that reaches a real process-killing command:
+  `attach --rationguard` reaps stale watchers with `pgrep -u <uid> -f
+  <pattern>` + `kill`, and a mutant that empties or widens the pattern makes
+  that pair kill every process of the runner user. #764 was
+  `test/control-edges.test.js` running attach with the real `pgrep` and `kill`
+  (the `src/attach.ts:1-380` shard on 2026-12-25 and 2026-12-26). Every attach
+  test must shadow both on its stub PATH (`test/helpers/attach-stubs.js` and
+  `stubTmux` in `test/control-edges.test.js` do).
 - **`notify` is red with no tracking issue open**: the alert step itself
   failed before creating one — usually `gh api` erroring under `set -e`
   (network blip, secondary rate limit). The run is red either way, so the
