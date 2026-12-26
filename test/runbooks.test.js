@@ -301,6 +301,8 @@ test('the release-rollback runbook restarts long-running watchers and subscriber
   const fleet = doc.slice(doc.indexOf('6. **Contain the running fleet.**'), doc.indexOf('7. **Contain bundled consumers.**'));
   assert.ok(fleet.includes('`pluk watch` (including `--capture`)'), 'capture watchers are not contained');
   assert.ok(fleet.includes('`pluk subscribe`'), 'subscribers are not contained');
+  const reattach = fleet.slice(fleet.indexOf('   2. Re-run `pluk attach'), fleet.indexOf('   3. Verify'));
+  assert.ok(/`MONITORING` is `capture`/.test(reattach), 're-attach step does not exempt capture rows');
   const pattern = fleet.match(/\| grep -E '([^']+)'/);
   assert.ok(pattern, 'no command lists the running processes');
   const listed = new RegExp(pattern[1]);

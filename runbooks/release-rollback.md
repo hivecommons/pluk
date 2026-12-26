@@ -107,7 +107,9 @@ spending time on the rest of this section.
    `pluk` path found on `PATH`, or `npx --yes @hivecommons/pluk@<version>`
    pinned to the attaching release). A watcher that is already running keeps
    executing the bad code — classifying, and with `--rebuttal=send` typing
-   rebuttals into agents — until the session is explicitly re-attached, so:
+   rebuttals into agents — until it is replaced: a pipe-pane watcher by
+   re-attaching its session (sub-step 2), any other watcher or subscriber by
+   restarting its process (sub-step 5). So:
    1. Enumerate the affected sessions:
       ```sh
       pluk sessions [--run-dir=<path>]
@@ -120,15 +122,19 @@ spending time on the rest of this section.
       were monitored during the bad release can no longer be reconstructed
       from it. Operators who need this list after the fact must have
       pointed `PLUK_RUN_DIR` at persistent storage before the incident.
-   2. Re-run `pluk attach <session>` with the original options for each one
-      (except the sessions without tmux that step 5 says not to re-attach).
+   2. Re-run `pluk attach <session>` with the original options for each one,
+      except the sessions without tmux that step 5 says not to re-attach and
+      the rows whose `MONITORING` is `capture`: attach did not start those
+      watchers and does not replace them, so restart them in sub-step 5.
       Re-attaching to an existing session is safe and idempotent (see the
       Recovery section of [attach-failure.md](attach-failure.md)): it
       re-installs the pipe-pane, replacing the running watcher with one
       launched from the now-good pinned binary.
-   3. Verify per session that events flow again on the good version: the
-      `<run-dir>/logs/<session>.jsonl` log grows, or
-      `pluk subscribe <session>` prints new events.
+   3. Verify per re-attached session that events flow again on the good
+      version: the `<run-dir>/logs/<session>.jsonl` log grows, or
+      `pluk subscribe <session>` prints new events. A `capture` watcher
+      writes its events to its own stdout, not to that log: check it there
+      after the restart in sub-step 5.
    4. On hosts without a global `pluk`, the watcher runs via
       `npx --yes @hivecommons/pluk@<version>` pinned to the attaching
       release, and `npm deprecate` does not stop `npx` from resolving and
@@ -196,5 +202,8 @@ spending time on the rest of this section.
   been re-attached and are emitting events on the good version (`pluk sessions`
   lists them, and each `<run-dir>/logs/<session>.jsonl` grows or
   `pluk subscribe <session>` prints new events).
+- Confirm the process listing in step 6 shows no `pluk watch` or
+  `pluk subscribe` process started before the good version was installed,
+  except those step 5 says to leave running.
 - Note the incident in the PR/issue that tracked the fix so future readers can
   find the rollback steps that were actually used.
