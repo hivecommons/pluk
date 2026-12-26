@@ -137,12 +137,12 @@ spending time on the rest of this section.
       re-attaching there, or new attaches keep pulling the bad release.
    5. Restart the watchers and subscribers that attach did not start.
       Re-attaching replaces only the pipe-pane watcher: a hand-run or
-      supervised `pluk watch` (including `--capture`) and every
+      supervised `pluk watch` (including `--capture`, and the `pluk-classify` binary) and every
       `pluk subscribe` keep executing the version they were started with
       until the process exits. After installing the good version, list them
       with their start times:
       ```sh
-      ps -u "$(id -u)" -o pid=,lstart=,args= | grep -E '[p]luk (watch|classify|subscribe)( |$)|[p]luk-subscribe '
+      ps -u "$(id -u)" -o pid=,lstart=,args= | grep -E '[p]luk (watch|classify|subscribe)( |$)|[p]luk-(subscribe|classify)( |$)'
       ```
       Restart, with the same options, each one that started before the
       install, through its supervisor if it has one. A `capture` row in
