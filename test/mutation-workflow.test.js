@@ -338,12 +338,15 @@ test('line-range guard flags a node that crosses the cut', () => {
 
 // #669: every job in this workflow is advisory or continue-on-error, so a
 // nightly that measures nothing used to finish green with no durable signal
-// (the silent-death mode of #425, #462 and #496). The notify job must follow
-// the fossa/auto-release search-then-create convention for exactly the two
-// total-failure shapes — select failed, or no shard produced a measurement —
-// and stay quiet on the known degraded states: per-shard timeouts (the state
-// #662 tracked before #674 raised the bound), a run cancelled mid-flight,
-// and an empty selection.
+// (the silent-death mode of #425, #462 and #496). #752 extended the gate: a
+// scheduled run that measures only part of the tree must not finish green
+// either. The notify job must follow the fossa/auto-release
+// search-then-create convention for exactly the shapes that leave the
+// nightly short of a full report — select failed, no shard produced a
+// measurement, or fewer shards reported than were selected — and stay quiet
+// on the known non-failures: a fully measured run, a run cancelled
+// mid-flight, and an empty selection. Mutation scores stay advisory: a
+// measured shard with a low score never alerts.
 test('mutation notify job waits for every shard and can write issues', () => {
   assert.match(workflow, /\n  notify:\n    name: [^\n]*\n    needs: \[select, mutation\]\n    if: always\(\)\n/);
   assert.match(workflow, /SELECT_RESULT: \$\{\{ needs\.select\.result \}\}/);
@@ -354,7 +357,7 @@ test('mutation notify job waits for every shard and can write issues', () => {
 });
 
 test('mutation notify step alerts on total failure and stays quiet on degraded states', () => {
-  const script = step(workflow, 'Alert that the nightly produced no report');
+  const script = step(workflow, 'Alert that the nightly did not measure every selected shard');
   const baseEnv = {
     ...process.env,
     GITHUB_REPOSITORY: 'hivecommons/pluk',
@@ -397,12 +400,23 @@ test('mutation notify step alerts on total failure and stays quiet on degraded s
     assert.match(r.stdout, /actions\/runs\/7/);
   }
 
-  // select succeeded and at least one shard measured: quiet and green, even
-  // though other shards report "Not measured" (#662).
+  // select succeeded and every selected shard measured: quiet and green.
+  // The count is of reports, not scores, so a low score on a measured shard
+  // never alerts.
   let r = run({ select: 'success' });
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stdout, /gh issue/);
-  assert.match(r.stdout, /produced a report/);
+  assert.match(r.stdout, /All 1 selected shard\(s\) produced a report/);
+
+  // A multi-shard selection fully measured: quiet and green.
+  r = run({
+    select: 'success',
+    files: '["src/a.ts", "src/b.ts", "src/cli.ts:1-446"]',
+    artifacts: ['mutation-report-7-0', 'mutation-report-7-1', 'mutation-report-7-2'],
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /gh issue/);
+  assert.match(r.stdout, /All 3 selected shard\(s\) produced a report/);
 
   // Nothing to mutate, and a run stopped before selection finished: quiet.
   for (const args of [{ select: 'success', files: '[]' }, { select: 'cancelled' }]) {
@@ -414,6 +428,35 @@ test('mutation notify step alerts on total failure and stays quiet on degraded s
   // No shard measured, but jobs were cancelled (run cancelled mid-flight):
   // quiet, the next nightly re-measures.
   r = run({ select: 'success', artifacts: [], cancelled: ['mutation (src/a.ts)', 'mutation (src/cli.ts)'] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /gh issue/);
+
+  // #752: only some selected shards produced a report. The run must not
+  // finish green: alert on a distinct tracking issue, commenting when one is
+  // already open instead of duplicating it, and fail red.
+  for (const [existing, verb] of [['', 'create'], ['42', 'comment 42']]) {
+    r = run({
+      select: 'success',
+      files: '["src/a.ts", "src/b.ts", "src/cli.ts:1-446"]',
+      artifacts: ['mutation-report-7-0'],
+      existing,
+    });
+    assert.notEqual(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^gh issue ${verb} `, 'm'));
+    if (existing === '') assert.match(r.stdout, /--title Mutation nightly produced an incomplete report/);
+    assert.match(r.stdout, /only 1 of 3 selected shards/);
+    assert.match(r.stdout, /::error::/);
+  }
+
+  // A partial result caused by cancellation (manual dispatch sharing the
+  // concurrency group) is not a green run and the next nightly re-measures:
+  // quiet.
+  r = run({
+    select: 'success',
+    files: '["src/a.ts", "src/b.ts", "src/cli.ts:1-446"]',
+    artifacts: ['mutation-report-7-0'],
+    cancelled: ['mutation (src/b.ts)', 'mutation (src/cli.ts:1-446)'],
+  });
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stdout, /gh issue/);
 
