@@ -304,7 +304,7 @@ test('the release-rollback runbook restarts long-running watchers and subscriber
   const pattern = fleet.match(/\| grep -E '([^']+)'/);
   assert.ok(pattern, 'no command lists the running processes');
   const listed = new RegExp(pattern[1]);
-  for (const args of ['node /usr/bin/pluk watch a --cli=claude --capture', 'node /usr/bin/pluk subscribe a', 'node /usr/bin/pluk-subscribe a']) {
+  for (const args of ['node /usr/bin/pluk watch a --cli=claude --capture', 'node /usr/bin/pluk subscribe a', 'node /usr/bin/pluk-subscribe a', 'node /usr/bin/pluk-classify --cli=claude']) {
     assert.ok(listed.test(args), `the listing misses: ${args}`);
   }
   assert.ok(fleet.includes('`--from-beginning`'), 'the subscriber restart does not say which events are skipped');
