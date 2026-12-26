@@ -293,3 +293,19 @@ test('the release-rollback runbook lists sessions without tmux before the downgr
   assert.ok(contain.includes('`backend`'), 'the enumeration does not say which field marks a session without tmux');
   assert.ok(/do not\s+re-attach/.test(contain), 'no warning against re-attaching with a version that lacks support');
 });
+
+// Re-attach replaces the pipe-pane watcher only: capture watchers and
+// subscribers stay on the bad release until their process is restarted.
+test('the release-rollback runbook restarts long-running watchers and subscribers', () => {
+  const doc = read('release-rollback.md');
+  const fleet = doc.slice(doc.indexOf('6. **Contain the running fleet.**'), doc.indexOf('7. **Contain bundled consumers.**'));
+  assert.ok(fleet.includes('`pluk watch` (including `--capture`)'), 'capture watchers are not contained');
+  assert.ok(fleet.includes('`pluk subscribe`'), 'subscribers are not contained');
+  const pattern = fleet.match(/\| grep -E '([^']+)'/);
+  assert.ok(pattern, 'no command lists the running processes');
+  const listed = new RegExp(pattern[1]);
+  for (const args of ['node /usr/bin/pluk watch a --cli=claude --capture', 'node /usr/bin/pluk subscribe a', 'node /usr/bin/pluk-subscribe a']) {
+    assert.ok(listed.test(args), `the listing misses: ${args}`);
+  }
+  assert.ok(fleet.includes('`--from-beginning`'), 'the subscriber restart does not say which events are skipped');
+});
