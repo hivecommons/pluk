@@ -187,15 +187,21 @@ test('--rationguard without --rebuttal/--verbose spawns the watcher with exactly
 });
 
 test('--rationguard never kills the attaching pluk process when pgrep reports its own PID', () => {
-  // The pgrep stub echoes $PPID, which is the attach process, alongside a stale watcher.
+  // The pgrep stub echoes $PPID, which is the attach process, alongside a stale
+  // watcher. The stub shifts the stale PID off the attach process's PID before
+  // reporting it — a literal that collided with it would be filtered as "self"
+  // and leave the reap with nothing to kill (#756) — and records the value it
+  // emitted in pgrep-pids.log, so assert against that instead of the literal.
   const stubs = makeStubs({ which: ['tmux', 'pluk', 'rationguard'], pgrepPids: '$PPID\n4242', pgrepExpandsVars: true });
   const { code, stderr } = runAttach(
     ['agent-self', `--run-dir=${makeRunDir()}`, '--no-open', '--rationguard', '--verbose'],
     stubs,
   );
   assert.equal(code, 0, stderr);
-  assert.equal(stubs.log('kill').trim(), '4242');
-  assert.match(stderr, /^\[pluk\] killing 1 existing rationguard watcher\(s\) for agent-self: 4242$/m);
+  const stale = stubs.log('pgrep-pids').trim();
+  assert.match(stale, /^\d+$/, 'the pgrep stub did not report a stale watcher PID');
+  assert.equal(stubs.log('kill').trim(), stale);
+  assert.match(stderr, new RegExp(`^\\[pluk\\] killing 1 existing rationguard watcher\\(s\\) for agent-self: ${stale}$`, 'm'));
 });
 
 test('iTerm2 attach command carries the which-resolved tmux path with backslashes escaped for AppleScript', () => {

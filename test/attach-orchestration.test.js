@@ -369,7 +369,9 @@ test('--rationguard kills stale watchers and spawns rationguard with rebuttal/ve
   );
   assert.equal(code, 0);
   assert.match(stderr, /killing 2 existing rationguard watcher\(s\) for agent-r/);
-  assert.equal(stubs.log('kill').trim(), '11111\n22222');
+  // The stub records the PIDs it actually reported (shifted off the attach
+  // process's PID on collision, #756); the reap must have killed exactly those.
+  assert.equal(stubs.log('kill').trim(), stubs.log('pgrep-pids').trim());
   // The reap must only ever see the invoking user's processes (#322).
   const pgrepCalls = stubs.log('pgrep').trim().split('\n');
   assert.ok(pgrepCalls.length >= 1, 'pgrep should have run');
@@ -398,8 +400,9 @@ test('--rationguard keeps attaching when a stale watcher PID vanished before kil
     stubs,
   );
   assert.equal(code, 0);
-  assert.equal(stubs.log('kill').trim(), '11111\n22222', 'remaining PIDs are still reaped');
-  assert.match(stderr, /watcher 11111 already exited/);
+  assert.equal(stubs.log('kill').trim(), stubs.log('pgrep-pids').trim(), 'remaining PIDs are still reaped');
+  const vanished = stubs.log('pgrep-pids').trim().split('\n')[0];
+  assert.match(stderr, new RegExp(`watcher ${vanished} already exited`));
   assert.match(stderr, /Starting rationguard watcher in this terminal/);
   assert.match(stubs.log('rationguard'), /^watch agent-v /m);
 });
@@ -416,9 +419,10 @@ test('--rationguard warns and keeps attaching when a stale watcher cannot be kil
     stubs,
   );
   assert.equal(code, 0);
-  assert.equal(stubs.log('kill').trim(), '11111\n22222', 'remaining PIDs are still reaped');
-  assert.match(stderr, /Warning: could not kill stale rationguard watcher 11111; continuing/);
-  assert.doesNotMatch(stderr, /watcher 11111 already exited/);
+  assert.equal(stubs.log('kill').trim(), stubs.log('pgrep-pids').trim(), 'remaining PIDs are still reaped');
+  const denied = stubs.log('pgrep-pids').trim().split('\n')[0];
+  assert.match(stderr, new RegExp(`Warning: could not kill stale rationguard watcher ${denied}; continuing`));
+  assert.doesNotMatch(stderr, new RegExp(`watcher ${denied} already exited`));
   assert.match(stderr, /Starting rationguard watcher in this terminal/);
   assert.match(stubs.log('rationguard'), /^watch agent-p /m);
 });

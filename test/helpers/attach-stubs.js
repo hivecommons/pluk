@@ -42,7 +42,7 @@ export function createAttachHarness(scratch, defaults = {}) {
       whichEchoesStubPaths = false, // fake `which` also echoes absolute stub-dir paths
       npxOk = false,             // fake npx exit status (pluk npx fallback probe)
       pgrepPids = '',            // fake pgrep stdout ('' => exit 1, "no watchers")
-      pgrepExpandsVars = false,  // double-quote pgrepPids so $PPID expands to attach's PID
+      pgrepExpandsVars = false,  // report $PPID (attach's PID) ahead of the stale PIDs
       osascriptOk = true,        // fake osascript exit status
       tmuxAttachOk = true,       // fake tmux `attach` result
       tmuxHangs = false,         // fake tmux logs the call then never answers (wedged server)
@@ -79,16 +79,36 @@ printf '%s\\n' "$*" >> '${logFor('npx')}'
 exit ${npxOk ? 0 : 1}
 `);
     // With pgrepExpandsVars, $PPID is the attach process itself: pgrep is run
-    // from it via execFileSync.
-    const pgrepOut = pgrepExpandsVars ? `"${pgrepPids}"` : `'${pgrepPids}'`;
+    // from it via execFileSync. The reap under test skips attach's own PID, so
+    // a stale-watcher literal that happens to equal it would be filtered as
+    // "self" and nothing would be killed (first seen on main as a one-leg
+    // flake, #756): every literal PID is shifted off $PPID at run time, and
+    // the values actually emitted are recorded in pgrep-pids.log so tests can
+    // assert on what pgrep really reported instead of the configured literals.
+    const literalPids = pgrepPids.split('\n').filter(pid => pid && pid !== '$PPID');
+    const emitPids = `${pgrepExpandsVars ? `printf '%s\\n' "$PPID"\n` : ''}stale=''
+for pid in ${literalPids.join(' ')}; do
+  while [ "$pid" = "$PPID" ]; do pid=$((pid + 1)); done
+  printf '%s\\n' "$pid"
+  stale="$stale $pid"
+done
+[ -n "$stale" ] && printf '%s\\n' $stale > '${logFor('pgrep-pids')}'`;
     writeStub(dir, 'pgrep', `#!/bin/sh
 printf '%s\\n' "$*" >> '${logFor('pgrep')}'
-${pgrepPids ? `printf '%s\\n' ${pgrepOut}\nexit 0` : 'exit 1'}
+${pgrepPids ? `${emitPids}\nexit 0` : 'exit 1'}
 `);
+    // killFailPid/killDenyPid are matched after the same $PPID shift the pgrep
+    // stub applies (both stubs run as children of the attach process, so their
+    // $PPID is the same), keeping the emulation on the PID pgrep reported even
+    // when the configured literal collided with the attach PID.
     writeStub(dir, 'kill', `#!/bin/sh
 printf '%s\\n' "$*" >> '${logFor('kill')}'
-${killFailPid ? `[ "$1" = '${killFailPid}' ] && { echo 'kill: (${killFailPid}) - No such process' >&2; exit 1; }` : ''}
-${killDenyPid ? `[ "$1" = '${killDenyPid}' ] && { echo 'kill: (${killDenyPid}) - Operation not permitted' >&2; exit 1; }` : ''}
+${killFailPid ? `fail='${killFailPid}'
+while [ "$fail" = "$PPID" ]; do fail=$((fail + 1)); done
+[ "$1" = "$fail" ] && { echo 'kill: ('"$1"') - No such process' >&2; exit 1; }` : ''}
+${killDenyPid ? `deny='${killDenyPid}'
+while [ "$deny" = "$PPID" ]; do deny=$((deny + 1)); done
+[ "$1" = "$deny" ] && { echo 'kill: ('"$1"') - Operation not permitted' >&2; exit 1; }` : ''}
 exit 0
 `);
     writeStub(dir, 'osascript', `#!/bin/sh
