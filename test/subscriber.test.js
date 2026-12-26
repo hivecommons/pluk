@@ -250,6 +250,26 @@ test('stallAfterMs reports an error when nearly every polled frame fails', async
   }
 });
 
+// The run of failing intervals must be unbroken: an interval in which the
+// watcher polled with no failure at all ends it. Driven read by read, because
+// timer-driven snapshots cannot guarantee that exact interval is observed.
+test('a failure-free polling interval ends the capture failure run', async () => {
+  const dir = makeRunDir();
+  const sub = new Subscriber({ session: 's1', runDir: dir, stallAfterMs: 1000 });
+  const read = (captureFailures, framesPolled) => {
+    writeSnapshot(dir, { pid: process.pid, updated_at: new Date().toISOString(), captureFailures, framesPolled });
+    return sub.publisherDeadReason();
+  };
+  try {
+    assert.equal(await read(0, 0), null);
+    assert.equal(await read(6, 6), null, 'six failed polls are below the run threshold');
+    assert.equal(await read(6, 26), null, 'the pane was polled with no failure');
+    assert.equal(await read(12, 32), null, 'six more after a recovery must not add to the earlier six');
+    // Without a recovery in between, the same failures do cross the threshold.
+    assert.match(await read(18, 38), /captureFailures still rising/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('stallAfterMs stays quiet while a healthy publisher\'s captureFailures is flat', async () => {
   const dir = makeRunDir();
   try {
