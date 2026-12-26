@@ -238,7 +238,7 @@ jobs:
   # accepted extending the gate to a partial result, because a scheduled run
   # that measures only part of the tree must not finish green either. The
   # mutation scores themselves stay advisory and pull-request runs are
-  # unchanged (this workflow has no pull_request trigger). A run cancelled
+  # unchanged (this workflow has no pull-request trigger). A run cancelled
   # mid-flight (concurrency with a manual dispatch) measures only part of the
   # tree but is not green to begin with and the next nightly re-measures, so
   # it does not alert. Unlike fossa/auto-release there is deliberately
