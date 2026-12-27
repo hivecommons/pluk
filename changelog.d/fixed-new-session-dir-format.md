@@ -1,0 +1,1 @@
+- `pluk attach` now starts the agent in the requested directory when its path contains `#` (for example `C#Sharp`). tmux read it as a format, so the session silently started in another directory, and a `#(...)` in a directory name was run as a shell command.

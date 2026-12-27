@@ -45,8 +45,16 @@ export function tmuxHasSession(session: string, timeoutMs: number = TMUX_QUERY_T
   }
 }
 
+/**
+ * tmux format-expands the `-c` start directory, so an unescaped `#` in it
+ * (`C#Sharp`, where `#S` is the session name) names a directory that does not
+ * exist, and tmux silently starts the session somewhere else. `#(...)` would
+ * even run as a shell command. No strftime here, so `%` needs no escaping.
+ */
 export function tmuxNewSession(session: string, workDir: string, timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): void {
-  execFileSync('tmux', ['new-session', '-d', '-s', session, '-c', workDir], { stdio: 'inherit', timeout: timeoutMs });
+  // Same hash escaping as assertPipePaneCommandFits.
+  const literalDir = workDir.replace(/#\[|#/g, token => (token === '#[' ? '#{l:#[}' : '##'));
+  execFileSync('tmux', ['new-session', '-d', '-s', session, '-c', literalDir], { stdio: 'inherit', timeout: timeoutMs });
 }
 
 /** Runs an arbitrary `send-keys`-style argv with output passed through to the parent. */
