@@ -309,3 +309,26 @@ test('the release-rollback runbook restarts long-running watchers and subscriber
   }
   assert.ok(fleet.includes('`--from-beginning`'), 'the subscriber restart does not say which events are skipped');
 });
+
+// pluk 0.13.0 exits non-zero on flags and commands it does not know, so a
+// supervisor or cron job written for 0.14.0 breaks at the downgrade.
+test('the release-rollback runbook lists what 0.13.0 rejects before the downgrade', () => {
+  const doc = read('release-rollback.md');
+  const contain = doc.slice(doc.indexOf('## Contain'), doc.indexOf('npm install -g @hivecommons/pluk@<last-good-version>'));
+  const rows = contain.split('\n').filter((line) => line.trim().startsWith('| `pluk '));
+  for (const used of ['attach --require-capture', 'attach --backend', 'subscribe --exit-on-gap', 'send --run-dir', 'sessions --active', 'clean', 'open']) {
+    assert.ok(rows.some((row) => row.includes(`\`pluk ${used}`)), `no rollback row for pluk ${used}`);
+  }
+  assert.ok(contain.includes('rejects these instead of ignoring them'), 'the rollback does not warn that old pluk rejects new flags');
+  // Dropping --backend=libghostty would make 0.13.0 attach on tmux and start
+  // a second agent beside the libghostty one still running, so that row must
+  // disable the caller until the session has ended, not drop the flag.
+  const libghosttyRow = rows.find((row) => row.includes('`pluk attach --backend=libghostty`'));
+  assert.ok(libghosttyRow, 'no rollback row for pluk attach --backend=libghostty');
+  assert.ok(/disable the caller/i.test(libghosttyRow), 'the libghostty row does not disable the caller');
+  assert.ok(libghosttyRow.includes('second agent'), 'the libghostty row does not say a dropped flag starts a second agent');
+  assert.ok(libghosttyRow.includes('PLUK_SESSION_BACKEND'), 'the libghostty row does not cover PLUK_SESSION_BACKEND callers, which 0.13.0 ignores instead of rejecting');
+  const tmuxRow = rows.find((row) => row.includes('`pluk attach --backend=tmux`'));
+  assert.ok(tmuxRow, 'no rollback row for pluk attach --backend=tmux');
+  assert.ok(/drop the flag/i.test(tmuxRow), 'the tmux row does not say to drop the flag');
+});

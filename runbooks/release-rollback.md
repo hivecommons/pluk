@@ -96,6 +96,22 @@ spending time on the rest of this section.
    downgrading (`pluk open <session> [--run-dir=<path>]`, stop the agent and
    `exit` its shell) and re-attach it on tmux.
 
+   **If the last good version is `0.13.0` or earlier, also find the scripts,
+   supervisor units and cron jobs that use what `0.14.0` added.** `0.13.0`
+   rejects these instead of ignoring them, so each caller starts failing at
+   the downgrade:
+
+   | Caller uses | On `0.13.0` | Change to |
+   | --- | --- | --- |
+   | `pluk attach --require-capture` | Exits 2 without attaching, which also fails the re-attach in step 6 | Drop the flag and check capture by hand ([attach-failure.md](attach-failure.md), Triage step 3) |
+   | `pluk attach --backend=tmux` | Exits 2 without attaching | Drop the flag; `0.13.0` uses tmux only |
+   | `pluk attach --backend=libghostty` | Exits 2 without attaching | Disable the caller until that session has ended (leave it until the fix ships, or end it as described above); only then drop the flag. With the flag dropped, `0.13.0` attaches on tmux and starts a second agent of the same name while the first keeps running — the duplicate the note above warns about, which the exit 2 currently prevents. Disable a caller that sets `PLUK_SESSION_BACKEND=libghostty` instead of the flag the same way: `0.13.0` ignores the variable rather than exiting 2, so it creates the same duplicate with no error at all |
+   | `pluk subscribe --exit-on-gap` | Exits 2 at start, so a supervisor restarts it forever and no events are delivered | Drop the flag and watch `rotationGaps` in `--diagnostics` |
+   | `pluk send --run-dir=<path>` | Exits 2 and types nothing | Set `PLUK_RUN_DIR=<path>` |
+   | `pluk sessions --active` | Exits 2 | Drop the flag |
+   | `pluk clean` | `Unknown command`, exit 1 | Disable the job; the [run dir grows](run-dir-growth.md) until the fix ships |
+   | `pluk open <session>` | `Unknown command`, exit 1 | `tmux attach -t <session>` |
+
    Then install the last good version:
    ```sh
    npm install -g @hivecommons/pluk@<last-good-version>
