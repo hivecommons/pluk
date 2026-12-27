@@ -1,1 +1,0 @@
-- `pluk watch --diagnostics` health lines now include the classification coverage counters (`patternMatches`, `classifierMisses`) already published to the stats snapshots, so a pattern-drift incident — input flowing while no detector matches — is visible in the stderr health stream instead of only by polling the stats file separately (#655).
