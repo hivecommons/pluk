@@ -512,6 +512,7 @@ test('Apple_Terminal osascript failure falls back to the plain attach hint', () 
   );
   assert.equal(code, 0);
   assert.ok(!stderr.includes('Opened Terminal window'), stderr);
+  assert.match(stderr, /could not open a Terminal window: execution error: Not authorized/);
   assert.match(stderr, /To interact with the agent: tmux attach -t agent-tf/);
 });
 
@@ -524,6 +525,7 @@ test('osascript failure falls back to the plain attach hint', () => {
   );
   assert.equal(code, 0);
   assert.ok(!stderr.includes('Opened iTerm2 window'), stderr);
+  assert.match(stderr, /could not open a iTerm2 window: execution error: Not authorized/);
   assert.match(stderr, /To interact with the agent: tmux attach -t agent-f/);
 });
 
