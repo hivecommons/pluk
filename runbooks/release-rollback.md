@@ -104,7 +104,8 @@ spending time on the rest of this section.
    | Caller uses | On `0.13.0` | Change to |
    | --- | --- | --- |
    | `pluk attach --require-capture` | Exits 2 without attaching, which also fails the re-attach in step 6 | Drop the flag and check capture by hand ([attach-failure.md](attach-failure.md), Triage step 3) |
-   | `pluk attach --backend=...` | Exits 2 without attaching | Drop the flag; `0.13.0` uses tmux only |
+   | `pluk attach --backend=tmux` | Exits 2 without attaching | Drop the flag; `0.13.0` uses tmux only |
+   | `pluk attach --backend=libghostty` | Exits 2 without attaching | Disable the caller until that session has ended (leave it until the fix ships, or end it as described above); only then drop the flag. With the flag dropped, `0.13.0` attaches on tmux and starts a second agent of the same name while the first keeps running — the duplicate the note above warns about, which the exit 2 currently prevents. Disable a caller that sets `PLUK_SESSION_BACKEND=libghostty` instead of the flag the same way: `0.13.0` ignores the variable rather than exiting 2, so it creates the same duplicate with no error at all |
    | `pluk subscribe --exit-on-gap` | Exits 2 at start, so a supervisor restarts it forever and no events are delivered | Drop the flag and watch `rotationGaps` in `--diagnostics` |
    | `pluk send --run-dir=<path>` | Exits 2 and types nothing | Set `PLUK_RUN_DIR=<path>` |
    | `pluk sessions --active` | Exits 2 | Drop the flag |

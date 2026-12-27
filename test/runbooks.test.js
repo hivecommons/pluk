@@ -320,4 +320,15 @@ test('the release-rollback runbook lists what 0.13.0 rejects before the downgrad
     assert.ok(rows.some((row) => row.includes(`\`pluk ${used}`)), `no rollback row for pluk ${used}`);
   }
   assert.ok(contain.includes('rejects these instead of ignoring them'), 'the rollback does not warn that old pluk rejects new flags');
+  // Dropping --backend=libghostty would make 0.13.0 attach on tmux and start
+  // a second agent beside the libghostty one still running, so that row must
+  // disable the caller until the session has ended, not drop the flag.
+  const libghosttyRow = rows.find((row) => row.includes('`pluk attach --backend=libghostty`'));
+  assert.ok(libghosttyRow, 'no rollback row for pluk attach --backend=libghostty');
+  assert.ok(/disable the caller/i.test(libghosttyRow), 'the libghostty row does not disable the caller');
+  assert.ok(libghosttyRow.includes('second agent'), 'the libghostty row does not say a dropped flag starts a second agent');
+  assert.ok(libghosttyRow.includes('PLUK_SESSION_BACKEND'), 'the libghostty row does not cover PLUK_SESSION_BACKEND callers, which 0.13.0 ignores instead of rejecting');
+  const tmuxRow = rows.find((row) => row.includes('`pluk attach --backend=tmux`'));
+  assert.ok(tmuxRow, 'no rollback row for pluk attach --backend=tmux');
+  assert.ok(/drop the flag/i.test(tmuxRow), 'the tmux row does not say to drop the flag');
 });
