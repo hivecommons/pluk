@@ -12,7 +12,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -127,6 +127,21 @@ test('tmuxNewSession + tmuxListSessionNames round-trip the exact names', { skip 
   const names = tmuxListSessionNames();
   assert.ok(names.includes(SHORT), `expected ${SHORT} in ${names}`);
   assert.ok(names.includes(LONG), `expected ${LONG} in ${names}`);
+});
+
+test('tmuxNewSession starts in a directory whose name holds tmux formats', { skip }, async () => {
+  const names = ['C#Sharp', 'a##b', 'h#{session_name}', 'x#[y]', 'p%H'];
+  for (const [i, name] of names.entries()) {
+    const dir = join(scratch, name);
+    mkdirSync(dir);
+    const session = `${PREFIX}-dir-${i}`;
+    tmuxNewSession(session, dir);
+    const cwd = () => execFileSync('tmux', ['display-message', '-p', '-t', `=${session}:`, '#{pane_current_path}'], {
+      encoding: 'utf-8',
+    }).trim();
+    await waitFor(() => cwd() === realpathSync(dir), `pane of ${session} to be in ${name}`);
+    execFileSync('tmux', ['kill-session', '-t', `=${session}`], { stdio: 'ignore' });
+  }
 });
 
 test('tmuxCapturePane(exactTarget(session)) returns the rendered frame', { skip }, async () => {
