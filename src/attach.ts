@@ -689,6 +689,11 @@ export function attach(opts: AttachOptions): void {
       process.exit(1);
     });
     child.on('exit', (code, signal) => {
+      // stdio is inherited, so a watcher that fails on its own may say why, but
+      // one killed by a signal (OOM, or a second attach reaping it) says nothing.
+      if (signal || code) {
+        diagnosticLog('warn', `rationguard watcher for ${session} ${signal ? `was killed by ${signal}` : `exited with status ${code}`}; it is no longer watching the session`, '');
+      }
       process.exit(code ?? (signal ? 1 : 0));
     });
   } else {

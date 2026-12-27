@@ -1,0 +1,1 @@
+- `pluk attach --rationguard` now says when its watcher is killed by a signal or exits with a non-zero status, instead of exiting with no line of its own.

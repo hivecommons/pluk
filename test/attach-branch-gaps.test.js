@@ -149,12 +149,25 @@ test('a rationguard that cannot be spawned exits non-zero with a clear error', (
 test('the rationguard exit code is propagated', () => {
   const stubs = makeStubs({ which: ['tmux', 'pluk'] });
   writeStub(stubs.dir, 'rationguard', '#!/bin/sh\nexit 3\n');
-  const { code } = runAttach(
+  const { code, stderr } = runAttach(
     ['agent-exit', `--run-dir=${makeRunDir()}`, '--no-open', '--rationguard', `--rationguard-bin=${stubs.dir}/rationguard`],
     stubs,
     { PLUK_RATIONGUARD_BIN: undefined },
   );
   assert.equal(code, 3);
+  assert.match(stderr, /rationguard watcher for agent-exit exited with status 3/);
+});
+
+test('a rationguard killed by a signal is reported', () => {
+  const stubs = makeStubs({ which: ['tmux', 'pluk'] });
+  writeStub(stubs.dir, 'rationguard', '#!/bin/sh\nkill -KILL $$\n');
+  const { code, stderr } = runAttach(
+    ['agent-killed', `--run-dir=${makeRunDir()}`, '--no-open', '--rationguard', `--rationguard-bin=${stubs.dir}/rationguard`],
+    stubs,
+    { PLUK_RATIONGUARD_BIN: undefined },
+  );
+  assert.equal(code, 1);
+  assert.match(stderr, /rationguard watcher for agent-killed was killed by SIGKILL/);
 });
 
 test('PLUK_RATIONGUARD_BIN is honoured when rationguard is not on PATH', () => {
