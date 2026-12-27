@@ -341,6 +341,14 @@ function resolveTmuxPath(): string {
   return findExecutable(['tmux']) || 'tmux';
 }
 
+// Without a reason, a refused automation permission looks like attach never
+// tried to open a window. stderr only: err.message repeats the whole command.
+function warnWindowNotOpened(terminal: string, err: unknown): void {
+  const { stderr, code, status } = err as { stderr?: unknown; code?: string; status?: number };
+  const reason = String(stderr ?? '').trim() || code || `osascript exited with status ${status}`;
+  diagnosticLog('warn', `could not open a ${terminal} window: ${reason}`);
+}
+
 function openInNewWindow(session: string, hostLabel: string, attachCommand: string, hint: string): void {
   const terminal = detectTerminal();
 
@@ -350,11 +358,12 @@ function openInNewWindow(session: string, hostLabel: string, attachCommand: stri
         execFileSync(
           'osascript',
           ['-e', `tell application "iTerm2" to create window with default profile command ${appleScriptString(attachCommand)}`],
-          { stdio: 'ignore' },
+          { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf-8' },
         );
         diagnosticLog('info', `Opened iTerm2 window attached to ${hostLabel} session: ${session}`, '');
         return;
-      } catch {
+      } catch (err) {
+        warnWindowNotOpened('iTerm2', err);
         // fall through
       }
       break;
@@ -364,11 +373,12 @@ function openInNewWindow(session: string, hostLabel: string, attachCommand: stri
         execFileSync(
           'osascript',
           ['-e', `tell application "Terminal" to do script ${appleScriptString(attachCommand)}`],
-          { stdio: 'ignore' },
+          { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf-8' },
         );
         diagnosticLog('info', `Opened Terminal window attached to ${hostLabel} session: ${session}`, '');
         return;
-      } catch {
+      } catch (err) {
+        warnWindowNotOpened('Terminal', err);
         // fall through
       }
       break;

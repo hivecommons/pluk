@@ -113,6 +113,7 @@ exit 0
 `);
     writeStub(dir, 'osascript', `#!/bin/sh
 printf '%s\\n' "$*" >> '${logFor('osascript')}'
+${osascriptOk ? '' : "echo 'execution error: Not authorized to send Apple events. (-1743)' >&2"}
 exit ${osascriptOk ? 0 : 1}
 `);
     writeStub(dir, 'pluk', '#!/bin/sh\nexit 0\n');
