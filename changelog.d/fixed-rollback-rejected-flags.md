@@ -1,0 +1,1 @@
+- The rollback runbook lists the `0.14.0` flags and commands that `0.13.0` rejects, so scripts, supervisors and cron jobs that use them can be changed before a downgrade.

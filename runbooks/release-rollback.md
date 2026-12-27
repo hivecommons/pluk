@@ -96,6 +96,21 @@ spending time on the rest of this section.
    downgrading (`pluk open <session> [--run-dir=<path>]`, stop the agent and
    `exit` its shell) and re-attach it on tmux.
 
+   **If the last good version is `0.13.0` or earlier, also find the scripts,
+   supervisor units and cron jobs that use what `0.14.0` added.** `0.13.0`
+   rejects these instead of ignoring them, so each caller starts failing at
+   the downgrade:
+
+   | Caller uses | On `0.13.0` | Change to |
+   | --- | --- | --- |
+   | `pluk attach --require-capture` | Exits 2 without attaching, which also fails the re-attach in step 6 | Drop the flag and check capture by hand ([attach-failure.md](attach-failure.md), Triage step 3) |
+   | `pluk attach --backend=...` | Exits 2 without attaching | Drop the flag; `0.13.0` uses tmux only |
+   | `pluk subscribe --exit-on-gap` | Exits 2 at start, so a supervisor restarts it forever and no events are delivered | Drop the flag and watch `rotationGaps` in `--diagnostics` |
+   | `pluk send --run-dir=<path>` | Exits 2 and types nothing | Set `PLUK_RUN_DIR=<path>` |
+   | `pluk sessions --active` | Exits 2 | Drop the flag |
+   | `pluk clean` | `Unknown command`, exit 1 | Disable the job; the [run dir grows](run-dir-growth.md) until the fix ships |
+   | `pluk open <session>` | `Unknown command`, exit 1 | `tmux attach -t <session>` |
+
    Then install the last good version:
    ```sh
    npm install -g @hivecommons/pluk@<last-good-version>
