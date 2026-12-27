@@ -22,7 +22,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAttachHarness, writeStub } from './helpers/attach-stubs.js';
-import { splitShellWords, buildCliCommand, buildPipePaneCommand, resolveRationguardBin } from '../dist/attach.js';
+import { splitShellWords, buildCliCommand, buildPipePaneCommand, resolveRationguardBin, attach } from '../dist/attach.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 const ATTACH = join(process.cwd(), 'dist', 'attach.js');
@@ -333,4 +333,12 @@ attach({ session: 'agent-badargs', runDir: ${JSON.stringify(runDir)}, noOpen: tr
   const tmuxCalls = stubs.log('tmux').trim().split('\n').filter(Boolean);
   assert.deepEqual(tmuxCalls, ['has-session -t =agent-badargs:'],
     'only the existence probe may run before the command is validated');
+});
+
+// The CLI validates --backend itself, so only a programmatic caller reaches this.
+test('attach() rejects an unknown session backend', () => {
+  assert.throws(
+    () => attach({ session: 'agent-backend', backend: 'screen', runDir: makeRunDir(), noOpen: true }),
+    /unknown session backend "screen" \(want tmux or libghostty\)/,
+  );
 });

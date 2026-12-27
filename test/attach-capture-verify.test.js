@@ -33,7 +33,7 @@ function tmuxStub(stubs, runDir, session, { pipe, own, sibling }) {
 if [ "$1" = "pipe-pane" ]; then
   ${writes ? `mkdir -p '${runDir}/stats'\n  ${writes}` : ':'}
 fi
-[ "$1" = "list-panes" ] && echo ${pipe}
+[ "$1" = "list-panes" ] && ${pipe === null ? 'exit 1' : `echo ${pipe}`}
 exit 0
 `);
 }
@@ -69,6 +69,16 @@ test('a sibling watcher rewriting the shared watch.json does not confirm this se
   const { code, stderr } = runAttach(['verify-sibling', `--run-dir=${runDir}`, '--no-open'], stubs);
   assert.equal(code, 0);
   assert.match(stderr, /capture for verify-sibling was not confirmed/);
+  assert.doesNotMatch(stderr, /Session ready/);
+});
+
+test('a pane query that fails leaves capture unconfirmed instead of crashing attach', () => {
+  const stubs = makeStubs({ which: ['tmux', 'pluk'] });
+  const runDir = makeRunDir();
+  tmuxStub(stubs, runDir, 'verify-unreadable', { pipe: null, own: true, sibling: false });
+  const { code, stderr } = runAttach(['verify-unreadable', `--run-dir=${runDir}`, '--no-open'], stubs);
+  assert.equal(code, 0);
+  assert.match(stderr, /capture for verify-unreadable was not confirmed/);
   assert.doesNotMatch(stderr, /Session ready/);
 });
 
