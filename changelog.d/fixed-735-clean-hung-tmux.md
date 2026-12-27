@@ -1,1 +1,0 @@
-- `pluk clean` no longer treats a hung tmux server as having no live sessions: when `tmux list-sessions` times out it removes nothing and exits 1, instead of possibly deleting a live session's log and stats snapshots (#735).

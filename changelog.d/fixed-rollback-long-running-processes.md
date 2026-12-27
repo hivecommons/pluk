@@ -1,1 +1,0 @@
-- The release rollback runbook now says to restart `pluk watch` and `pluk subscribe` processes after a downgrade, because re-attaching replaces only the pipe-pane watcher.
