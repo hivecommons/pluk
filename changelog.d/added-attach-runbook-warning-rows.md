@@ -1,0 +1,1 @@
+- The attach-failure runbook now covers the `could not open a <terminal> window` and `rationguard watcher for <session> ...` warnings from `pluk attach`, including how to tell whether the session is still watched.
