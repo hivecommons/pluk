@@ -332,3 +332,31 @@ test('the release-rollback runbook lists what 0.13.0 rejects before the downgrad
   assert.ok(tmuxRow, 'no rollback row for pluk attach --backend=tmux');
   assert.ok(/drop the flag/i.test(tmuxRow), 'the tmux row does not say to drop the flag');
 });
+
+// An operator searches the runbook for the text attach printed, so each row
+// must keep matching the warning in src/attach.ts.
+test('the attach-failure runbook covers the window-open and watcher-exit warnings', () => {
+  const source = readFileSync(join(ROOT, 'src', 'attach.ts'), 'utf8');
+  const rows = read('attach-failure.md').split('\n').filter((line) => line.startsWith('| '));
+
+  assert.ok(source.includes('`could not open a ${terminal} window: ${reason}`'), 'the window warning changed in src/attach.ts');
+  const windowRow = rows.find((row) => row.startsWith('| `could not open a '));
+  assert.ok(windowRow, 'no row for the window-open warning');
+  for (const terminal of ['iTerm2', 'Terminal']) {
+    assert.ok(source.includes(`warnWindowNotOpened('${terminal}', err)`), `attach no longer warns for ${terminal}`);
+    assert.ok(windowRow.includes(`could not open a ${terminal} window: <reason>`), `the window row misses ${terminal}`);
+  }
+
+  const watcherRow = rows.find((row) => row.startsWith('| `rationguard watcher for <session> '));
+  assert.ok(watcherRow, 'no row for the watcher-exit warning');
+  for (const [inSource, inRunbook] of [
+    ['rationguard watcher for ${session} ', 'rationguard watcher for <session> '],
+    ['was killed by ${signal}', 'was killed by <signal>'],
+    ['exited with status ${code}', 'exited with status <n>'],
+    ['; it is no longer watching the session', '; it is no longer watching the session'],
+  ]) {
+    assert.ok(source.includes(inSource), `src/attach.ts no longer says: ${inSource}`);
+    assert.ok(watcherRow.includes(inRunbook), `the watcher row misses: ${inRunbook}`);
+  }
+  assert.ok(watcherRow.includes('does not tell whether the session is still watched'), 'the watcher row does not warn that a SIGTERM may be a normal reap');
+});

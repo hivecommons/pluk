@@ -1,0 +1,1 @@
+- `runbooks/attach-failure.md` now lists the `could not open a <terminal> window` and rationguard watcher exit warnings under Common causes.
