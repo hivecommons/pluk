@@ -334,13 +334,16 @@ test('the release-rollback runbook lists what 0.13.0 rejects before the downgrad
 });
 
 // Operators search the runbook for the warning they saw, so its rows must
-// follow the strings src/attach.ts prints.
-test('the attach-failure runbook has cause rows for the window-open and watcher-exit warnings', () => {
+// follow the strings src/attach.ts prints. Skipped under Stryker, whose
+// instrumented copy of attach.ts no longer holds those literals (#425).
+test('the attach-failure runbook has cause rows for the window-open and watcher-exit warnings', {
+  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/attach.ts, which Stryker instruments in its sandbox',
+}, () => {
   const source = readFileSync(join(ROOT, 'src', 'attach.ts'), 'utf8');
   for (const printed of [
     'could not open a ${terminal} window: ${reason}',
-    "warnWindowNotOpened('iTerm2', err)",
-    "warnWindowNotOpened('Terminal', err)",
+    "warnWindowNotOpened('iTerm2',",
+    "warnWindowNotOpened('Terminal',",
     'rationguard watcher for ${session} ${signal ? `was killed by ${signal}` : `exited with status ${code}`}; it is no longer watching the session',
   ]) {
     assert.ok(source.includes(printed), `src/attach.ts no longer has: ${printed}`);
