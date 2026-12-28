@@ -7,7 +7,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runWithSendStats } from '../dist/send.js';
@@ -60,6 +61,37 @@ test('a stale lock is stolen so a crashed holder cannot block later updates', t 
   assert.equal(lock.held, true);
   lock.release();
   assert.deepEqual(readdirSync(join(dir, 'stats')), []);
+});
+
+// #779: a failed steal used to retry without ever reaching the deadline.
+test('a stale lock that cannot be removed is given up after a bounded wait', t => {
+  const dir = scratch(t);
+  const lockPath = join(dir, 'stats', '.send-lock');
+  mkdirSync(lockPath, { recursive: true });
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(lockPath, old, old);
+  // Fail the removal itself: directory permissions would not stop a root runner.
+  const originalRm = fs.rmSync;
+  const restore = () => { fs.rmSync = originalRm; syncBuiltinESMExports(); };
+  t.after(restore);
+  let removals = 0;
+  fs.rmSync = () => {
+    removals++;
+    throw Object.assign(new Error('read-only file system'), { code: 'EROFS' });
+  };
+  syncBuiltinESMExports();
+  // If the deadline is never reached, let the steal succeed after 5s so a
+  // regression fails the assertion below instead of hanging the suite.
+  const hung = Date.now() + 5000;
+  const lock = acquireStatsLock('send', dir, {
+    timeoutMs: 50,
+    staleMs: 10,
+    sleep: () => { sleepSync(2); if (Date.now() > hung) restore(); },
+  });
+  restore();
+  assert.equal(lock.held, false, 'the wait must be bounded by timeoutMs');
+  assert.ok(removals > 0, 'the stale lock must have been tried');
+  assert.equal(existsSync(lockPath), true);
 });
 
 test('a young lock is given up after a bounded wait instead of hanging the caller', t => {
