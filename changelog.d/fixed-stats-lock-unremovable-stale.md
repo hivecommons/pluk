@@ -1,0 +1,1 @@
+- The stats lock now gives up after its timeout instead of waiting forever when a stale lock cannot be removed, so `pluk send` and attach launch updates no longer hang on a read-only or otherwise unwritable run directory.

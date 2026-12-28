@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runWithSendStats } from '../dist/send.js';
@@ -60,6 +60,29 @@ test('a stale lock is stolen so a crashed holder cannot block later updates', t 
   assert.equal(lock.held, true);
   lock.release();
   assert.deepEqual(readdirSync(join(dir, 'stats')), []);
+});
+
+test('a stale lock that cannot be removed is given up after a bounded wait', t => {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    t.skip('running as root: unlink cannot be made to fail via directory mode');
+    return;
+  }
+  const dir = scratch(t);
+  const lockPath = join(dir, 'stats', '.send-lock');
+  mkdirSync(lockPath, { recursive: true });
+  writeFileSync(join(lockPath, 'held'), '');
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(lockPath, old, old);
+  chmodSync(lockPath, 0o500); // readable and searchable, but not writable
+  try {
+    const start = Date.now();
+    const lock = acquireStatsLock('send', dir, { retryDelayMs: 1, staleMs: 10, timeoutMs: 50 });
+    assert.equal(lock.held, false);
+    assert.ok(Date.now() - start < 5000, 'the wait must be bounded by timeoutMs');
+    assert.equal(existsSync(lockPath), true);
+  } finally {
+    chmodSync(lockPath, 0o700);
+  }
 });
 
 test('a young lock is given up after a bounded wait instead of hanging the caller', t => {
