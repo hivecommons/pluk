@@ -86,10 +86,10 @@ export function acquireStatsLock(command: string, runDir?: string, opts: StatsLo
       if (Date.now() - mtimeMs > staleMs) {
         try {
           rmSync(lockPath, { recursive: true, force: true });
+          continue;
         } catch {
           // An unremovable stale lock falls through to the deadline below.
         }
-        continue;
       }
       if (Date.now() >= deadline) return { held: false, release: () => {} };
     }
