@@ -302,6 +302,29 @@ test('watch --capture falls back to tmux when a dead socket shadows the session'
   }
 });
 
+test('watch --capture gives up when a dead socket shadows the session and tmux cannot capture it either', async (t) => {
+  const dir = runDir();
+  const path = join(dir, 'sessions', 'gone.sock');
+  const holder = spawn(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(path)}, () => console.log('up'))`]);
+  await new Promise(resolve => holder.stdout.once('data', resolve));
+  holder.kill('SIGKILL');
+  await new Promise(resolve => holder.once('exit', resolve));
+  const tmux = stubTmux('exit 1');
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${tmux.bin}:${savedPath}`;
+  let handle;
+  t.after(() => { handle?.stop(); process.env.PATH = savedPath; });
+  // The fallback's own failure must count toward the exit bound, or the
+  // watcher polls a session nobody serves forever while looking healthy.
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('watcher never gave up')), 10_000);
+    handle = watch({ session: 'gone', cli: 'claude', mode: 'capture', runDir: dir, captureIntervalMs: 5, captureFailureExitCount: 3,
+      onCaptureFailureExit: () => { clearTimeout(timeout); resolve(); } });
+  });
+  assert.equal(handle.stats().captureFailures, 3);
+  assert.match(tmux.log(), /capture-pane/, 'the tmux fallback was tried');
+});
+
 test('controlClearStaleSocket removes only a socket that refuses connections', async () => {
   const dir = runDir();
   const path = join(dir, 'sessions', 'dead.sock');
