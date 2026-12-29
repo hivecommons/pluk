@@ -123,6 +123,35 @@ test('attach failures leave the terminal alone and say why', async t => {
   await assert.rejects(attachTerminal(refusing.path, { isTTY: false }, tty), /not a terminal/);
 });
 
+// A wedged host accepts the socket and never answers the attach request; the
+// handshake must fail like callSocket does instead of hanging forever.
+test('attach times out on a host that never answers the handshake', async t => {
+  const silent = await host(t, () => {});
+  const tty = new Terminal();
+  await assert.rejects(attachTerminal(silent.path, tty, tty, 50), err => {
+    assert.match(err.message, /cannot attach: session control timed out/);
+    assert.equal(err.code, 'ETIMEDOUT');
+    return true;
+  });
+  assert.deepEqual([tty.raw, tty.text], [[], '']);
+});
+
+// The bound covers only request → header reply: once streaming has begun, an
+// attached session may sit idle indefinitely without being cut off.
+test('the handshake timeout is lifted once the reply header arrives', async t => {
+  const staying = await host(t, (_, socket) => socket.write('{"ok":true}\nidle screen'));
+  const tty = new Terminal();
+  const done = attachTerminal(staying.path, tty, tty, 50);
+  await until(() => tty.text.includes('idle screen'));
+  assert.deepEqual(tty.raw, [true]);
+  // Far longer than the handshake bound with no data from the host.
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(tty.listenerCount('data'), 1, 'still attached after an idle period');
+  tty.emit('data', Buffer.from('\x02d'));
+  assert.equal(await done, '[detached]');
+  assert.deepEqual(tty.raw, [true, false]);
+});
+
 test('one-shot calls fail on silence and on a missing reply', async t => {
   const silent = await host(t, () => {});
   const closing = await host(t, (_, socket) => socket.end());
