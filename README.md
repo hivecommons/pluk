@@ -92,7 +92,7 @@ The other commands need no backend flag. A session is reachable when its host se
 
 ### The control-socket protocol is a compatibility surface
 
-The protocol a session host speaks on its socket — newline-delimited JSON with one request per line (`info`, `type`, `keys`, `capture`, `pipe`, `attach`, `resize`) and one reply object back, plus the socket's path (`<run-dir>/sessions/<session>.sock`) and ownership rules (the invoking user's, or it is ignored) — follows the same additive-only discipline as the [event schema](#event-schema): new operations and reply fields may be added, and existing ones are not removed or reinterpreted, so a host implemented against an older pluk keeps working. The per-backend behavior of `attach`, `send`, `open`, `sessions` and `watch --capture` (which host is used, when one wins over the other, what a dead socket reads as) is part of that surface too. Crux documents the host's side in its `docs/session-control.md`.
+The protocol a session host speaks on its socket — newline-delimited JSON with one request per line (`info`, `type`, `keys`, `capture`, `pipe`, `attach`) and one reply object back (an attached terminal then sends `type` and `resize` lines, which get no reply), specified in [docs/control-protocol.md](docs/control-protocol.md) — plus the socket's path (`<run-dir>/sessions/<session>.sock`) and ownership rules (the invoking user's, or it is ignored) — follows the same additive-only discipline as the [event schema](#event-schema): new operations and reply fields may be added, and existing ones are not removed or reinterpreted, so a host implemented against an older pluk keeps working. The per-backend behavior of `attach`, `send`, `open`, `sessions` and `watch --capture` (which host is used, when one wins over the other, what a dead socket reads as) is part of that surface too. Crux documents the host's side in its [`docs/session-control.md`](https://github.com/hivecommons/crux/blob/main/docs/session-control.md).
 
 ## See What's Running
 
@@ -180,6 +180,29 @@ rationguard watch my-agent --rebuttal=send
 tmux attach -t my-agent
 ```
 
+### Without a session
+
+The session argument of `pluk watch` is optional. Leave it out to classify
+output that does not come from a tmux session, such as another program's output
+or a saved log:
+
+```bash
+agent-command | pluk watch --cli=claude
+
+# the pluk-classify binary is the same command
+pluk-classify --cli=claude < saved-output.log
+```
+
+Events are written to stdout with `"session":"stdin"`. Compared with a run that
+names a session:
+
+- no `logs/<session>.jsonl` is written or rotated (redirect stdout to keep the events)
+- the stats snapshot is `<run-dir>/stats/classify.json`, not `stats/watch.json`
+- `--diagnostics` lines are labeled `command: "classify"`
+
+`--capture` polls a tmux session rather than reading stdin, so give it a session
+name.
+
 ### Environment Variables
 
 | Variable | Default | What it does |
@@ -208,7 +231,7 @@ tmux attach -t my-agent
 | `pluk open <session>` | Connect this terminal to a running session (`C-b d` detaches) |
 | `pluk sessions` | List active pluk-monitored sessions (`pluk ls` is an alias) |
 | `pluk subscribe <session>` | Tail a pluk JSONL log (like `tail -f`) |
-| `pluk watch <session>` | Classify stdin line-by-line (`pluk classify` is an alias) |
+| `pluk watch [session]` | Classify stdin line-by-line (`pluk classify` is an alias) |
 | `pluk send <session> --text="..." --enter` | Send text to a session |
 | `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive, in tmux or behind a control socket, is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
 | `pluk patterns --cli=claude` | Show loaded patterns for a CLI |
@@ -636,6 +659,8 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `fileWaitTimeoutMs` | number | `60000` | How long `start()` waits for the log file to appear before erroring |
 | `stallAfterMs` | number | — | Off by default. When set: report an error when no bytes arrive for this long and the publisher's stats snapshot is stale, its pid is gone or its health counters keep rising; when the session's tmux pane has no pipe-pane open while tmux is alive (a stream-mode watcher is healthy but inputless; a capture watcher, `framesPolled` above 0, is exempt; a session with a live [control socket](#sessions-without-tmux) is judged on the `piped` field of its host's `info` reply instead of tmux, and a host that does not answer proves nothing); when lines keep arriving but none are well-formed pluk events; when input flows while no pattern matches (CLI output-format drift); or when every arriving line is from a newer schema version (`unknownVersionLines` rising with no well-formed event this pluk can read in between — the subscriber is older than the watcher writing the log, so all of the session's events are skipped while the log stays fresh and never silent; readable events arriving between the skips restart the window, so a bump's overlap window never trips it) |
 | `exitOnRotationGap` | boolean | `false` | Report an error and stop the tail when a log rotation got ahead of the subscriber: its last delivered line is no longer in the kept tail, so lines in between were never delivered |
+| `exitOnLagBytes` | number | — | Off by default. Report an error and stop the tail when `bytesBehindTail` stays above this many bytes for `exitOnLagSustainMs`. A reading at or below the threshold or a `null` reading resets the timer. Set to `0` to catch any sustained lag |
+| `exitOnLagSustainMs` | number | `30000` (`LAG_SUSTAIN_MS`) | How long in milliseconds `bytesBehindTail` must stay above `exitOnLagBytes` before the subscriber reports an error and stops |
 
 #### Watching
 
@@ -729,6 +754,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `noRaw` | boolean | `false` | Do not include raw output events |
 | `workDir` | string | current directory | Working directory the session starts in |
 | `noOpen` | boolean | `false` | Do not open a terminal window for the session |
+| `requireCapture` | boolean | `false` | Exit the calling process with status 1 if capture verification fails after wiring the pipe-pane or if no pluk binary was found to wire it. By default `attach` warns and continues. The session keeps running either way |
 | `backend` | string | `'tmux'` (or `PLUK_SESSION_BACKEND`) | What hosts a new session: `'tmux'` or `'libghostty'` (see [Sessions without tmux](#sessions-without-tmux)); an existing session keeps its host |
 | `verbose` | boolean | `false` | Progress lines on stderr |
 

@@ -27,6 +27,15 @@ export interface ControlReply {
 /** Shorter than control.ts's bound on the child process, so one wedged host cannot fail a whole batch. */
 const CALL_TIMEOUT_MS = 4000;
 
+/**
+ * Same wedged-host bound as callSocket, but for the attach handshake only: a
+ * host that accepts the socket and never answers the `{op: 'attach'}` request
+ * must fail `pluk open` within seconds, exactly like every other control-socket
+ * request. It is cleared once the reply header arrives, so the interactive
+ * session that follows stays unbounded by design.
+ */
+const ATTACH_HANDSHAKE_TIMEOUT_MS = 4000;
+
 /** Sends one request and resolves its reply line. Rejects when the socket fails, closes early or stays silent. */
 export function callSocket(path: string, request: ControlRequest, timeoutMs: number = CALL_TIMEOUT_MS): Promise<ControlReply> {
   return new Promise((resolve, reject) => {
@@ -86,6 +95,7 @@ export function attachTerminal(
   path: string,
   input: NodeJS.ReadStream = process.stdin,
   output: NodeJS.WriteStream = process.stdout,
+  handshakeTimeoutMs: number = ATTACH_HANDSHAKE_TIMEOUT_MS,
 ): Promise<string> {
   if (!input.isTTY || !output.isTTY) {
     return Promise.reject(new Error('cannot attach: not a terminal'));
@@ -99,6 +109,14 @@ export function attachTerminal(
     let head: Buffer | null = Buffer.alloc(0);
     let ending = '[exited]';
     let failure: Error | undefined;
+    // Until the reply header arrives this is a one-request wait like
+    // callSocket's, so it carries the same wedged-host bound; start() lifts it
+    // before the terminal goes raw, because an attached session may sit idle
+    // indefinitely.
+    socket.setTimeout(handshakeTimeoutMs, () => {
+      failure ??= Object.assign(new Error('cannot attach: session control timed out'), { code: 'ETIMEDOUT' });
+      socket.destroy();
+    });
 
     const onInput = (chunk: Buffer): void => {
       const { text, detach } = filter.feed(decoder.write(chunk));
@@ -113,6 +131,7 @@ export function attachTerminal(
     const onSignal = (): void => { ending = '[detached]'; socket.destroy(); };
 
     const start = (rest: Buffer): void => {
+      socket.setTimeout(0);
       input.setRawMode(true);
       output.write('\x1b[?1049h\x1b[2J');
       output.write(rest);

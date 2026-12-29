@@ -11,6 +11,7 @@ Start here when something is wrong with a pluk release or a monitored session.
 | `pluk subscribe` / `pluk watch` goes quiet for a session that should be active | [session-monitoring-failure.md](session-monitoring-failure.md) |
 | Events stopped matching after an agent CLI upgrade (a bundled pattern set drifted) | [session-monitoring-failure.md](session-monitoring-failure.md#bundled-pattern-set-drifted) |
 | `pluk attach` fails, or the session is not captured / the rationguard watcher is missing | [attach-failure.md](attach-failure.md) |
+| `pluk open` hangs or times out on a session without tmux (`session "<session>": session control timed out` or `cannot attach: session control timed out`) | [open-failure.md](open-failure.md) |
 | pluk reports `Refusing to use ...` (run dir or log ownership/symlink) or `Unsafe session name` | [run-dir-refused.md](run-dir-refused.md) |
 | The run dir grows without bound in session count; `pluk sessions` is slow or lists long-dead sessions | [run-dir-growth.md](run-dir-growth.md) |
 | `pluk send` fails, or injected text / rebuttals never reach the agent | [send-failure.md](send-failure.md) |
@@ -19,4 +20,5 @@ Start here when something is wrong with a pluk release or a monitored session.
 | A `pull_request_target` workflow (`pr-verifier`, `greetings`, `ai-fix`, `copilot-automation`) ends in `startup_failure` with no jobs | [pr-target-startup-failure.md](pr-target-startup-failure.md) |
 | The FOSSA license scan failed red, or opened its `FOSSA license scanning is not configured` tracking issue | [fossa-failure.md](fossa-failure.md) |
 | The nightly mutation run measured nothing or only part of `src/`, or a `Mutation nightly produced no report` / `incomplete report` issue is open | [mutation-nightly-failure.md](mutation-nightly-failure.md) |
+| The daily `Stale Issues` run failed, or a `Stale bot failed` issue is open — the stale sweeper is down, so inactive issues stop being marked `lifecycle/stale` and closed | [stale-failure.md](stale-failure.md) |
 | After any incident that reached users | [postmortem-template.md](postmortem-template.md) |
