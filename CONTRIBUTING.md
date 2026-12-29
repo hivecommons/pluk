@@ -17,6 +17,7 @@ See [ROADMAP.md](ROADMAP.md) for what has shipped, what is planned next and what
 
 Requirements:
 
+- Linux or macOS (the platforms in the CI matrix); native Windows is not supported, and WSL is untested
 - Node.js 22 or newer (the floor declared in `package.json` `engines.node` and the oldest major in the CI matrix)
 - npm
 - tmux, if you are manually exercising `pluk attach`, `pluk watch --capture`, or `pluk send`
