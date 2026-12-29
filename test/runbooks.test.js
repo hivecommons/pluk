@@ -270,6 +270,29 @@ test('the session-monitoring Objectives section states a pipe-installed objectiv
     'the --stall-after paragraph does not say it enforces the pipe-installed objective');
 });
 
+// #793: the session-less classify pipe's objectives were poll-only — a
+// degraded run kept exiting 0 with no alarm hook. The classify section must
+// say `--stall-after` now enforces those objectives with an exit-1 breach,
+// naming the conditions it alarms on and the session'd rejection.
+test('the classify section documents the --stall-after alarm exit', () => {
+  const doc = read('session-monitoring-failure.md');
+  const start = doc.indexOf('### Session-less classify pipe');
+  assert.ok(start >= 0, 'session-monitoring-failure.md lost its classify section');
+  const section = doc.slice(start, doc.indexOf('## Triage'));
+  assert.ok(section.includes('`pluk watch --stall-after=<secs>`'),
+    'the classify section does not name the watch --stall-after flag');
+  const note = section.slice(section.indexOf('--stall-after'));
+  assert.match(note, /exits 1 once a breach has\s+persisted for the stall window/,
+    'the classify section does not say --stall-after exits 1 on a persisted breach');
+  for (const counter of ['classifyErrors', 'inputErrors', 'emitErrors', 'outputErrors']) {
+    assert.ok(note.includes(`\`${counter}\``), `the --stall-after note does not name ${counter}`);
+  }
+  assert.ok(note.includes('`detectorsDisabled`'), 'the --stall-after note does not name the detectorsDisabled condition');
+  assert.ok(note.includes('`patternsSource`'), 'the --stall-after note does not name the patternsSource condition');
+  assert.ok(note.includes('`stats/classify.json`'), 'the --stall-after note does not name the snapshot-staleness condition');
+  assert.ok(/exit 2/.test(note), 'the --stall-after note does not say a session positional is rejected');
+});
+
 // #684: a subscriber that is alive but perpetually behind the writer passed
 // every other objective — its snapshot stays fresh, its counters keep
 // advancing, no rotation gap — while events (and the rebuttals they trigger)

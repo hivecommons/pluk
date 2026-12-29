@@ -84,9 +84,15 @@ export const LOCAL_STATS_INTERVAL_MS = 30_000;
  * null when the file is missing, unreadable, or carries no parseable timestamp.
  * The per-session snapshot is the only one a sibling watcher or subscriber
  * sharing the run dir cannot rewrite (#575, #630, #634, #638).
+ *
+ * `classify` reads the session-less classify pipe's shared snapshot the same
+ * way (#793): the pipe has no session and no per-session twin, so the
+ * freshness objective for stats/classify.json is checkable through this same
+ * reader — with the standing bound that concurrent classify pipes sharing a
+ * run dir replace the file, so its freshness only proves some pipe is alive.
  */
 export function readLocalStatsUpdatedAt(
-  command: 'watch' | 'send' | 'subscribe',
+  command: 'watch' | 'send' | 'subscribe' | 'classify',
   runDir?: string,
   session?: string,
 ): number | null {

@@ -9,8 +9,9 @@ import { listAvailableCLIs, bundledPatternsDir, getPatternsWithProvenance, hasAn
 import { ensurePrivateDirectory, isRefusalError, resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
 import { writeLocalStats } from './local-stats.js';
 import { COMMAND_FLAGS, parseArgs } from './cli-args.js';
-import { parseDiagnosticsFlag, parseFilter, LOG_ROTATE_CHECK_INTERVAL_MS } from './cli-subscribe.js';
+import { MAX_DIAGNOSTICS_SECONDS, parseDiagnosticsFlag, parseFilter, LOG_ROTATE_CHECK_INTERVAL_MS } from './cli-subscribe.js';
 import { builtinCLIList } from './cli-commands.js';
+import { ClassifyStallMonitor, CLASSIFY_STALL_POLL_MS } from './classify-stall.js';
 
 function installPipePaneErrorHandlers(outputErrors: OutputErrorBox): void {
   // Survival stays the point — pipe-pane must not lose its watcher over a
@@ -35,6 +36,28 @@ export function cmdWatch(args: string[]): void {
 
   const filter = parseFilter(flags['filter']);
   const diagnosticsFlag = parseDiagnosticsFlag(flags['diagnostics']);
+
+  // #793: the session-less classify pipe's objectives are otherwise poll-only
+  // — a degraded run keeps exiting 0 — so `--stall-after` gives it the same
+  // alarm exit subscribe gives the session'd pipeline. It monitors the pipe
+  // itself, so it only exists on the session-less path: a session'd watcher
+  // is judged by its subscriber, and the checks that need the session (the
+  // pipe-installed objective, per-session snapshot freshness) cannot be
+  // self-performed anyway.
+  const stallAfter = flags['stall-after'];
+  let stallAfterMs: number | undefined;
+  if (stallAfter !== undefined) {
+    const seconds = Number(stallAfter);
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_DIAGNOSTICS_SECONDS) {
+      log('error', `--stall-after expects a positive number of seconds (at most ${MAX_DIAGNOSTICS_SECONDS})`);
+      process.exit(2);
+    }
+    if (positional[0] !== undefined) {
+      log('error', `--stall-after monitors the session-less classify pipe (pluk watch with no session positional, or the pluk-classify bin); for a session'd watcher run "pluk subscribe <session> --stall-after=<secs>" instead`);
+      process.exit(2);
+    }
+    stallAfterMs = seconds * 1000;
+  }
 
   const provenance = getPatternsWithProvenance(cli, flags['patterns-dir'], msg => log('info', msg));
   const noPatternSet = !hasAnyPattern(provenance.patterns);
@@ -115,6 +138,12 @@ export function cmdWatch(args: string[]): void {
   // Declared outside the arming block so the diagnostics closure can read
   // it; the counting rationale is at reportStats below.
   let statsWriteFailures = 0;
+  // #793: when the pipe monitors itself (--stall-after on the session-less
+  // path), "its own snapshot going stale" is judged from when a stats write
+  // last actually landed — the pipe is the writer, so an in-process record
+  // of the last successful write is the freshness of stats/classify.json.
+  // Undefined until one lands; the stall monitor treats that as stale.
+  let lastStatsWriteOkAt: number | undefined;
 
   // Two no-log paths, only one of which is silent about rotation. Without a
   // session positional the "stdin" label is only a placeholder: this watch is
@@ -216,10 +245,11 @@ export function cmdWatch(args: string[]): void {
     try {
       const runDir = resolveRunDir(flags['run-dir']);
       const reportStats = (): void => {
-        if (!writeLocalStats('classify', {
+        if (writeLocalStats('classify', {
           ...watcher.stats(), ...watcher.classificationStats(), statsWriteFailures, diagnosticsWriteFailures,
           patternsSource: provenance.source, detectorsDisabled: provenance.detectorsDisabled,
-        }, runDir)) statsWriteFailures++;
+        }, runDir)) lastStatsWriteOkAt = Date.now();
+        else statsWriteFailures++;
       };
       reportStats();
       const statsInterval = setInterval(reportStats, LOG_ROTATE_CHECK_INTERVAL_MS);
@@ -231,6 +261,26 @@ export function cmdWatch(args: string[]): void {
     } catch {
       // Skip stats publication; the event stream keeps flowing.
     }
+  }
+
+  // #793: the stall monitor for the session-less classify pipe. Armed
+  // outside the stats block above so a run dir that cannot be resolved at
+  // all still leaves the pipe supervised — the counters are in-process, and
+  // a snapshot that can never be written is itself the breach the monitor
+  // reports. Mirrors the capture-mode alarm exit: report once on stderr and
+  // exit 1, so a stdout-only supervisor can restart the pipe on exit
+  // status. Unref'd like the stats interval: it must not keep a pipe alive
+  // after its stdin has ended.
+  if (stallAfterMs !== undefined && positional[0] === undefined) {
+    const monitor = new ClassifyStallMonitor({ stallAfterMs, provenance, patternsDir: flags['patterns-dir'] });
+    const stallInterval = setInterval(() => {
+      const reason = monitor.observe(watcher.stats(), lastStatsWriteOkAt, Date.now());
+      if (reason === null) return;
+      clearInterval(stallInterval);
+      log('error', `classify pipe breached its --stall-after window (${Math.round(stallAfterMs / 1000)}s): ${reason}; exiting 1 so a supervisor can restart it (see runbooks/session-monitoring-failure.md)`);
+      process.exit(1);
+    }, CLASSIFY_STALL_POLL_MS);
+    stallInterval.unref();
   }
 
   // The session-less classify pipe (`pluk-classify`, `pluk watch` with no

@@ -227,6 +227,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | 1 | `attach`: an unsafe session name, a CLI or tmux startup failure, `--dir` that is not an existing directory, `--rationguard` with no runnable rationguard — or, once the watcher is running, the watcher's own exit code is forwarded |
 | 1 | `subscribe`: the log cannot be opened, a `--stall-after` breach, a rotation gap with `--exit-on-gap`, or a stdout write failure other than EPIPE |
 | 1 | `watch --capture`: sustained capture failure on the session's host — `tmux capture-pane` or its control socket (60 consecutive failed polls or 60 s, whichever comes first) |
+| 1 | `watch --stall-after` (session-less): the classify pipe breached its own objectives for the stall window — a rising `classifyErrors`/`inputErrors`/`emitErrors`/`outputErrors`, a degraded pattern set, or a `stats/classify.json` it could not rewrite for 60 s |
 | 1 | `sessions`: the run dir's `logs/` directory exists but cannot be read (table and `--json` alike) |
 | 1 | `send`: the send failed (rejected by tmux or by the session's control socket) |
 | 1 | `clean`: at least one selected file could not be removed, or `logs/` or `stats/` could not be listed |
@@ -234,7 +235,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | 1 | Any unexpected error caught at the top level (reported on stderr) |
 | 2 | Unknown, misspelled, or wrong-subcommand `--flag` |
 | 2 | A value flag with an empty or whitespace-only value (except `--run-dir=`), a bare value-taking flag without `=<value>`, or a boolean flag given a non-`true`/`false` value |
-| 2 | Invalid flag values: `--filter` with an unknown or empty event type, `--diagnostics` or `--stall-after` not a positive number of seconds, `--capture` not a positive integer of milliseconds, `--rebuttal` other than `log`\|`send`, `--command`/`--cli-args` with an unterminated quote, `--backend` other than `tmux`\|`libghostty` (or an invalid `PLUK_SESSION_BACKEND`), `clean --older-than` not a positive integer |
+| 2 | Invalid flag values: `--filter` with an unknown or empty event type, `--diagnostics` or `--stall-after` not a positive number of seconds, `--stall-after` on a session'd `watch` (it monitors the session-less classify pipe; use `pluk subscribe <session> --stall-after` instead), `--capture` not a positive integer of milliseconds, `--rebuttal` other than `log`\|`send`, `--command`/`--cli-args` with an unterminated quote, `--backend` other than `tmux`\|`libghostty` (or an invalid `PLUK_SESSION_BACKEND`), `clean --older-than` not a positive integer |
 | 2 | `clean` with neither `--older-than` nor a positive integer `PLUK_LOG_RETENTION_DAYS` |
 
 ### Attach Flags
@@ -265,6 +266,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `watch` | `--capture[=ms]` | Instead of reading stdin, poll `tmux capture-pane` (or the session's control socket) and classify each whole rendered frame; useful for TUIs whose pipe-pane stream has no line feeds. Interval in milliseconds (positive integer), default `1000`. With `--include-raw`, `raw_output` `data.line` is a whole ANSI-stripped screen. Exits 1 with a stderr error after 60 consecutive failed polls or 60 s of continuous capture failure |
 | `watch` | `--pane=<target>` | tmux pane to poll in `--capture` mode (defaults to the session name); emitted events carry it in their `pane` field |
 | `watch` | `--patterns-dir=<dir>` | Load pattern files from this directory; a missing or unreadable `<cli>.patterns` is reported once on stderr and the bundled set is used |
+| `watch` | `--stall-after=<secs>` | Session-less classify pipe only (`pluk watch` with no session positional, or the `pluk-classify` bin): exit 1 once the pipe has breached its own classify objectives for this long, so a stdout-only supervisor can restart it on exit status — the same alarm `pluk subscribe --stall-after` gives the session'd pipeline. The breaches: an error counter (`classifyErrors`, `inputErrors`, `emitErrors`, `outputErrors`) that rose over the stall window (one rise is enough), `detectorsDisabled` above 0 or a `patternsSource` fallback from the configured `--patterns-dir` (the stderr warning a stdout-only consumer never sees, turned into an exit), or a `stats/classify.json` the pipe has been unable to rewrite for 60 s (two missed 30 s writes). A quiet pipe never triggers it: the conditions are degradations, not silence. Rejected with exit 2 on a session'd `pluk watch` — use `pluk subscribe <session> --stall-after` there. Off by default |
 | `patterns` | `--patterns-dir=<dir>` | Show the patterns loaded from this directory (same lookup and stderr warning as `watch`) |
 | `subscribe` | `--from-beginning` | Replay the existing log from the start instead of only new lines |
 | `subscribe` | `--stall-after=<secs>` | Exit 1 with an error when no new bytes arrive for this long and the publisher is not healthy. Health is checked against the session's own `stats/watch-<session>.json` (older than 60 s, missing, its `pid` not running, attributed to another session, or its `captureFailures` (at least 10 failed polls in an unbroken run of snapshot reads where nearly every polled frame failed, so scattered transient failures never count), `emitErrors`, `classifyErrors`, `inputErrors`, `outputErrors` or `logRotationFailures` rising between reads: a watcher discarding its input, classified events or sink writes, swallowing output and process faults, or a session log that can no longer be rotated and grows without bound), or the session's tmux pane having no pipe-pane open while tmux is alive — the same fact the `MONITORING` column of `pluk sessions` reports as `no-pipe`: a stream-mode watcher stays fresh, live and error-free in that state while no input can ever reach it, and only tmux answering that the session is alive and unpiped counts (a capture-mode watcher, `framesPolled` above 0, is exempt since it polls `tmux capture-pane` instead; a session with a live [control socket](#sessions-without-tmux) is judged on the `piped` field of its host's `info` reply instead of tmux, and a host that does not answer proves nothing); with no per-session snapshot it falls back to the shared `stats/watch.json`, which every watcher in the run dir replaces, so there a live sibling watcher can mask a dead one. Also an error when input matches no pattern: a flat `patternMatches` total while `linesSeen` advances for a further full stall window, meaning the monitored CLI's output format drifted (stream mode only, since a capture watcher's `framesPolled` rises on every poll and proves no input; a brief burst of unmatched tool output does not trigger it)., or when lines keep arriving for this long but none are well-formed pluk events (`malformedLines` rising — a corrupt log or a second writer interleaving it). A quiet but healthy publisher never triggers it. Off by default |
@@ -398,6 +400,15 @@ keeps classifying — restart whatever reads its stderr. Its `--diagnostics`
 health lines likewise label themselves `command: "classify"`, never
 `"watch"`, so a redirected stderr stream never attributes the pipe's health
 to a watcher.
+
+The snapshot is poll-only, so a supervisor that cannot read it — a
+stdout-only consumer like the rationguard watcher — can run the pipe with
+`--stall-after=<secs>`: the pipe monitors its own objectives above and exits
+1 once a breach has persisted that long (an error counter that rose over the
+window, a degraded pattern set, or a snapshot it has been unable to rewrite
+for 60 s), so the supervisor restarts it on exit status exactly as
+`pluk subscribe --stall-after` does for the session'd pipeline (see
+[runbooks/session-monitoring-failure.md](runbooks/session-monitoring-failure.md)).
 
 `pluk subscribe <session>` likewise publishes `<run-dir>/stats/subscribe.json`
 initially, every 30 seconds, and on exit, without requiring `--diagnostics`.

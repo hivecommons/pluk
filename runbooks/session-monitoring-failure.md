@@ -63,7 +63,27 @@ Concurrent session-less pipes sharing a run dir replace the same
 `stats/classify.json`, so its freshness only proves that *some* classify pipe
 is alive — use a run dir per pipe when each needs to be scraped independently.
 
-Consumers that cannot poll the snapshot can run
+A supervisor that cannot poll the snapshot — a stdout-only consumer like the
+rationguard watcher — can instead run the pipe with
+`pluk watch --stall-after=<secs>` (or `pluk-classify --stall-after=<secs>`):
+the pipe then monitors its own objectives above and exits 1 once a breach has
+persisted for the stall window, so the supervisor can restart it on exit
+status, exactly as `pluk subscribe <session> --stall-after` does for the
+session'd pipeline. The breaches it alarms on are the classify objectives in
+the table above: an error counter (`classifyErrors`, `inputErrors`,
+`emitErrors`, `outputErrors`) that rose over the stall window — one rise is
+enough, the same standard the subscriber's publisher checks apply —
+`detectorsDisabled` above 0 or a `patternsSource` fallback from the
+configured `--patterns-dir` (the stderr warning a stdout-only consumer never
+sees, turned into an exit), or a `stats/classify.json` the pipe has been
+unable to rewrite for 60 s (two missed 30 s writes, the freshness objective
+above — the pipe itself is the writer, so it knows). A quiet pipe is its
+steady state and never triggers it: the conditions are degradations, not
+silence. With a session positional the flag is rejected with exit 2 and a
+pointer to `pluk subscribe <session> --stall-after`, the session'd
+pipeline's alarm.
+
+Consumers that cannot poll the snapshot of a session'd pipeline can run
 `pluk subscribe <session> --stall-after=<secs>`: it exits 1 when the log has
 been silent that long and the publisher fails the freshness, liveness,
 pipe-installed, capture-health, sink delivery, input and classification,

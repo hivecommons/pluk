@@ -336,6 +336,22 @@ test('readLocalStatsUpdatedAt reads the per-session subscribe snapshot', t => {
   assert.ok(Number.isFinite(readLocalStatsUpdatedAt('subscribe', dir)));
 });
 
+// #793: the session-less classify pipe's freshness objective must be
+// machine-checkable through the same internal reader attach (verifyCapture)
+// and `pluk sessions` use for the other commands — the pipe has no session,
+// so only its shared stats/classify.json exists to read.
+test('readLocalStatsUpdatedAt reads the classify snapshot', t => {
+  const dir = scratch(t);
+  writeLocalStats('classify', { linesSeen: 1 }, dir);
+  const at = readLocalStatsUpdatedAt('classify', dir);
+  assert.ok(Number.isFinite(at));
+  assert.ok(Math.abs(at - Date.now()) < 60_000);
+  // A classify pipe never writes a per-session twin; asking for one (or a
+  // missing run dir) is no reading, not zero freshness.
+  assert.equal(readLocalStatsUpdatedAt('classify', dir, 's'), null);
+  assert.equal(readLocalStatsUpdatedAt('classify', join(dir, 'missing')), null);
+});
+
 test('snapshot failures are silent, preserve existing data and clean staging files', t => {
   const dir = scratch(t);
   mkdirSync(join(dir, 'stats'));

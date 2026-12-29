@@ -28,8 +28,10 @@ export function parseFilter(raw: string | undefined): PlukEventType[] | undefine
   return types as PlukEventType[];
 }
 
-// Keep the CLI's whole-second maximum within the shared timer limit.
-const MAX_DIAGNOSTICS_SECONDS = Math.floor(MAX_INTERVAL_MS / 1000);
+// Keep the CLI's whole-second maximum within the shared timer limit. Shared
+// with watch's --stall-after validation so the two commands accept the same
+// range.
+export const MAX_DIAGNOSTICS_SECONDS = Math.floor(MAX_INTERVAL_MS / 1000);
 
 export function parseDiagnosticsFlag(raw: string | undefined): string | undefined {
   if (raw === undefined || raw === 'true') return raw;
