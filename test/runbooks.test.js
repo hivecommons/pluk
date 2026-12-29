@@ -401,3 +401,22 @@ test('the attach-failure runbook has cause rows for the window-open and watcher-
   );
   assert.ok(watcherRow.includes('`RATIONGUARD`'), 'the watcher row does not say how to check whether the session is still watched');
 });
+
+// #805: the osascript window opener is bounded, so the pre-bound symptom — a
+// stall after `opening terminal window` with no signal at all, while the
+// rationguard watcher is never spawned — now ends in a timeout warning. The
+// runbook must carry the stall and its remedy, and the bound must stay in
+// src/attach.ts.
+test('the attach-failure runbook has a cause row for the bounded window-opener stall', {
+  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/attach.ts, which Stryker instruments in its sandbox',
+}, () => {
+  const causes = read('attach-failure.md').split('## Common causes')[1].split('## Recovery')[0].split('\n');
+  const stallRow = causes.find((row) => row.includes('`opening terminal window`'));
+  assert.ok(stallRow, 'no cause row for the window-opener stall');
+  assert.ok(stallRow.includes('Automation permission dialog'), 'the stall row does not name the pending Automation permission dialog');
+  assert.ok(stallRow.includes('osascript did not answer within 60 s'), 'the stall row does not say the opener is bounded at 60 s');
+  assert.ok(stallRow.includes('--no-open'), 'the stall row does not offer --no-open');
+
+  const source = readFileSync(join(ROOT, 'src', 'attach.ts'), 'utf8');
+  assert.ok(source.includes('const WINDOW_OPEN_TIMEOUT_MS = 60_000;'), 'src/attach.ts no longer bounds the window opener at 60 s');
+});

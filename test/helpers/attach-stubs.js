@@ -44,6 +44,7 @@ export function createAttachHarness(scratch, defaults = {}) {
       pgrepPids = '',            // fake pgrep stdout ('' => exit 1, "no watchers")
       pgrepExpandsVars = false,  // report $PPID (attach's PID) ahead of the stale PIDs
       osascriptOk = true,        // fake osascript exit status
+      osascriptHangs = false,    // fake osascript logs the call then never answers (pending Automation dialog)
       tmuxAttachOk = true,       // fake tmux `attach` result
       tmuxHangs = false,         // fake tmux logs the call then never answers (wedged server)
       rgSleep = 0,               // seconds the fake rationguard stays alive
@@ -113,7 +114,8 @@ exit 0
 `);
     writeStub(dir, 'osascript', `#!/bin/sh
 printf '%s\\n' "$*" >> '${logFor('osascript')}'
-${osascriptOk ? '' : "echo 'execution error: Not authorized to send Apple events. (-1743)' >&2"}
+${osascriptHangs ? `exec sleep 30
+` : ''}${osascriptOk ? '' : "echo 'execution error: Not authorized to send Apple events. (-1743)' >&2"}
 exit ${osascriptOk ? 0 : 1}
 `);
     writeStub(dir, 'pluk', '#!/bin/sh\nexit 0\n');

@@ -24,7 +24,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { createAttachHarness } from './helpers/attach-stubs.js';
-import { resolvePlukBin, splitShellWords } from '../dist/attach.js';
+import { openInNewWindow, resolvePlukBin, splitShellWords } from '../dist/attach.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 const pkgVersion = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf-8')).version;
@@ -528,6 +528,48 @@ test('osascript failure falls back to the plain attach hint', () => {
   assert.match(stderr, /could not open a iTerm2 window: execution error: Not authorized/);
   assert.match(stderr, /To interact with the agent: tmux attach -t agent-f/);
 });
+
+// The osascript window opener was the last unbounded external call in the
+// attach wiring path (#805): macOS can hold the Apple event while the
+// Automation permission dialog waits for the user, and an unresponsive
+// terminal app may never accept it — a hang with no signal at all, before
+// the rationguard watcher is spawned. The production default (60 s, like
+// the npx probe's bound) is far above runAttach's 15 s cap, so the bound is
+// exercised directly at openInNewWindow's timeoutMs seam: an opener that
+// never answers must be abandoned with the warning (its reason naming the
+// timeout, since a killed osascript carries neither stderr nor an exit
+// status) and the plain hint, so attach goes on to start the watcher.
+for (const [termProgram, terminal] of [['iTerm.app', 'iTerm2'], ['Apple_Terminal', 'Terminal']]) {
+  test(`a ${terminal} window opener that never answers is abandoned with a timeout warning, not a hang`, { timeout: 10_000 }, () => {
+    const stubs = makeStubs({ osascriptHangs: true });
+    const lines = [];
+    const realError = console.error;
+    console.error = msg => { lines.push(String(msg)); };
+    const prevPath = process.env.PATH;
+    const prevTermProgram = process.env.TERM_PROGRAM;
+    process.env.PATH = `${stubs.dir}:${process.env.PATH}`;
+    process.env.TERM_PROGRAM = termProgram;
+    try {
+      const startedAt = Date.now();
+      openInNewWindow('agent-h', 'tmux', `tmux attach -t '=agent-h:'`, 'tmux attach -t agent-h', 500);
+      assert.ok(Date.now() - startedAt < 9000, 'the window opener must be abandoned, not waited on');
+      assert.match(
+        stubs.log('osascript'),
+        terminal === 'iTerm2' ? /create window with default profile/ : /tell application "Terminal" to do script/,
+        'the hanging osascript stub was reached',
+      );
+      const all = lines.join('\n');
+      assert.match(all, new RegExp(`could not open a ${terminal} window: osascript did not answer within 0\\.5 s`));
+      assert.match(all, /pending Automation permission dialog/);
+      assert.match(all, /To interact with the agent: tmux attach -t agent-h/);
+      assert.ok(!lines.some(line => line.includes('Opened')), 'no window may be reported opened');
+    } finally {
+      process.env.PATH = prevPath;
+      process.env.TERM_PROGRAM = prevTermProgram;
+      console.error = realError;
+    }
+  });
+}
 
 // --- final tmux attach -------------------------------------------------------------
 

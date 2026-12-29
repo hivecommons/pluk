@@ -341,15 +341,46 @@ function resolveTmuxPath(): string {
   return findExecutable(['tmux']) || 'tmux';
 }
 
+/**
+ * Budget for the `osascript` window opener in {@link openInNewWindow} — the
+ * last external call in the attach wiring path that was unbounded (#805):
+ * on the first attach macOS can hold the Apple event while the Automation
+ * permission dialog ("...wants to control iTerm2") waits for the user, and
+ * an unresponsive terminal app may never accept the event at all. Generous,
+ * like the npx probe's bound, because answering that dialog legitimately
+ * takes time; but bounded, because the watcher, not the window, is the
+ * feature: a stalled opener is abandoned with the window-open warning and
+ * attach goes on to start the watcher.
+ */
+const WINDOW_OPEN_TIMEOUT_MS = 60_000;
+
 // Without a reason, a refused automation permission looks like attach never
 // tried to open a window. stderr only: err.message repeats the whole command.
-function warnWindowNotOpened(terminal: string, err: unknown): void {
+// A timed-out osascript carries neither stderr nor an exit status (Node kills
+// the child with SIGTERM), so name the bound instead of reporting a bare
+// `ETIMEDOUT` code the operator cannot act on.
+function warnWindowNotOpened(terminal: string, err: unknown, timeoutMs: number): void {
   const { stderr, code, status } = err as { stderr?: unknown; code?: string; status?: number };
-  const reason = String(stderr ?? '').trim() || code || `osascript exited with status ${status}`;
+  const reason = code === 'ETIMEDOUT'
+    ? `osascript did not answer within ${timeoutMs / 1000} s (a pending Automation permission dialog, or a terminal app that never responded); the window opener was abandoned`
+    : String(stderr ?? '').trim() || code || `osascript exited with status ${status}`;
   diagnosticLog('warn', `could not open a ${terminal} window: ${reason}`);
 }
 
-function openInNewWindow(session: string, hostLabel: string, attachCommand: string, hint: string): void {
+/**
+ * Open the attach command in a new terminal window (macOS only). `timeoutMs`
+ * is an injection seam for tests; the production default bounds the
+ * `osascript` call (see {@link WINDOW_OPEN_TIMEOUT_MS}). On timeout or
+ * failure only the window is lost: the warning fires with a reason and the
+ * caller goes on to start the watcher.
+ */
+export function openInNewWindow(
+  session: string,
+  hostLabel: string,
+  attachCommand: string,
+  hint: string,
+  timeoutMs: number = WINDOW_OPEN_TIMEOUT_MS,
+): void {
   const terminal = detectTerminal();
 
   switch (terminal) {
@@ -358,12 +389,12 @@ function openInNewWindow(session: string, hostLabel: string, attachCommand: stri
         execFileSync(
           'osascript',
           ['-e', `tell application "iTerm2" to create window with default profile command ${appleScriptString(attachCommand)}`],
-          { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf-8' },
+          { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf-8', timeout: timeoutMs },
         );
         diagnosticLog('info', `Opened iTerm2 window attached to ${hostLabel} session: ${session}`, '');
         return;
       } catch (err) {
-        warnWindowNotOpened('iTerm2', err);
+        warnWindowNotOpened('iTerm2', err, timeoutMs);
         // fall through
       }
       break;
@@ -373,12 +404,12 @@ function openInNewWindow(session: string, hostLabel: string, attachCommand: stri
         execFileSync(
           'osascript',
           ['-e', `tell application "Terminal" to do script ${appleScriptString(attachCommand)}`],
-          { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf-8' },
+          { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf-8', timeout: timeoutMs },
         );
         diagnosticLog('info', `Opened Terminal window attached to ${hostLabel} session: ${session}`, '');
         return;
       } catch (err) {
-        warnWindowNotOpened('Terminal', err);
+        warnWindowNotOpened('Terminal', err, timeoutMs);
         // fall through
       }
       break;
