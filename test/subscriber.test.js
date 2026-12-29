@@ -629,6 +629,58 @@ test('stallAfterMs stays quiet while malformed lines interleave with well-formed
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// The version-skew breach (#785) shares the corrupt-log helper's setup: the
+// publisher passes every objective (fresh snapshot, live pid) and one good
+// line has already been consumed, so the silence stall above can never fire
+// — any error these tests see comes from the schema-compatibility signal
+// alone.
+function versionedLine(v, type, data = {}) {
+  return JSON.stringify({
+    v, ts: new Date().toISOString(), seq: 0, pid: 1,
+    session: 's', pane: 'p', source: 't', type, data,
+  }) + '\n';
+}
+
+test('stallAfterMs reports an error when lines keep arriving but all are from a newer schema version', async () => {
+  const dir = makeRunDir();
+  try {
+    const errors = await corruptLogError(dir, async log => {
+      for (let i = 0; i < 20; i++) {
+        appendFileSync(log, versionedLine(2, 'error', { line: `from a newer pluk ${i}` }));
+        await new Promise(r => setTimeout(r, 20));
+      }
+    });
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /unknownVersionLines/);
+    assert.match(errors[0].message, /v=2/, 'the breach names the unread version');
+    assert.match(errors[0].message, /older than the watcher/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when one stray newer-version line is followed by silence from a healthy publisher', async () => {
+  const dir = makeRunDir();
+  try {
+    const errors = await corruptLogError(dir, log => appendFileSync(log, versionedLine(2, 'error')));
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet while newer-schema lines interleave with well-formed events inside the window', async () => {
+  const dir = makeRunDir();
+  try {
+    // The overlap window README "Schema version bumps" promises: v:1 and
+    // newer lines flow in one log, so readable events between the skips
+    // must keep the version-skew breach from ever firing.
+    const errors = await corruptLogError(dir, async log => {
+      for (let i = 0; i < 5; i++) {
+        appendFileSync(log, versionedLine(2, 'error', { line: `newer ${i}` }) + eventLine('error'));
+        await new Promise(r => setTimeout(r, 100));
+      }
+    }, 500);
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('stallAfterMs reports an error when the session snapshot pid is not running', async () => {
   const dir = makeRunDir();
   try {

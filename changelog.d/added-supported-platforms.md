@@ -1,0 +1,1 @@
+- The README and CONTRIBUTING requirements now state the supported platforms (Linux and macOS; native Windows is not supported and WSL is untested), and the README lists `pgrep` as a requirement of the rationguard features.
