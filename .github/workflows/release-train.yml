@@ -125,3 +125,61 @@ jobs:
           if [ -n "$num" ]; then
             gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: $DAYS days since $TAG and $FRAGMENTS changelog.d/ fragments waiting, under the release-train thresholds: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
+
+  # The scheduled run is triggered by the Actions bot, so GitHub's own failure
+  # emails have no recipient — the same rationale scorecard.yml's and test.yml's
+  # notify jobs record. A failed weekly run otherwise leaves no durable signal:
+  # this check is the only detector for the idle-release-train condition (#682,
+  # realized as #603), and the runbooks index's symptom for it is the
+  # "Release train idle:" issue it opens — so when the detector itself is the
+  # broken part, that symptom never appears and the repo silently returns to
+  # the pre-#682 state (#786). Scope to the schedule: a manual dispatch has a
+  # human behind it who already sees the failure.
+  notify:
+    name: Alert maintainers on failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: check
+    if: (cancelled() || failure()) && github.event_name == 'schedule'
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Release train check failed"
+          body="$GITHUB_WORKFLOW failed on $GITHUB_REF_NAME: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/release-train-check-failure.md). This check is the only detector for an idle release train (#682): while it stays red, no 'Release train idle:' issue can open, so the unreleased backlog must be checked by hand until a run is green again."
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            # lifecycle/frozen keeps the stale bot from closing a still-live
+            # alert (#688); if the label is gone, alert without it rather than not at all.
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --label lifecycle/frozen \
+              || { echo "::warning::could not apply the lifecycle/frozen label; opening the alert without it, so the stale bot may close it"; gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; }
+          fi
+
+  # The recovery half of the notify job (#677, the convention scorecard.yml and
+  # test.yml follow): any successful run — the next Monday schedule or a manual
+  # dispatch — proves the check works again, so close the open alert; an open
+  # issue always means the weekly check is currently down, and the next outage
+  # opens a fresh issue instead of appending to a recovered thread.
+  close-alert:
+    name: Close the failure issue on recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: check
+    if: success()
+    permissions:
+      issues: write
+    steps:
+      - name: Close the recovered failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Release train check failed"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: $GITHUB_WORKFLOW succeeded on ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
