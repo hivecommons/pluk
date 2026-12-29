@@ -13,5 +13,9 @@ permissions:
 
 jobs:
   greet:
+    # No `secrets:` — pull_request_target runs this file with repository-secret
+    # access for any GitHub user who opens or edits a PR, and the pinned
+    # reusable needs no named secret: it posts its comments with the
+    # automatically generated GITHUB_TOKEN, which reaches a called workflow
+    # without any secrets passing (#814).
     uses: hivecommons/infra/.github/workflows/reusable-greetings.yml@1416d68a1fd5bd475b96c8ddfcffc8539bfa6b08 # main@2026-09-24
-    secrets: inherit

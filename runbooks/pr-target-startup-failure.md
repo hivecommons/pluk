@@ -47,8 +47,35 @@ repository has an Actions policy that allows the event.
 
 This is not a defect in the caller files or in the `hivecommons/infra` pin. Do
 not "fix" it by switching the workflows to `pull_request`: those jobs post
-checks and need write tokens and secrets that fork pull requests do not get,
-which is why they use `pull_request_target` in the first place.
+checks and need write tokens that fork pull requests do not get, which is why
+they use `pull_request_target` in the first place. What fork events must not
+get are the repository's *named* secrets — see the next section.
+
+## Secrets these workflows may forward
+
+The `pull_request_target` workflows must not use `secrets: inherit` (#814).
+The event runs the base-branch workflow file with repository-secret access
+for any GitHub user who can open or edit a pull request, and `inherit`
+would forward every named secret configured on the repository — present or
+future — to the called reusable workflow on those untrusted events. None is
+needed:
+
+- The pinned `hivecommons/infra` reusables that `pr-verifier.yml` and
+  `greetings.yml` call declare no `on.workflow_call.secrets` at all and read
+  only the automatically generated `GITHUB_TOKEN` (GHCR login and the
+  verifier's API token; the greeting comments), which is available inside a
+  called workflow without any secrets passing — its permissions can only be
+  maintained or reduced through a workflow chain, and are set by the
+  caller's `permissions:` blocks. A named secret cannot even be passed to
+  them: passing a secret a called workflow does not declare is a validation
+  error.
+- `ai-fix.yml` and `copilot-automation.yml` call reusables that declare a
+  `token` secret, and forward only that:
+  `secrets: token: ${{ secrets.GITHUB_TOKEN }}`.
+
+`test/pr-target-secrets.test.js` fails the suite if a workflow that triggers
+on `pull_request_target` regresses to `secrets: inherit`, so the constraint
+survives future edits.
 
 ## Fix (repository admin)
 
