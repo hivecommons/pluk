@@ -12,3 +12,62 @@ jobs:
   stale:
     uses: hivecommons/infra/.github/workflows/reusable-stale.yml@1416d68a1fd5bd475b96c8ddfcffc8539bfa6b08 # main@2026-09-24
     secrets: inherit
+
+  # The scheduled run is triggered by the Actions bot, so GitHub's own failure
+  # emails have no recipient — the same rationale scorecard.yml's notify job
+  # records. The job above only delegates to the pinned reusable workflow, so
+  # what breaks is usually outside this file — the pin itself, the reusable
+  # workflow in hivecommons/infra, or the issues: write permission — and the
+  # daily run goes red with no durable signal (#809). A dead stale bot is also
+  # a silent alert-hygiene change (#688, #789): the failure alerts open with
+  # lifecycle/frozen assuming a running sweeper, and inactive issues simply
+  # stop being marked and closed. Scope to the schedule: a manual dispatch has
+  # a human behind it.
+  notify:
+    name: Alert maintainers on failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: stale
+    if: (cancelled() || failure()) && github.event_name == 'schedule'
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Stale bot failed"
+          body="$GITHUB_WORKFLOW failed on $GITHUB_REF_NAME: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/stale-failure.md). While the sweeper is down, inactive issues stop being marked lifecycle/stale and closed; sweep candidates by hand per the runbook."
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            # lifecycle/frozen keeps the stale bot from closing a still-live
+            # alert (#688); if the label is gone, alert without it rather than not at all.
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --label lifecycle/frozen \
+              || { echo "::warning::could not apply the lifecycle/frozen label; opening the alert without it, so the stale bot may close it"; gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; }
+          fi
+
+  # The recovery half of the notify job (#677): any successful run — the next
+  # midnight schedule or a manual dispatch — proves the sweeper works again,
+  # so close the open alert; an open issue always means the stale bot is
+  # currently down, and the next outage opens a fresh issue instead of
+  # appending to a recovered thread.
+  close-alert:
+    name: Close the failure issue on recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: stale
+    if: success()
+    permissions:
+      issues: write
+    steps:
+      - name: Close the recovered failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Stale bot failed"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: $GITHUB_WORKFLOW succeeded on ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi

@@ -24,6 +24,7 @@ const ALERTS = [
   ['mutation.yml', 'Alert that the nightly did not measure every selected shard'],
   ['release-train.yml', 'Alert that the release train is idle'],
   ['release-train.yml', 'Open or update the failure issue'],
+  ['stale.yml', 'Open or update the failure issue'],
 ];
 
 const env = {

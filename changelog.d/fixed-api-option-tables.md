@@ -1,0 +1,1 @@
+- The README's programmatic API reference now documents `AttachOptions.requireCapture` and the `SubscriberOptions` settings `exitOnLagBytes` and `exitOnLagSustainMs`.
