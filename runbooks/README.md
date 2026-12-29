@@ -11,6 +11,7 @@ Start here when something is wrong with a pluk release or a monitored session.
 | `pluk subscribe` / `pluk watch` goes quiet for a session that should be active | [session-monitoring-failure.md](session-monitoring-failure.md) |
 | Events stopped matching after an agent CLI upgrade (a bundled pattern set drifted) | [session-monitoring-failure.md](session-monitoring-failure.md#bundled-pattern-set-drifted) |
 | `pluk attach` fails, or the session is not captured / the rationguard watcher is missing | [attach-failure.md](attach-failure.md) |
+| `pluk open` hangs or times out on a session without tmux (`session "<session>": session control timed out` or `cannot attach: session control timed out`) | [open-failure.md](open-failure.md) |
 | pluk reports `Refusing to use ...` (run dir or log ownership/symlink) or `Unsafe session name` | [run-dir-refused.md](run-dir-refused.md) |
 | The run dir grows without bound in session count; `pluk sessions` is slow or lists long-dead sessions | [run-dir-growth.md](run-dir-growth.md) |
 | `pluk send` fails, or injected text / rebuttals never reach the agent | [send-failure.md](send-failure.md) |
