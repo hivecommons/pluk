@@ -1,0 +1,1 @@
+- `pluk --help` now lists `open` among the commands that exit 1 when `<session>` is missing, matching the README's exit-code table.

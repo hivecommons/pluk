@@ -591,3 +591,42 @@ test('rotation: a kept tail that preserves the head fingerprint is still detecte
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('lag: exitOnLagBytes reports an error when the lag stays above the threshold', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'lag-exit.jsonl');
+  writeFileSync(log, '');
+  const { sub, done } = await startTail(dir, 'lag-exit', { exitOnLagBytes: 10, exitOnLagSustainMs: 100 });
+  const errors = [];
+  sub.on('error', e => errors.push(e));
+  await new Promise(r => setTimeout(r, 250));
+  // A partial line is read but never completes, and the writer keeps ahead:
+  // append faster than one chunk per poll so the lag stays above 10 bytes.
+  const big = 'x'.repeat(64 * 1024);
+  const writer = setInterval(() => appendFileSync(log, big), 50);
+  try {
+    await done;
+  } finally {
+    clearInterval(writer);
+  }
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].message, /bytes behind the log tail.*--exit-on-lag=10/);
+});
+
+test('lag: exitOnLagBytes stays quiet when the subscriber keeps up, and without the option', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'lag-quiet.jsonl');
+  writeFileSync(log, '');
+  const { sub, events } = await startTail(dir, 'lag-quiet', { exitOnLagBytes: 0, exitOnLagSustainMs: 50 });
+  const errors = [];
+  sub.on('error', e => errors.push(e));
+  try {
+    await new Promise(r => setTimeout(r, 250));
+    appendFileSync(log, seqLine(1));
+    await waitFor(() => events.length === 1);
+    await new Promise(r => setTimeout(r, 400));
+    assert.deepEqual(errors, []);
+  } finally {
+    sub.stop?.();
+  }
+});

@@ -70,6 +70,17 @@ export function cmdSubscribe(args: string[]): void {
     stallAfterMs = seconds * 1000;
   }
 
+  const exitOnLag = flags['exit-on-lag'];
+  let exitOnLagBytes: number | undefined;
+  if (exitOnLag !== undefined) {
+    const bytes = Number(exitOnLag);
+    if (!Number.isSafeInteger(bytes) || bytes < 0) {
+      log('error', '--exit-on-lag expects a non-negative whole number of bytes');
+      process.exit(2);
+    }
+    exitOnLagBytes = bytes;
+  }
+
   const runDir = flags['run-dir'] ?? process.env['PLUK_RUN_DIR'];
   const sub = new Subscriber({
     session,
@@ -79,6 +90,8 @@ export function cmdSubscribe(args: string[]): void {
     verbose: flags['verbose'] === 'true',
     stallAfterMs,
     exitOnRotationGap: flags['exit-on-gap'] === 'true',
+    exitOnLagBytes,
+    exitOnLagSustainMs: stallAfterMs,
   });
 
   sub.on('event', event => {

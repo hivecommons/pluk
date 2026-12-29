@@ -486,3 +486,12 @@ test('subscribe rejects a non-positive --stall-after', async () => {
   assert.equal(r.status, 2);
   assert.match(r.stderr, /--stall-after expects a positive number/);
 });
+
+test('subscribe rejects an invalid --exit-on-lag', async () => {
+  const { spawnSync } = await import('node:child_process');
+  for (const bad of ['-1', '1.5', 'abc']) {
+    const r = spawnSync(process.execPath, [new URL('../dist/cli.js', import.meta.url).pathname, 'subscribe', 's', `--exit-on-lag=${bad}`], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(r.status, 2, bad);
+    assert.match(r.stderr, /--exit-on-lag expects a non-negative whole number of bytes/);
+  }
+});
