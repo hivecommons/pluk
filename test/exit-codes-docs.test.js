@@ -8,6 +8,7 @@
 // silently disappear or shrink back to piecemeal mentions.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +35,18 @@ test('README says an unknown command exits 1, distinct from the exit 2 of a bad 
   assert.match(section, /\| 1 \| Unknown command/, 'the unknown-command exit 1 must be a table row');
   assert.match(section, /not 2, so a wrapper can tell a mistyped command from a mistyped flag/);
   assert.match(section, /\| 2 \| Unknown, misspelled, or wrong-subcommand `--flag`/);
+});
+
+test('pluk --help names the same missing-<session> commands as the README table (#801)', () => {
+  const row = exitCodesSection().match(/^\| 1 \| Missing required positional: (.*?) without a session/m);
+  assert.ok(row, 'the README must keep the missing-positional row');
+  const documented = [...row[1].matchAll(/`([a-z]+)`/g)].map((m) => m[1]);
+
+  const help = spawnSync(process.execPath, [join(repoRoot, 'dist', 'cli.js'), '--help'], { encoding: 'utf-8' });
+  const list = help.stdout.match(/missing <session> \(([^)]*)\)/);
+  assert.ok(list, 'the --help exit-code summary must list the commands that require <session>');
+
+  assert.deepEqual(list[1].split('/').sort(), documented.sort());
 });
 
 test('README keeps the unknown-command paragraph next to the exit-2 flag paragraphs', () => {
