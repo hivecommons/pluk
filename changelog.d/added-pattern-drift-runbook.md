@@ -1,0 +1,1 @@
+- The session-monitoring runbook now covers a bundled pattern set that no longer matches its CLI's output: how to confirm the drift from a capture, report it, restore monitoring with `--patterns-dir`, and fix the bundled set.
