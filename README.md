@@ -180,6 +180,29 @@ rationguard watch my-agent --rebuttal=send
 tmux attach -t my-agent
 ```
 
+### Without a session
+
+The session argument of `pluk watch` is optional. Leave it out to classify
+output that does not come from a tmux session, such as another program's output
+or a saved log:
+
+```bash
+agent-command | pluk watch --cli=claude
+
+# the pluk-classify binary is the same command
+pluk-classify --cli=claude < saved-output.log
+```
+
+Events are written to stdout with `"session":"stdin"`. Compared with a run that
+names a session:
+
+- no `logs/<session>.jsonl` is written or rotated (redirect stdout to keep the events)
+- the stats snapshot is `<run-dir>/stats/classify.json`, not `stats/watch.json`
+- `--diagnostics` lines are labeled `command: "classify"`
+
+`--capture` polls a tmux session rather than reading stdin, so give it a session
+name.
+
 ### Environment Variables
 
 | Variable | Default | What it does |
@@ -208,7 +231,7 @@ tmux attach -t my-agent
 | `pluk open <session>` | Connect this terminal to a running session (`C-b d` detaches) |
 | `pluk sessions` | List active pluk-monitored sessions (`pluk ls` is an alias) |
 | `pluk subscribe <session>` | Tail a pluk JSONL log (like `tail -f`) |
-| `pluk watch <session>` | Classify stdin line-by-line (`pluk classify` is an alias) |
+| `pluk watch [session]` | Classify stdin line-by-line (`pluk classify` is an alias) |
 | `pluk send <session> --text="..." --enter` | Send text to a session |
 | `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive, in tmux or behind a control socket, is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
 | `pluk patterns --cli=claude` | Show loaded patterns for a CLI |

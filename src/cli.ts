@@ -23,7 +23,7 @@ ${paintStdout(ANSI_CYAN, 'Usage:')}
   pluk open <session> [--run-dir=<path>]
   pluk sessions [--run-dir=<path>] [--json] [--active]
   pluk subscribe <session> [--run-dir=<path>] [--filter=type1,type2] [--from-beginning] [--verbose] [--diagnostics[=secs]] [--stall-after=<secs>] [--exit-on-gap]
-  pluk watch <session> [--cli=claude] [--filter=type1,type2] [--include-raw] [--capture[=ms]] [--diagnostics[=secs]] [--patterns-dir=<dir>] [--pane=<pane>] [--run-dir=<path>] [--stall-after=<secs>]
+  pluk watch [session] [--cli=claude] [--filter=type1,type2] [--include-raw] [--capture[=ms]] [--diagnostics[=secs]] [--patterns-dir=<dir>] [--pane=<pane>] [--run-dir=<path>] [--stall-after=<secs>]
   pluk send <session> [--session=<session>] --text="<text>" [--enter] [--literal] [--run-dir=<path>]
   pluk clean [--older-than=<days>] [--dry-run] [--run-dir=<path>] [--json]
   pluk patterns [--cli=claude] [--patterns-dir=<dir>]
