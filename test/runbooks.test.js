@@ -282,6 +282,21 @@ test('the session-monitoring Objectives section states a delivery-timeliness obj
   assert.ok(section.includes('`bytesBehindTail`'), 'the delivery-timeliness objective does not name the bytesBehindTail signal');
 });
 
+// #785: a subscriber skipping newer-schema events passed every stated
+// objective — lines read, log never silent, malformedLines flat, no lag —
+// while every event was lost, because unknownVersionLines had no objective
+// and no breach signal. Schema compatibility must be stated as an objective
+// in a signal pluk already emits, and the --stall-after paragraph must say
+// it is enforced there too.
+test('the session-monitoring Objectives section states a schema-compatibility objective', () => {
+  const doc = read('session-monitoring-failure.md');
+  const section = doc.slice(doc.indexOf('## Objectives'), doc.indexOf('## Triage'));
+  assert.ok(/schema compatibility/i.test(section), 'the Objectives table has no schema-compatibility row');
+  assert.ok(section.includes('`unknownVersionLines`'), 'the schema-compatibility objective does not name the unknownVersionLines signal');
+  assert.ok(/stall-after[\s\S]*schema-compatibility|schema-compatibility[\s\S]*stall-after/.test(section),
+    'the --stall-after paragraph does not say it enforces the schema-compatibility objective');
+});
+
 // pluk 0.13.0 knows only tmux: re-attaching a control-socket session with it
 // starts a second agent beside the one still running (#746).
 test('the release-rollback runbook lists sessions without tmux before the downgrade', () => {

@@ -108,8 +108,11 @@ export interface SubscriberOptions {
    * host or, when it has none running, by tmux (a stream-mode watcher stays
    * fresh and error-free in that state, yet no input can ever reach it) — or
    * when lines keep arriving for this long but none are well-formed pluk
-   * events (`malformedLines` rising: a corrupt or interleaved log). Off by
-   * default.
+   * events (`malformedLines` rising: a corrupt or interleaved log), or when
+   * every arriving line is from a newer schema version
+   * (`unknownVersionLines` rising with no well-formed event this build can
+   * read in between: the subscriber is older than the watcher writing the
+   * log). Off by default.
    */
   stallAfterMs?: number;
   /**
@@ -188,6 +191,18 @@ export class Subscriber extends EventEmitter {
    */
   private malformedFirstAt = 0;
   private malformedLastAt = 0;
+  /**
+   * Wall-clock of the first and the most recent newer-schema line consumed
+   * since the last well-formed event line this build could read, 0 when
+   * there is none. Newer-version lines that keep arriving with no readable
+   * event between them silently drop every event they carry (the subscriber
+   * is older than the watcher writing the log); skipped lines interleaved
+   * with readable ones — a bump's overlap window — are not that.
+   */
+  private unknownFirstAt = 0;
+  private unknownLastAt = 0;
+  /** Schema version of the most recently skipped newer line, for the breach message. */
+  private skippedVersion = 0;
 
   /** Snapshot of the health counters accumulated so far, plus the delivery lag sampled now. */
   stats(): SubscriberStats {
@@ -295,6 +310,17 @@ export class Subscriber extends EventEmitter {
         // no event reaches consumers. Breach it on the same error-exit path.
         if (this.stallAfterMs !== undefined && this.logCorruptFor(this.stallAfterMs)) {
           this.reportError(new Error(`No well-formed pluk events for ${Math.round((Date.now() - this.malformedFirstAt) / 1000)}s while lines kept arriving for ${this.session} (${this.counters.malformedLines} malformed lines skipped — rising malformedLines: the log is corrupt or interleaved by another writer)`));
+          return;
+        }
+        // A log whose arriving lines are all from a newer schema version is
+        // the version-skew sibling of the corrupt log above: the publisher
+        // stays healthy, bytes keep flowing (so the silence stall never
+        // fires) and every line parses (so malformedLines stays flat — the
+        // version is read before envelope validation), yet no event reaches
+        // consumers because this build skips each one. Breach it on the same
+        // error-exit path.
+        if (this.stallAfterMs !== undefined && this.versionSkewFor(this.stallAfterMs)) {
+          this.reportError(new Error(`No well-formed pluk events for ${Math.round((Date.now() - this.unknownFirstAt) / 1000)}s while newer-schema lines kept arriving for ${this.session} (${this.counters.unknownVersionLines} lines skipped with schema version v=${this.skippedVersion}, this pluk reads v=${EVENT_VERSION} — rising unknownVersionLines: the subscriber is older than the watcher writing the log; upgrade pluk to read them)`));
           return;
         }
         // Rotation rewrites the file in place, so a kept tail larger than our
@@ -645,6 +671,24 @@ export class Subscriber extends EventEmitter {
     return now - this.malformedFirstAt >= ms && now - this.malformedLastAt < ms;
   }
 
+  /**
+   * True when newer-schema lines have been arriving, with no well-formed
+   * event line this build can read between them, for the whole stall window
+   * and one arrived within the last window: the subscriber is older than the
+   * watcher writing the log, so every event those lines carry is dropped
+   * while the publisher stays healthy and the log never goes silent. A
+   * readable event between the skips — a bump's overlap window, where v:1
+   * and newer lines flow in one log — restarts the window, so delivery of
+   * the readable lines is never stopped. A stray skipped line followed by
+   * silence is not a breach (the silence stall covers a dead publisher; a
+   * healthy quiet one must not trip it).
+   */
+  private versionSkewFor(ms: number): boolean {
+    if (this.unknownFirstAt === 0) return false;
+    const now = Date.now();
+    return now - this.unknownFirstAt >= ms && now - this.unknownLastAt < ms;
+  }
+
   /** True when the log's leading bytes differ from those remembered. */
   private async headChanged(fh: FileHandle): Promise<boolean> {
     const current = await readHead(fh);
@@ -684,11 +728,19 @@ export class Subscriber extends EventEmitter {
     // envelope validation.
     if (parsed.kind === 'newer') {
       this.counters.unknownVersionLines++;
+      this.unknownLastAt = Date.now();
+      if (this.unknownFirstAt === 0) this.unknownFirstAt = this.unknownLastAt;
+      this.skippedVersion = parsed.v;
       if (this.counters.unknownVersionLines === 1) {
         log('warn', `skipping events with schema version v=${parsed.v} (this pluk reads v=${EVENT_VERSION}); upgrade pluk to read them — further skips counted in unknownVersionLines`, '[pluk:sub]');
       }
       return;
     }
+    // A well-formed line this build can read — filtered or not — proves the
+    // overlap window is still delivering the readable lines around the
+    // skipped newer ones: it restarts the version-skew breach window.
+    this.unknownFirstAt = 0;
+    this.unknownLastAt = 0;
     const event = parsed.event;
     if (this.filterSet && !this.filterSet.has(event.type)) {
       this.counters.eventsFiltered++;
