@@ -1,0 +1,1 @@
+- `pluk subscribe --exit-on-lag=<bytes>` exits 1 when `bytesBehindTail` stays above the threshold for the `--stall-after` window (30 s by default), so a supervisor can act on a live-but-lagging subscriber before the lag turns into rotation loss.

@@ -2,7 +2,7 @@ import { log } from './diagnostics.js';
 
 export const VALUE_FLAGS: ReadonlySet<string> = new Set([
   'text', 'session', 'run-dir', 'cli', 'command', 'cli-args', 'rebuttal',
-  'dir', 'rationguard-bin', 'backend', 'patterns-dir', 'pane', 'filter', 'older-than',
+  'dir', 'rationguard-bin', 'backend', 'patterns-dir', 'pane', 'filter', 'older-than', 'exit-on-lag',
 ]);
 
 // Value flags where an empty `--name=` means "use the default" instead of an
@@ -20,7 +20,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   attach: new Set(['cli', 'command', 'cli-args', 'run-dir', 'rationguard', 'rebuttal', 'no-raw', 'dir', 'no-open', 'verbose', 'dangerous', 'rationguard-bin', 'require-capture', 'backend']),
   open: new Set(['run-dir']),
   sessions: new Set(['run-dir', 'json', 'active']),
-  subscribe: new Set(['run-dir', 'filter', 'from-beginning', 'verbose', 'diagnostics', 'stall-after', 'exit-on-gap']),
+  subscribe: new Set(['run-dir', 'filter', 'from-beginning', 'verbose', 'diagnostics', 'stall-after', 'exit-on-gap', 'exit-on-lag']),
   watch: new Set(['cli', 'patterns-dir', 'filter', 'include-raw', 'capture', 'pane', 'diagnostics', 'run-dir', 'stall-after']),
   send: new Set(['session', 'text', 'enter', 'literal', 'run-dir']),
   clean: new Set(['run-dir', 'older-than', 'dry-run', 'json']),
