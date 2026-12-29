@@ -8,7 +8,7 @@
 // exempt_labels. If the label cannot be applied, the alert must still open.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { step } from './helpers/workflow-steps.js';
 
@@ -16,6 +16,7 @@ const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, impo
 
 const ALERTS = [
   ['publish.yml', 'Open or update the failure issue'],
+  ['scorecard.yml', 'Open or update the failure issue'],
   ['auto-release.yml', 'Alert that the release is stalled'],
   ['auto-release.yml', 'Alert that the release pipeline failed'],
   ['fossa.yml', 'Alert when FOSSA_API_KEY is not configured'],
@@ -50,7 +51,8 @@ const run = (script, labelFails) => spawnSync('bash', ['-e', '-c', `
 `], { env, encoding: 'utf8' });
 
 test('every gh issue create in the workflows is a stale-exempt alert step', () => {
-  const files = ['publish.yml', 'auto-release.yml', 'fossa.yml', 'test.yml', 'mutation.yml', 'release-train.yml'];
+  // Every workflow is scanned, so a new alert cannot be left out of this guard (#789).
+  const files = readdirSync(new URL('../.github/workflows/', import.meta.url)).filter((f) => /\.ya?ml$/.test(f));
   const creates = files.flatMap((f) => read(f).match(/^\s+gh issue create .*$/gm) ?? []);
   assert.equal(creates.length, ALERTS.length);
   for (const line of creates) assert.match(line, /--label lifecycle\/frozen/);

@@ -1,0 +1,1 @@
+- The `OpenSSF Scorecard run failed` alert issue now opens with the `lifecycle/frozen` label, like the other failure alerts, so the stale bot no longer marks and auto-closes it while the weekly scan is still down (for example when the schedule itself has stopped firing); if the label cannot be applied, the alert still opens without it and the run logs a warning (#789).
