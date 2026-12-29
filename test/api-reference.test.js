@@ -9,24 +9,26 @@
 // src/attach.ts, so a new export cannot ship without a reference entry and
 // a removed export cannot leave a stale one undocumented-by-accident.
 //
-// Inside Stryker's sandbox src/index.ts is instrumented, so its text no
-// longer matches and the dry run aborts before any mutant is tested (#425).
+// Each option table must also cover the fields of its interface (#806).
+// Inside Stryker's sandbox the TypeScript sources are instrumented, so their
+// text can change and the dry run can abort before any mutant is tested (#425).
 // stryker.config.json sets PLUK_UNDER_STRYKER=1 for its test command; the
 // tests that read source text are skipped there. A text guard never executes
-// index.ts, so it could not kill a mutant anyway, and `npm test` on every
+// the source, so it could not kill a mutant anyway, and `npm test` on every
 // push and PR still runs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const indexSource = readFileSync(join(repoRoot, 'src', 'index.ts'), 'utf-8');
 const readme = readFileSync(join(repoRoot, 'README.md'), 'utf-8');
 
 const sourceText = {
-  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/index.ts, which Stryker instruments in its sandbox',
+  skip: process.env.PLUK_UNDER_STRYKER === '1' && 'reads src/, which Stryker instruments in its sandbox',
 };
 
 // Identifiers re-exported by src/index.ts, including `type X` pieces.
@@ -69,17 +71,32 @@ test('every src/index.ts export has an entry in the README API reference', sourc
   );
 });
 
-test('the README API reference documents the option objects of the four main entry points', sourceText, () => {
-  const reference = apiReferenceSection(readme);
-  // The worked example alone shows fragments of these option objects; the
-  // reference must document their fields in full (attach/send/subscribe/
-  // watch are the entry points the example drives).
-  for (const marker of [
-    '`AttachOptions` fields',
-    '`SendOptions` fields',
-    '`SubscriberOptions` fields',
-    '`WatchOptions` fields',
-  ]) {
-    assert.ok(reference.includes(marker), `README "### API reference" should keep a "${marker}" table`);
-  }
-});
+function optionFields(name, file) {
+  const path = join(repoRoot, 'src', file);
+  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
+  const declaration = source.statements.find((node) => ts.isInterfaceDeclaration(node) && node.name.text === name);
+  assert.ok(declaration, `Expected interface ${name} in src/${file}`);
+  return declaration.members.map((member) => member.name.getText(source));
+}
+
+for (const [name, file] of Object.entries({
+  AttachOptions: 'attach.ts',
+  SendOptions: 'send.ts',
+  SubscriberOptions: 'subscriber.ts',
+  WatchOptions: 'watch.ts',
+  PruneOptions: 'retention.ts',
+})) {
+  test(`the README API reference documents every ${name} field in its table`, sourceText, () => {
+    const reference = apiReferenceSection(readme);
+    const marker = `\`${name}\` fields:`;
+    const start = reference.indexOf(marker);
+    assert.ok(start !== -1, `README "### API reference" should keep a "${marker}" table`);
+
+    // Only the first column of this table counts, even if a field also
+    // appears in another row's description or another option table.
+    const [table] = reference.slice(start + marker.length).trimStart().split(/\r?\n\r?\n/);
+    const documented = new Set(Array.from(table.matchAll(/^\| `([^`]+)` \|/gm), (row) => row[1]));
+    const missing = optionFields(name, file).filter((field) => !documented.has(field));
+    assert.deepEqual(missing, [], `README ${name} table is missing fields: ${missing.join(', ')}`);
+  });
+}
