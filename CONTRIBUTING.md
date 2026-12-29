@@ -2,6 +2,8 @@
 
 Thanks for helping improve pluk. This project follows the same lightweight contribution expectations as other hivecommons tools.
 
+If you are an AI coding agent working in this repository, also read [AGENTS.md](AGENTS.md) — where the two differ for agents, that file wins.
+
 See [ROADMAP.md](ROADMAP.md) for what has shipped, what is planned next and what is out of scope for now.
 
 ## Finding something to work on
