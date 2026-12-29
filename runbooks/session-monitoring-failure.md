@@ -29,7 +29,7 @@ signals pluk already emits. A breach means open this runbook.
 | Schema compatibility | `unknownVersionLines` (subscribe `--diagnostics`) | 0 over any period once a bump's overlap window has closed; a sustained rise means the subscriber is older than the watcher writing the log, so those events — and any rationguard rebuttals they would trigger — are lost while every other objective stays green (`linesRead` advances, the log never goes silent, `bytesBehindTail` is 0, `malformedLines` stays flat because a newer-version line is counted before envelope validation). `--stall-after` treats a count that keeps rising, with no well-formed event this pluk can read in between, for the whole stall window as a breach and exits 1 naming the version skew; a mixed log — readable events still arriving between the skips — restarts the window, so the overlap window's promise that a newer emitter does not stop delivery of the readable lines holds (README, "Schema version bumps") |
 | Output survival guards | `outputErrors` in `stats/watch.json` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period; `pluk subscribe --exit-on-gap` exits 1 the moment it rises, so a supervisor can restart the consumer, with `--from-beginning` to replay the lost lines |
-| Delivery timeliness | `bytesBehindTail` (subscribe `--diagnostics` and `stats/subscribe-<session>.json`, falling back to the shared `stats/subscribe.json`) | 0 whenever sampled once the publisher goes quiet. Sustained above 0 — or growing — while `logs/<session>.jsonl` grows means the subscriber is alive but draining slower than the writer, so events (and the rationguard rebuttals they trigger) are delivered arbitrarily late while every other objective stays green; consume faster or reduce log volume. A lag that grows past the kept rotation tail (`PLUK_LOG_KEEP_LINES`) turns into delivery loss: `rotationGaps` rises. `null` is no reading, not zero lag: the tail has not started or the log cannot be stat'd |
+| Delivery timeliness | `bytesBehindTail` (subscribe `--diagnostics` and `stats/subscribe-<session>.json`, falling back to the shared `stats/subscribe.json`) | 0 whenever sampled once the publisher goes quiet. Sustained above 0 — or growing — while `logs/<session>.jsonl` grows means the subscriber is alive but draining slower than the writer, so events (and the rationguard rebuttals they trigger) are delivered arbitrarily late while every other objective stays green; consume faster or reduce log volume. `pluk subscribe --exit-on-lag=<bytes>` exits 1 when the lag stays above `<bytes>` for the `--stall-after` window (30 s by default), so a supervisor can restart or re-scale the consumer before the lag becomes loss. A lag that grows past the kept rotation tail (`PLUK_LOG_KEEP_LINES`) turns into delivery loss: `rotationGaps` rises. `null` is no reading, not zero lag: the tail has not started or the log cannot be stat'd |
 | Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
 | Log writability | `logRotationFailures` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` — or their per-session twins — once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died. While the run dir itself is refused by the guard the file can never appear and the counter is unreachable from it — stderr/`--diagnostics` is then the only source (see Triage step 5) |
@@ -113,9 +113,12 @@ dir is alive (see the Publisher attribution row above for that bound). Delivery
 completeness is the one objective it cannot see (a rotation gap delivers new
 bytes, so the log is not silent): run the subscriber with
 `pluk subscribe <session> --exit-on-gap` to exit 1 the moment `rotationGaps`
-rises. Delivery timeliness is not enforced either — a subscriber that is
-alive but behind keeps delivering bytes, so the log is never silent: watch
-`bytesBehindTail` in the snapshot or `--diagnostics` output instead.
+rises. Delivery timeliness is the other one: a subscriber that is alive but
+behind keeps delivering bytes, so the log is never silent. Run
+`pluk subscribe <session> --exit-on-lag=<bytes>` to exit 1 when
+`bytesBehindTail` stays above `<bytes>` for the `--stall-after` window (30 s by
+default); without it, watch `bytesBehindTail` in the snapshot or
+`--diagnostics` output instead.
 
 ## Triage
 

@@ -122,7 +122,21 @@ export interface SubscriberOptions {
    * default.
    */
   exitOnRotationGap?: boolean;
+  /**
+   * Report an error and stop the tail when `bytesBehindTail` stays above this
+   * many bytes for {@link exitOnLagSustainMs} without dropping back to it:
+   * the subscriber is alive but draining slower than the writer, so events
+   * are delivered ever later until the lag passes the kept rotation tail and
+   * becomes loss. A null reading (tail not started, log not stat-able) never
+   * counts. Off by default.
+   */
+  exitOnLagBytes?: number;
+  /** How long the lag must stay above {@link exitOnLagBytes} to breach; defaults to 30 s. */
+  exitOnLagSustainMs?: number;
 }
+
+/** Default window the lag must stay above `--exit-on-lag` before it breaches. */
+export const LAG_SUSTAIN_MS = 30_000;
 
 export class Subscriber extends EventEmitter {
   private session: string;
@@ -134,6 +148,10 @@ export class Subscriber extends EventEmitter {
   private fileWaitTimeoutMs: number;
   private stallAfterMs: number | undefined;
   private exitOnRotationGap: boolean;
+  private exitOnLagBytes: number | undefined;
+  private exitOnLagSustainMs: number;
+  /** When the lag first rose above the threshold in the current unbroken run; undefined while at or below it. */
+  private lagSince: number | undefined;
   private counters: Omit<SubscriberStats, 'bytesBehindTail'> = { linesRead: 0, malformedLines: 0, unknownVersionLines: 0, eventsFiltered: 0, eventsEmitted: 0, logRotations: 0, rotationGaps: 0 };
   /**
    * The tail's current byte offset into the log, null until the tail
@@ -239,6 +257,25 @@ export class Subscriber extends EventEmitter {
     this.fileWaitTimeoutMs = opts.fileWaitTimeoutMs ?? FILE_WAIT_TIMEOUT_MS;
     this.stallAfterMs = opts.stallAfterMs;
     this.exitOnRotationGap = opts.exitOnRotationGap ?? false;
+    this.exitOnLagBytes = opts.exitOnLagBytes;
+    this.exitOnLagSustainMs = opts.exitOnLagSustainMs ?? LAG_SUSTAIN_MS;
+  }
+
+  /**
+   * Returns a breach message once the delivery lag has stayed above the
+   * `exitOnLagBytes` threshold for the sustain window, else null. Any reading
+   * at or below the threshold, or no reading, restarts the window.
+   */
+  private lagBreach(now: number): string | null {
+    if (this.exitOnLagBytes === undefined) return null;
+    const lag = this.sampleBytesBehindTail();
+    if (lag === null || lag <= this.exitOnLagBytes) {
+      this.lagSince = undefined;
+      return null;
+    }
+    this.lagSince ??= now;
+    if (now - this.lagSince < this.exitOnLagSustainMs) return null;
+    return `Subscriber for ${this.session} is ${lag} bytes behind the log tail (above --exit-on-lag=${this.exitOnLagBytes}) for ${Math.round((now - this.lagSince) / 1000)}s — events are delivered late and lines are lost once the lag passes the kept rotation tail; consume faster or restart the consumer`;
   }
 
   private log(msg: string): void {
@@ -321,6 +358,14 @@ export class Subscriber extends EventEmitter {
         // error-exit path.
         if (this.stallAfterMs !== undefined && this.versionSkewFor(this.stallAfterMs)) {
           this.reportError(new Error(`No well-formed pluk events for ${Math.round((Date.now() - this.unknownFirstAt) / 1000)}s while newer-schema lines kept arriving for ${this.session} (${this.counters.unknownVersionLines} lines skipped with schema version v=${this.skippedVersion}, this pluk reads v=${EVENT_VERSION} — rising unknownVersionLines: the subscriber is older than the watcher writing the log; upgrade pluk to read them)`));
+          return;
+        }
+        // A lagging subscriber reads bytes on every poll, so neither the
+        // silence stall nor the rotation-gap exit sees it until lines are
+        // already lost; breach the sustained lag before that conversion.
+        const lagMessage = this.lagBreach(Date.now());
+        if (lagMessage !== null) {
+          this.reportError(new Error(lagMessage));
           return;
         }
         // Rotation rewrites the file in place, so a kept tail larger than our
