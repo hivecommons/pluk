@@ -8,6 +8,14 @@
 // prefix (the counts in the title move with every run, so an exact-title
 // search would open a duplicate issue per new count), and stay green: an idle
 // train is a maintainer process condition, not an infrastructure fault.
+//
+// The notify/close-alert pair (#786) guards the detector itself: the scheduled
+// run is triggered by the Actions bot, so GitHub's failure emails have no
+// recipient, and the runbooks index's symptom for this workflow is the
+// "Release train idle:" issue it opens — a red run left no durable signal at
+// all. A failed scheduled run must search-then-create (or comment on) a
+// "Release train check failed" issue and any successful run must close it
+// (#677 convention), on a title that cannot collide with the idle tracker.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -151,4 +159,79 @@ test('a healthy run closes the open idle tracker and does nothing when none is o
       assert.equal(result.stdout, '');
     }
   }
+});
+
+// #786: the detector's own failure must leave a durable signal. The notify
+// job must exist, fire on failure or cancellation of the scheduled run only
+// (a manual dispatch has a human behind it), carry the issues: write
+// permission, and search-then-create or comment like every other alert in
+// the repo.
+test('a failed scheduled run opens or updates an issue so maintainers are notified', () => {
+  assert.match(workflow, /notify:\n\s+name: Alert maintainers on failure\n\s+runs-on: ubuntu-latest\n\s+timeout-minutes: 5\n\s+needs: check\n\s+if: \(cancelled\(\) \|\| failure\(\)\) && github\.event_name == 'schedule'\n\s+permissions:\n\s+issues: write/);
+  const notify = step(workflow, 'Open or update the failure issue');
+  const env = {
+    ...process.env,
+    GITHUB_REPOSITORY: 'hivecommons/pluk', GITHUB_RUN_ID: '7',
+    GITHUB_WORKFLOW: 'Release train check', GITHUB_REF_NAME: 'main',
+    GITHUB_SERVER_URL: 'https://github.com',
+  };
+  for (const [existing, verb] of [['', 'create'], ['42', 'comment']]) {
+    const result = spawnSync('bash', ['-e', '-c', `
+      gh() { if [ "$2" = list ]; then printf 'gh %s\\n' "$*" >&2; echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }
+      ${notify}
+    `], { env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`^gh issue ${verb} `));
+    assert.match(result.stdout, /hivecommons\/pluk/);
+    assert.match(result.stdout, /actions\/runs\/7/);
+    // The alert body points the maintainer at the runbook for the detector.
+    assert.match(result.stdout, /release-train-check-failure\.md/);
+    assert.match(result.stdout, /Release train idle:/);
+  }
+});
+
+// The recovery half of the notify job (#677): a green run — the next Monday
+// schedule or a manual dispatch — must close the open failure issue so an
+// open issue never means a recovered outage.
+test('a successful run closes the open failure issue and does nothing when none is open', () => {
+  assert.match(workflow, /close-alert:\n\s+name: Close the failure issue on recovery\n\s+runs-on: ubuntu-latest\n\s+timeout-minutes: 5\n\s+needs: check\n\s+if: success\(\)\n\s+permissions:\n\s+issues: write/);
+  const close = step(workflow, 'Close the recovered failure issue');
+  const env = {
+    ...process.env,
+    GITHUB_REPOSITORY: 'hivecommons/pluk', GITHUB_RUN_ID: '7',
+    GITHUB_WORKFLOW: 'Release train check', GITHUB_REF_NAME: 'main',
+    GITHUB_SERVER_URL: 'https://github.com',
+  };
+  for (const existing of ['42', '']) {
+    const result = spawnSync('bash', ['-e', '-c', `
+      gh() { if [ "$2" = list ]; then printf 'gh %s\\n' "$*" >&2; echo "${existing}"; else printf 'gh %s\\n' "$*"; fi; }
+      ${close}
+    `], { env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /gh issue list --repo hivecommons\/pluk --state open --search "Release train check failed" in:title/);
+    if (existing) {
+      assert.match(result.stdout, /^gh issue close 42 --repo hivecommons\/pluk --comment Recovered: Release train check succeeded on main/);
+      assert.match(result.stdout, /actions\/runs\/7/);
+    } else {
+      assert.equal(result.stdout, '');
+    }
+  }
+});
+
+// The failure alert and the idle tracker are separate issues maintained by
+// the same workflow: GitHub's "in:title" search is a substring match, so
+// either title containing the other's search phrase would make each alert
+// comment on (or close) the other's tracker.
+test('the failure issue searches a title distinct from the idle tracker', () => {
+  const notify = step(workflow, 'Open or update the failure issue');
+  const close = step(workflow, 'Close the recovered failure issue');
+  for (const script of [notify, close]) {
+    const failure = script.match(/title="([^"]+)"/)[1];
+    assert.equal(failure, 'Release train check failed');
+    assert.match(script, /--search "\\"\$title\\" in:title/);
+  }
+  const idle = alert.match(/--search "\\"(.+?)\\" in:title/)[1];
+  assert.equal(idle, 'Release train idle:');
+  assert.ok(!'Release train check failed'.includes(idle), 'the failure search would match idle-tracker titles');
+  assert.ok(!idle.includes('Release train check failed'), 'the idle search would match the failure-issue title');
 });

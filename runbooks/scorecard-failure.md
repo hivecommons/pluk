@@ -11,8 +11,10 @@ badge; the code-scanning tab is the only place results appear.
 The scheduled run is triggered by the Actions bot, so GitHub's failure emails
 have no recipient. A failed or cancelled scheduled run therefore opens an issue
 titled `OpenSSF Scorecard run failed` (commenting on the open one instead of
-duplicating it, per the publish/fossa convention); any successful run closes
-the open alert again, so an open issue means the weekly scan is currently down.
+duplicating it, per the publish/fossa convention, and opening it with
+`lifecycle/frozen` so the stale bot leaves a still-live alert alone, #688); any
+successful run closes the open alert again, so an open issue means the weekly
+scan is currently down.
 Push-to-main and dispatched runs do not open the issue — their failures already
 email the human who triggered them.
 
