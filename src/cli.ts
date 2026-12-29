@@ -45,8 +45,8 @@ ${paintStdout(ANSI_CYAN, 'Exit codes:')}
   0  success — also watch/subscribe stopped by SIGINT or SIGTERM, and a
      subscribe whose stdout reader closed the pipe (EPIPE)
   1  runtime failure, or a bad invocation the flag parser cannot see:
-     unknown command, missing <session> (attach/subscribe/send) or --text
-     (send), unreadable logs/ (sessions), failed tmux send (send), sustained
+     unknown command, missing <session> (attach/subscribe/send/open) or
+     --text (send), unreadable logs/ (sessions), failed tmux send (send), sustained
      capture-pane failure (watch --capture), --stall-after breach or
      --exit-on-gap rotation gap or sustained --exit-on-lag (subscribe), a classify-objective breach
      (watch --stall-after, session-less), files that could not be pruned (clean)
