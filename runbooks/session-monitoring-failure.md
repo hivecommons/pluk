@@ -201,7 +201,9 @@ default); without it, watch `bytesBehindTail` in the snapshot or
    pattern fits this CLI (`pluk patterns --cli=<cli>`) — the classification
    coverage objective breach (see Objectives); in stream mode `--stall-after`
    exits 1 for it. In capture mode both counters rise on a static pane, so check
-   the pane itself.
+   the pane itself. If `--cli` and the pattern set are the ones you intended, the
+   set itself is out of date: see
+   [Bundled pattern set drifted](#bundled-pattern-set-drifted).
    `patternsSource` other than the set you configured (`bundled` or `builtin`
    after a mistyped `--patterns-dir`) or `detectorsDisabled` above 0 (an invalid
    regex in `<cli>.patterns`) means the watcher is classifying with a degraded
@@ -293,6 +295,7 @@ default); without it, watch `bytesBehindTail` in the snapshot or
 | --- | --- | --- |
 | No events, log not growing | Pipe-pane not active | `tmux list-panes -t "=<session>:" -F '#{pane_pipe}'` should print `1`; re-run `pluk attach <session>`. `pluk subscribe <session> --stall-after=<secs>` exits 1 for this once the silence reaches the stall window (the pipe-installed objective) |
 | Events never match | Wrong `--cli` classifier | Re-attach or re-run `pluk watch` with the right `--cli` (or `--patterns-dir`) |
+| Events stopped matching, or a state is misreported, with the right `--cli`, the expected `patternsSource` and `detectorsDisabled` 0 — often right after the agent CLI was upgraded | The bundled pattern set drifted: the CLI changed its output format | See [Bundled pattern set drifted](#bundled-pattern-set-drifted) |
 | TUI agent shows no state changes | Pipe-pane stream has no line feeds | Use `pluk watch --capture` to classify whole frames |
 | Subscriber sees nothing, log grows | Different `--run-dir` / `PLUK_RUN_DIR` | Align the run directory on both sides |
 | Only old events replay, or none | Subscribing from the end of the log | Add `--from-beginning` |
@@ -301,6 +304,54 @@ default); without it, watch `bytesBehindTail` in the snapshot or
 | `Refusing to use ...` | Run-dir ownership or symlink check | See [run-dir-refused.md](run-dir-refused.md) |
 | No `stats/watch.json`, `pluk sessions` says stale, events still flow | Session label failed pluk's safe-name check, so the watcher skipped rotation and stats publication (it warned on stderr at startup) | Rename the session to letters/numbers/`_`/`-` and re-wire the pipe-pane |
 | No `stats/watch.json`, `pluk sessions` says stale, events still flow, and the run dir is foreign-owned, symlinked, or a non-directory | Run dir refused by the ownership/symlink guard; every stats write fails inside the watcher (it warned on stderr at startup) | Check `ls -ldn <run-dir>` against `id -u` and fix per [run-dir-refused.md](run-dir-refused.md) |
+
+## Bundled pattern set drifted
+
+The bundled sets in `patterns/` are written against the output of particular
+CLI versions, so a CLI upgrade can change the text they match. Restarting the
+watcher does not help: it loads the same patterns.
+
+1. Rule out misconfiguration first. The watcher's `--cli` names the CLI that is
+   really running, `patternsSource` in its snapshot is the set you configured,
+   and `detectorsDisabled` is 0 (Triage step 5). If any of these is wrong, fix
+   that instead.
+2. Capture the screen that should have matched, once per affected state (idle,
+   working, error, ...), and note the CLI's version:
+   ```sh
+   tmux capture-pane -p -t "=<session>:" > <state>.txt
+   ```
+   Remove tokens and private data before sharing or committing a capture.
+3. Replay the capture through the current set. No pane is needed, and
+   `patternMatches` on the final stderr line shows which detectors matched:
+   ```sh
+   pluk watch --cli=<cli> --diagnostics < <state>.txt
+   ```
+   If the detector for that state reads 0, the set has drifted. If it matches
+   here but not live, the problem is the input: see the "TUI agent shows no
+   state changes" row above.
+4. Report it with the
+   [pattern request form](https://github.com/hivecommons/pluk/issues/new?template=pattern_request.yml)
+   ("Existing pattern set misclassifies output"), including the CLI version and
+   the captured lines. pluk has no scheduled check for drift, so these reports
+   are how maintainers learn of it.
+5. Restore monitoring without waiting for a release. Copy the bundled
+   `<cli>.patterns` into a directory of your own, correct the regex, and replay
+   the capture with `--patterns-dir=<dir>` until the expected event comes out.
+   `pluk attach` has no `--patterns-dir`, so re-wire the pipe by hand; this
+   replaces the current watcher and leaves the agent running (use absolute
+   paths, and add `--include-raw` if you need `raw_output` events):
+   ```sh
+   tmux pipe-pane -t "=<session>:" "PLUK_RUN_DIR='<run-dir>' pluk watch <session> --cli=<cli> --patterns-dir='<dir>' >> '<run-dir>/logs/<session>.jsonl'"
+   ```
+   The snapshot should now read `patternsSource` `patterns-dir`. Re-attaching
+   returns the session to the bundled set.
+6. Fix the bundled set by following
+   [Fixing an existing pattern set](../CONTRIBUTING.md#fixing-an-existing-pattern-set):
+   update `patterns/<cli>.patterns` and its inline copy in `src/patterns.ts`,
+   and refresh the captures in `test/fixtures/<cli>/` that the tests read.
+7. Once a release carries the fix, upgrade pluk, drop your `--patterns-dir`
+   copy and re-attach. A tool that bundles pluk, such as rationguard, gets the
+   fix only when it releases with the newer pluk.
 
 ## Recovery
 

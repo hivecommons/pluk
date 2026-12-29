@@ -103,7 +103,7 @@ Pattern sets are the easiest way to start contributing to pluk. To report a misc
 
 1. Copy `patterns/<cli>.patterns` into a scratch directory and change it there. Pipe real terminal output through `pluk watch <session> --cli=<cli> --patterns-dir=<dir>` until it produces the events you expect — from a checkout, run it as `node dist/cli.js watch …` so it exercises your local build, not the globally installed release (see [Running the locally built CLI](#running-the-locally-built-cli)). See [Pattern File Format](README.md#pattern-file-format) for the keys.
 2. Copy the change into `patterns/<cli>.patterns` **and** into that CLI's inline constant in `src/patterns.ts`. Both must stay identical. The test "inline builtin patterns match the bundled pattern files field-for-field" in `test/patterns.test.js` fails if they differ.
-3. Add a test in `test/patterns-semantics.test.js` that feeds the real terminal lines to the classifier and asserts which event comes out. While iterating, `npm run build && node --test test/patterns-semantics.test.js` runs just that file instead of the whole suite (see [Local development](#local-development)).
+3. Add a test in `test/patterns-semantics.test.js` that feeds the real terminal lines to the classifier and asserts which event comes out. When the CLI changed its output, save the new captures (with tokens and private data removed) under `test/fixtures/<cli>/` and record the CLI version they came from in the pattern file's header comment, as `bob` does. While iterating, `npm run build && node --test test/patterns-semantics.test.js` runs just that file instead of the whole suite (see [Local development](#local-development)).
 
 ### Adding a new CLI
 

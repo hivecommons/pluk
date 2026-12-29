@@ -30,8 +30,13 @@ Logs use JSONL: one JSON record per line.
 
 ## Near term
 
-1. **Broader CLI coverage:** add and test pattern packs for additional active
-   agent CLIs as they become adoption-relevant.
+1. **CLI coverage, breadth and depth:** add and test pattern packs for
+   additional active agent CLIs as they become adoption-relevant, and keep the
+   existing packs correct as those CLIs change their output. Refreshes are
+   report-driven: the classification-coverage objective detects drift, and the
+   [drift runbook](runbooks/session-monitoring-failure.md#bundled-pattern-set-drifted)
+   covers reporting and fixing it. A scheduled freshness check is deferred until
+   another drift incident shows that reports arrive too late.
 2. **Operational hardening:** continue replacing tmux/terminal edge cases with
    explicit diagnostics, non-zero exits for operator errors, and isolated tests
    that do not depend on a real agent or external service.
