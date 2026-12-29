@@ -23,7 +23,7 @@ ${paintStdout(ANSI_CYAN, 'Usage:')}
   pluk open <session> [--run-dir=<path>]
   pluk sessions [--run-dir=<path>] [--json] [--active]
   pluk subscribe <session> [--run-dir=<path>] [--filter=type1,type2] [--from-beginning] [--verbose] [--diagnostics[=secs]] [--stall-after=<secs>] [--exit-on-gap]
-  pluk watch <session> [--cli=claude] [--filter=type1,type2] [--include-raw] [--capture[=ms]] [--diagnostics[=secs]] [--patterns-dir=<dir>] [--pane=<pane>] [--run-dir=<path>]
+  pluk watch <session> [--cli=claude] [--filter=type1,type2] [--include-raw] [--capture[=ms]] [--diagnostics[=secs]] [--patterns-dir=<dir>] [--pane=<pane>] [--run-dir=<path>] [--stall-after=<secs>]
   pluk send <session> [--session=<session>] --text="<text>" [--enter] [--literal] [--run-dir=<path>]
   pluk clean [--older-than=<days>] [--dry-run] [--run-dir=<path>] [--json]
   pluk patterns [--cli=claude] [--patterns-dir=<dir>]
@@ -48,7 +48,8 @@ ${paintStdout(ANSI_CYAN, 'Exit codes:')}
      unknown command, missing <session> (attach/subscribe/send) or --text
      (send), unreadable logs/ (sessions), failed tmux send (send), sustained
      capture-pane failure (watch --capture), --stall-after breach or
-     --exit-on-gap rotation gap (subscribe), files that could not be pruned (clean)
+     --exit-on-gap rotation gap (subscribe), a classify-objective breach
+     (watch --stall-after, session-less), files that could not be pruned (clean)
   2  usage error in the flags themselves: unknown or wrong-subcommand flag,
      missing, empty or invalid flag value, an invalid --backend or
      PLUK_SESSION_BACKEND value, or clean without a retention age
