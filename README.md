@@ -14,9 +14,16 @@ what to do. Events are stored as **JSONL**: one JSON record per line.
 
 Requirements:
 
+- Linux or macOS, the platforms CI tests. Native Windows is not supported:
+  pluk drives sessions through tmux or a Unix-domain control socket. Under
+  WSL, pluk runs as a Linux program, but CI does not test WSL.
+  `npm install` does not check the operating system, so it also succeeds on
+  Windows.
 - Node.js 22 or newer
 - tmux, a tool that keeps terminal sessions running (`attach`, `send` and
   `watch --capture` drive those sessions)
+- `pgrep`, for `attach --rationguard` and the `RATIONGUARD` column of
+  `pluk sessions` (included with macOS; on Linux, part of `procps`)
 - For `--backend=libghostty` only: `crux-session` from
   [Crux](https://github.com/hivecommons/crux) on `PATH`; see
   [Sessions without tmux](#sessions-without-tmux)
