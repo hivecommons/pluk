@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
 
+import { envPositiveInt } from './env.js';
+
 /**
  * Shared seam for every synchronous `tmux` invocation in pluk.
  *
@@ -17,7 +19,14 @@ import { execFileSync } from 'node:child_process';
 // call could freeze it between side effects, leaving a session that exists
 // but has no capture and no CLI. Only the interactive `attach` command is
 // deliberately left unbounded.
-const TMUX_QUERY_TIMEOUT_MS = 5000;
+//
+// `PLUK_TMUX_QUERY_TIMEOUT_MS` (positive integer milliseconds) overrides the
+// 5 s default, so a test — or an operator against a known-slow server — can
+// shorten the wait without changing the code. Read per call, not once at
+// start-up, so an in-process caller can change it between commands.
+export function tmuxQueryTimeoutMs(): number {
+  return envPositiveInt('PLUK_TMUX_QUERY_TIMEOUT_MS', 5000);
+}
 
 /**
  * tmux resolves a bare `-t name` by prefix and fnmatch, and reads `a.b` as
@@ -35,7 +44,7 @@ export function exactTarget(session: string): string {
  * timeout is rethrown. Every other failure (no server, no such session)
  * still answers false.
  */
-export function tmuxHasSession(session: string, timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): boolean {
+export function tmuxHasSession(session: string, timeoutMs: number = tmuxQueryTimeoutMs()): boolean {
   try {
     execFileSync('tmux', ['has-session', '-t', exactTarget(session)], { stdio: 'ignore', timeout: timeoutMs });
     return true;
@@ -51,14 +60,14 @@ export function tmuxHasSession(session: string, timeoutMs: number = TMUX_QUERY_T
  * exist, and tmux silently starts the session somewhere else. `#(...)` would
  * even run as a shell command. No strftime here, so `%` needs no escaping.
  */
-export function tmuxNewSession(session: string, workDir: string, timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): void {
+export function tmuxNewSession(session: string, workDir: string, timeoutMs: number = tmuxQueryTimeoutMs()): void {
   // Same hash escaping as assertPipePaneCommandFits.
   const literalDir = workDir.replace(/#\[|#/g, token => (token === '#[' ? '#{l:#[}' : '##'));
   execFileSync('tmux', ['new-session', '-d', '-s', session, '-c', literalDir], { stdio: 'inherit', timeout: timeoutMs });
 }
 
 /** Runs an arbitrary `send-keys`-style argv with output passed through to the parent. */
-export function tmuxRunInherited(args: string[], timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): void {
+export function tmuxRunInherited(args: string[], timeoutMs: number = tmuxQueryTimeoutMs()): void {
   execFileSync('tmux', args, { stdio: 'inherit', timeout: timeoutMs });
 }
 
@@ -108,7 +117,7 @@ export function assertPipePaneCommandFits(pipeCmd: string): string {
   return literalCmd;
 }
 
-export function tmuxPipePane(session: string, pipeCmd: string, timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): void {
+export function tmuxPipePane(session: string, pipeCmd: string, timeoutMs: number = tmuxQueryTimeoutMs()): void {
   const literalCmd = assertPipePaneCommandFits(pipeCmd);
   execFileSync('tmux', ['pipe-pane', '-t', exactTarget(session), literalCmd], { stdio: 'inherit', timeout: timeoutMs });
 }
@@ -119,7 +128,7 @@ export function tmuxAttach(session: string): void {
 }
 
 /** Runs a `send-keys`-style argv with stdio captured (not shown to the user). */
-export function tmuxSendKeys(args: string[], timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): void {
+export function tmuxSendKeys(args: string[], timeoutMs: number = tmuxQueryTimeoutMs()): void {
   execFileSync('tmux', args, { stdio: 'pipe', timeout: timeoutMs });
 }
 
@@ -127,7 +136,7 @@ export function tmuxListSessionNames(): string[] {
   const output = execFileSync('tmux', ['list-sessions', '-F', '#{session_name}'], {
     encoding: 'utf-8',
     stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: TMUX_QUERY_TIMEOUT_MS,
+    timeout: tmuxQueryTimeoutMs(),
   });
   return output
     .split('\n')
@@ -143,12 +152,12 @@ export function tmuxPanePipeActive(session: string): boolean {
   const output = execFileSync('tmux', ['list-panes', '-t', exactTarget(session), '-F', '#{pane_pipe}'], {
     encoding: 'utf-8',
     stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: TMUX_QUERY_TIMEOUT_MS,
+    timeout: tmuxQueryTimeoutMs(),
   });
   return output.split('\n').some(line => line.trim() === '1');
 }
 
-export function tmuxCapturePane(target: string, timeoutMs: number = TMUX_QUERY_TIMEOUT_MS): string {
+export function tmuxCapturePane(target: string, timeoutMs: number = tmuxQueryTimeoutMs()): string {
   return execFileSync('tmux', ['capture-pane', '-p', '-t', target], {
     encoding: 'utf-8',
     stdio: ['ignore', 'pipe', 'ignore'],

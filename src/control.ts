@@ -3,6 +3,7 @@ import { lstatSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callSocket, type ControlReply, type ControlRequest } from './control-protocol.js';
+import { envPositiveInt } from './env.js';
 import { isSafeSessionName, resolveRunDir } from './run-dir.js';
 
 /**
@@ -12,7 +13,13 @@ import { isSafeSessionName, resolveRunDir } from './run-dir.js';
  * with a live control socket always wins over a tmux session of that name.
  */
 
-const CONTROL_TIMEOUT_MS = 5000;
+// The helper process below may ask several hosts at once and is stopped after
+// this bound, its own start-up included; each request inside it carries the
+// shorter per-socket bound from control-protocol.ts. `PLUK_CONTROL_TIMEOUT_MS`
+// (positive integer milliseconds) overrides the 5 s default.
+export function controlTimeoutMs(): number {
+  return envPositiveInt('PLUK_CONTROL_TIMEOUT_MS', 5000);
+}
 /** A capture with scrollback or a long typed text exceeds execFileSync's 1 MiB default. */
 const CONTROL_MAX_BUFFER = 64 * 1024 * 1024;
 
@@ -46,7 +53,7 @@ function controlCalls(calls: Array<{ path: string; request: ControlRequest }>): 
     input: JSON.stringify(calls),
     encoding: 'utf-8',
     stdio: ['pipe', 'pipe', 'ignore'],
-    timeout: CONTROL_TIMEOUT_MS,
+    timeout: controlTimeoutMs(),
     maxBuffer: CONTROL_MAX_BUFFER,
   });
   return JSON.parse(out) as ControlReply[];

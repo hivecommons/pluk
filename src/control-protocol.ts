@@ -1,6 +1,8 @@
 import { connect, type Socket } from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 
+import { envPositiveInt } from './env.js';
+
 /** One request to a session's control socket (crux docs/session-control.md). */
 export interface ControlRequest {
   op: 'info' | 'type' | 'keys' | 'capture' | 'pipe' | 'attach' | 'resize';
@@ -24,20 +26,23 @@ export interface ControlReply {
   text?: string;
 }
 
-/** Shorter than control.ts's bound on the child process, so one wedged host cannot fail a whole batch. */
-const CALL_TIMEOUT_MS = 4000;
-
 /**
  * Same wedged-host bound as callSocket, but for the attach handshake only: a
  * host that accepts the socket and never answers the `{op: 'attach'}` request
  * must fail `pluk open` within seconds, exactly like every other control-socket
  * request. It is cleared once the reply header arrives, so the interactive
  * session that follows stays unbounded by design.
+ *
+ * Shorter than control.ts's bound on the child process, so one wedged host
+ * cannot fail a whole batch. `PLUK_CONTROL_CALL_TIMEOUT_MS` (positive integer
+ * milliseconds) overrides the 4 s default; read per call, not once at start-up.
  */
-const ATTACH_HANDSHAKE_TIMEOUT_MS = 4000;
+export function controlCallTimeoutMs(): number {
+  return envPositiveInt('PLUK_CONTROL_CALL_TIMEOUT_MS', 4000);
+}
 
 /** Sends one request and resolves its reply line. Rejects when the socket fails, closes early or stays silent. */
-export function callSocket(path: string, request: ControlRequest, timeoutMs: number = CALL_TIMEOUT_MS): Promise<ControlReply> {
+export function callSocket(path: string, request: ControlRequest, timeoutMs: number = controlCallTimeoutMs()): Promise<ControlReply> {
   return new Promise((resolve, reject) => {
     const socket = connect(path);
     let data = '';
@@ -95,7 +100,7 @@ export function attachTerminal(
   path: string,
   input: NodeJS.ReadStream = process.stdin,
   output: NodeJS.WriteStream = process.stdout,
-  handshakeTimeoutMs: number = ATTACH_HANDSHAKE_TIMEOUT_MS,
+  handshakeTimeoutMs: number = controlCallTimeoutMs(),
 ): Promise<string> {
   if (!input.isTTY || !output.isTTY) {
     return Promise.reject(new Error('cannot attach: not a terminal'));

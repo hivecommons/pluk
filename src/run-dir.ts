@@ -14,6 +14,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { envPositiveInt } from './env.js';
+
 const PRIVATE_DIR_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
 
@@ -130,13 +132,6 @@ export function ensurePrivateLogFile(file: string): void {
  */
 export function isRefusalError(err: unknown): boolean {
   return err instanceof Error && err.message.startsWith('Refusing to use ');
-}
-
-function envPositiveInt(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (!raw) return fallback;
-  const parsed = Number(raw);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 /** `PLUK_LOG_MAX_BYTES` overrides {@link DEFAULT_LOG_MAX_BYTES} when set to a positive integer. */

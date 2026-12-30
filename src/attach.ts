@@ -6,6 +6,7 @@ import { log as diagnosticLog } from './diagnostics.js';
 import { readLocalStatsUpdatedAt } from './local-stats.js';
 import { assertPipePaneCommandFits, exactTarget, tmuxAttach, tmuxHasSession, tmuxNewSession, tmuxPanePipeActive, tmuxPipePane, tmuxRunInherited } from './tmux.js';
 import { controlAttach, controlBackend, controlCall, controlClearStaleSocket, controlHasSession, controlNewSession } from './control.js';
+import { envPositiveInt } from './env.js';
 import { runWithSendStats, sendControl } from './send.js';
 import { plukPackageSpec } from './version.js';
 
@@ -419,7 +420,11 @@ export function openInNewWindow(
 }
 
 // mutation-shard-cut: mutation.yml splits this file into two Stryker shards after this line.
-const VERIFY_TIMEOUT_MS = 3000;
+// `PLUK_VERIFY_TIMEOUT_MS` (positive integer milliseconds) overrides the 3 s
+// default window, so a test can shorten the wait without changing the code.
+export function verifyTimeoutMs(): number {
+  return envPositiveInt('PLUK_VERIFY_TIMEOUT_MS', 3000);
+}
 const VERIFY_POLL_MS = 100;
 
 // attach is fully synchronous (execFileSync); Atomics.wait is Node's only
@@ -436,7 +441,7 @@ function sleepSync(ms: number): void {
  * (#630). Returns false on timeout; never throws.
  */
 function verifyCapture(session: string, runDir: string, since: number, isPiped: () => boolean): boolean {
-  const deadline = Date.now() + VERIFY_TIMEOUT_MS;
+  const deadline = Date.now() + verifyTimeoutMs();
   for (;;) {
     let piped = false;
     try {

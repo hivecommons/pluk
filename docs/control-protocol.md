@@ -109,6 +109,10 @@ A host that answers too slowly is treated as not answering.
 | 5 s in total | Every request except the `attach` handshake and the `watch --capture` polls. pluk makes these from a helper process, which may ask several hosts at once and is stopped after 5 s, its own start-up included. |
 | 15 s | Starting a host (below). |
 
+The 4 s and 5 s bounds are the defaults: `PLUK_CONTROL_CALL_TIMEOUT_MS` and
+`PLUK_CONTROL_TIMEOUT_MS` (positive integer milliseconds) override them, and
+an unset or invalid value keeps the default.
+
 What an unanswered request does:
 
 - `send`, `open` and `attach` fail with `session control timed out`.

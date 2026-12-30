@@ -35,8 +35,9 @@ before(() => {
 
   writeFileSync(join(deadBin, 'tmux'), '#!/bin/sh\n[ "$1" = "list-sessions" ] && exit 1\nexit 0\n');
   writeFileSync(join(aliveBin, 'tmux'), '#!/bin/sh\n[ "$1" = "list-sessions" ] && { echo agent-live; exit 0; }\nexit 0\n');
-  // Longer than the CLI's 5 s TMUX_QUERY_TIMEOUT_MS: execFileSync kills the
-  // stub and raises ETIMEDOUT, the shape a wedged tmux server produces (#735).
+  // Longer than the bounded TMUX_QUERY_TIMEOUT_MS the wedged-server tests set
+  // via PLUK_TMUX_QUERY_TIMEOUT_MS: execFileSync kills the stub and raises
+  // ETIMEDOUT, the shape a wedged tmux server produces (#735).
   writeFileSync(join(hungBin, 'tmux'), '#!/bin/sh\nsleep 30\n');
   for (const f of [join(deadBin, 'tmux'), join(aliveBin, 'tmux'), join(hungBin, 'tmux')]) {
     chmodSync(f, 0o755);
@@ -95,7 +96,10 @@ test('pluk clean removes nothing and exits 1 when tmux list-sessions times out',
   const dir = makeRunDir();
   const log = writeLog(dir, 'agent-idle.jsonl', 30);
 
-  const { code, stdout, stderr } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`], { bin: hungBin });
+  // The stub outlives the shortened bound; the assertions are the same ones
+  // the 5 s production default would produce.
+  const { code, stdout, stderr } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`],
+    { bin: hungBin, env: { PLUK_TMUX_QUERY_TIMEOUT_MS: '250' } });
 
   assert.equal(code, 1);
   assert.match(stderr, /tmux list-sessions timed out, so live sessions are unknown; nothing was removed/);
@@ -261,7 +265,8 @@ test('pluk clean on a wedged tmux server removes nothing and exits 1 with a mess
   try {
     const log = writeLog(dir, 'agent-live.jsonl', 365);
     const twin = writeStats(dir, 'watch-agent-live.json', 365);
-    const { code, stdout, stderr } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`], { bin: hungBin });
+    const { code, stdout, stderr } = runCli(['clean', '--older-than=7', `--run-dir=${dir}`],
+      { bin: hungBin, env: { PLUK_TMUX_QUERY_TIMEOUT_MS: '250' } });
     assert.equal(code, 1, stdout + stderr);
     assert.match(stderr, /could not determine live sessions: tmux list-sessions timed out/);
     assert.equal(existsSync(log), true, 'a live session log must never be pruned on a failed liveness read');

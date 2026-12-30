@@ -224,9 +224,15 @@ test('one wedged host fails its own send and does not hide other sessions', asyn
   await new Promise(resolve => server.listen(join(s.runDir, 'sessions', 'wedged.sock'), resolve));
   try {
     // The server lives in this process, which spawnSync blocks: exactly a wedge.
-    const rows = Object.fromEntries(s.list().map(r => [r.session, r.monitoring]));
+    // The per-request bound is shortened via PLUK_CONTROL_CALL_TIMEOUT_MS so
+    // neither call waits out the 4 s production default (pinned in
+    // test/env-timeouts.test.js); the healthy host answers in milliseconds.
+    const wedged = { PLUK_CONTROL_CALL_TIMEOUT_MS: '250' };
+    const rows = Object.fromEntries(
+      JSON.parse(pluk(['sessions', '--json', `--run-dir=${s.runDir}`], wedged).stdout).sessions
+        .map(r => [r.session, r.monitoring]));
     assert.deepEqual(rows, { healthy: 'ok', wedged: 'dead' });
-    const r = pluk(['send', 'wedged', '--text=x', `--run-dir=${s.runDir}`]);
+    const r = pluk(['send', 'wedged', '--text=x', `--run-dir=${s.runDir}`], wedged);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /timed out/);
   } finally {

@@ -270,17 +270,21 @@ test('without an alive set the sweep queries tmux for live sessions', () => {
 
 test('a wedged tmux server fails the sweep instead of reading as no live sessions', () => {
   // Stub `tmux` on PATH that never answers: execFileSync kills it at
-  // TMUX_QUERY_TIMEOUT_MS (5 s) and raises ETIMEDOUT, which the sweep
-  // rethrows as a descriptive Error (#736). Before #735 that error was
-  // swallowed as "no session is alive", so a live but idle session's log
-  // was deleted from under its open pipe-pane.
+  // TMUX_QUERY_TIMEOUT_MS and raises ETIMEDOUT, which the sweep rethrows as
+  // a descriptive Error (#736). Before #735 that error was swallowed as "no
+  // session is alive", so a live but idle session's log was deleted from
+  // under its open pipe-pane. The bound is shortened via the environment so
+  // the test does not wait out the 5 s production default; the default value
+  // itself is pinned in test/env-timeouts.test.js.
   const bin = mkdtempSync(join(tmpdir(), 'pluk-ret-bin-'));
   const stub = join(bin, 'tmux');
   writeFileSync(stub, '#!/bin/sh\nsleep 30\n');
   chmodSync(stub, 0o755);
   const dir = makeRunDir();
   const previousPath = process.env.PATH;
+  const previousTimeout = process.env.PLUK_TMUX_QUERY_TIMEOUT_MS;
   process.env.PATH = `${bin}:${previousPath}`;
+  process.env.PLUK_TMUX_QUERY_TIMEOUT_MS = '250';
   try {
     const log = writeLog(dir, 'wedged-live.jsonl', 10);
     assert.throws(
@@ -291,6 +295,8 @@ test('a wedged tmux server fails the sweep instead of reading as no live session
     assert.equal(existsSync(log), true, 'a sweep that could not ask tmux must remove nothing');
   } finally {
     process.env.PATH = previousPath;
+    if (previousTimeout === undefined) delete process.env.PLUK_TMUX_QUERY_TIMEOUT_MS;
+    else process.env.PLUK_TMUX_QUERY_TIMEOUT_MS = previousTimeout;
     rmSync(bin, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
   }

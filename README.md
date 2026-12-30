@@ -214,12 +214,18 @@ name.
 | `PLUK_LOG_RETENTION_DAYS` | *(unset)* | Positive integer; default retention age in days for `pluk clean`, which prunes the event log and per-session stats snapshot of a session that no longer exists (in tmux or behind a control socket) once the file's mtime is at least this old. Unset or invalid keeps retention off (`pluk clean` then requires `--older-than`) |
 | `PLUK_RATIONGUARD_BIN` | *(unset)* | Rationguard command for `pluk attach --rationguard` when it is not on `PATH`; same as `--rationguard-bin` |
 | `PLUK_SESSION_BACKEND` | `tmux` | What hosts the sessions `pluk attach` creates: `tmux` or `libghostty`; same as `--backend`, and an invalid value exits 2 the same way |
+| `PLUK_CONTROL_CALL_TIMEOUT_MS` | `4000` | Positive integer milliseconds; how long a single request to a session's control-socket host may go unanswered before pluk reads the host as wedged. The same bound covers the `pluk open` attach handshake up to its reply line. Unset or invalid keeps the default |
+| `PLUK_CONTROL_TIMEOUT_MS` | `5000` | Positive integer milliseconds; total bound on the helper process that asks session hosts over their control sockets, several at a time, its own start-up included. Unset or invalid keeps the default |
 | `PLUK_CRUX_SESSION_BIN` | `crux-session` on `PATH` | The `crux-session` executable that `--backend=libghostty` starts |
+| `PLUK_TMUX_QUERY_TIMEOUT_MS` | `5000` | Positive integer milliseconds; bound on every one-shot `tmux` command (`list-sessions`, `has-session`, `new-session`, `pipe-pane`, `send-keys`, `capture-pane`), so a wedged tmux server fails with `ETIMEDOUT` instead of hanging pluk. Unset or invalid keeps the default |
+| `PLUK_VERIFY_TIMEOUT_MS` | `3000` | Positive integer milliseconds; how long `pluk attach` waits after wiring `pipe-pane` for the capture pipeline to confirm itself (the watcher's per-session stats snapshot) before warning that capture was not confirmed. Unset or invalid keeps the default |
 | `NO_COLOR` | *(unset)* | When set, `pluk --help`, `pluk sessions`, `pluk patterns` and all stderr diagnostics are written without ANSI colour codes even on a TTY (colour is already off when the stream is not a TTY) |
 
 `PLUK_LOG_MAX_BYTES`, `PLUK_LOG_KEEP_LINES` and `PLUK_LOG_FORMAT` are read by the `pluk watch` that writes the log. `tmux pipe-pane` runs that watcher under the tmux server's environment, not your shell's, so `pluk attach` forwards all three on the pipe-pane command line (alongside `PLUK_RUN_DIR`) when they are set in the shell that runs it. When wiring `pipe-pane` by hand as above, prefix them onto the command yourself, e.g. `"PLUK_RUN_DIR=$PLUK_RUN_DIR PLUK_LOG_MAX_BYTES=1000000 pluk watch ..."`.
 
 `PLUK_LOG_RETENTION_DAYS` is different: it is read by `pluk clean`, a command you (or your scheduler) run in your own shell, so `attach` never forwards it to the pipe-pane watcher.
+
+The four `..._TIMEOUT_MS` variables exist so the test suite (and an operator diagnosing a slow host) can shorten pluk's bounded waits without rebuilding; their defaults are pinned in `test/env-timeouts.test.js`. Setting one below the time a healthy tmux server or session host needs makes pluk read that host as wedged, so leave them unset unless you are diagnosing one.
 
 </details>
 

@@ -121,15 +121,18 @@ test('fresh session wires pipe-pane before send-keys so start-up output is captu
   assert.ok(pipePane < startCli, 'pipe-pane must precede the send-keys that starts the CLI');
 });
 
-// Guards the production default (5 s) end-to-end: attach's first wiring call
-// is bounded at the seam's default, so a wedged tmux server — one that accepts
+// Guards the bound end-to-end: attach's first wiring call is bounded at the
+// seam's TMUX_QUERY_TIMEOUT_MS, so a wedged tmux server — one that accepts
 // the socket but never answers — fails the attach with ETIMEDOUT instead of
-// hanging it forever and leaving a half-wired session (#576). runAttach caps
-// the child at 15 s, so a dropped bound surfaces here as a timeout kill, not
-// a green run.
+// hanging it forever and leaving a half-wired session (#576). The bound is
+// shortened via PLUK_TMUX_QUERY_TIMEOUT_MS so the test does not wait out the
+// 5 s production default (pinned in test/env-timeouts.test.js); runAttach
+// caps the child at 15 s, so a dropped bound surfaces here as a timeout
+// kill, not a green run.
 test('a wedged tmux server fails attach with ETIMEDOUT instead of hanging it', () => {
   const stubs = makeStubs({ which: ['tmux', 'pluk'], tmuxHangs: true });
-  const { code, stderr } = runAttach(['agent-w', `--run-dir=${makeRunDir()}`, '--no-open'], stubs);
+  const { code, stderr } = runAttach(['agent-w', `--run-dir=${makeRunDir()}`, '--no-open'], stubs,
+    { PLUK_TMUX_QUERY_TIMEOUT_MS: '250' });
   assert.equal(code, 1);
   assert.match(stderr, /ETIMEDOUT/);
   assert.doesNotMatch(stubs.log('tmux'), /^new-session /m, 'the wedged server must fail attach before any session is created');
