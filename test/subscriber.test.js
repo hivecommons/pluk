@@ -7,6 +7,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Subscriber, subscribe } from '../dist/subscriber.js';
 
+// Mirrors POLL_INTERVAL_MS in src/subscriber.ts (not exported). The stall
+// watchdog only checks at these 200 ms boundaries, so a false stall fires at
+// the first empty poll after the stall window; a few polls of margin is
+// enough to prove the watchdog stays quiet, no need to burn a fixed 1.5 s.
+const POLL_INTERVAL_MS = 200;
+// Mirrors FILE_WAIT_POLL_MS in src/subscriber.ts (not exported). start()'s
+// wait-for-the-log loop re-checks the fileWaitTimeoutMs deadline only after
+// one of these 1 s sleeps, so however small the deadline is, the timeout
+// error fires at ~1 s — a wait sized against POLL_INTERVAL_MS would stop
+// before that path ever runs.
+const FILE_WAIT_POLL_MS = 1000;
+
 function makeRunDir() {
   const dir = mkdtempSync(join(tmpdir(), 'pluk-sub-'));
   mkdirSync(join(dir, 'logs'), { recursive: true });
@@ -73,7 +85,10 @@ test('subscribe() does not raise unhandledRejection when the log never appears a
   process.on('unhandledRejection', onRejection);
   try {
     const sub = subscribe('never-appears', () => {}, { runDir: dir, fileWaitTimeoutMs: 50 });
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    // The wait must cover the ~1 s firing of the "Timeout waiting for" error
+    // (deadline re-checked only after a FILE_WAIT_POLL_MS sleep) or the
+    // no-listener reportError path this test exists to cover never runs.
+    await new Promise(resolve => setTimeout(resolve, 50 + FILE_WAIT_POLL_MS + POLL_INTERVAL_MS));
     sub.stop();
     assert.deepEqual(rejections, []);
   } finally {
@@ -120,12 +135,24 @@ function writeSessionSnapshot(dir, session, snap) {
 async function stallError(dir, ...rest) {
   // An explicit `undefined` must reach the Subscriber, so don't use a default parameter.
   const stallAfterMs = rest.length ? rest[0] : 50;
+  // Optional explicit wait for tests whose scenario needs the watchdog to
+  // observe a long window (many ticks, a late second burst).
+  // The default must outlast the slowest breach driven on it. The accumulating
+  // paths — a captureFailures run reaching CAPTURE_FAILURE_RISE_MIN, a pattern
+  // drift sustained for the window — only fire at the *third* watchdog check:
+  // the first check baselines the counters, the second and third each observe
+  // a rise. The snapshot rewrites that drive them are on their own ~200 ms
+  // timers, which can phase against the polls and push the firing check one
+  // poll later still, so the default covers that fourth check: the stall
+  // window plus five polls, the last one margin for the file I/O each cycle
+  // does on top of its 200 ms sleep.
+  const waitMs = rest[1] ?? (stallAfterMs ?? 50) + 5 * POLL_INTERVAL_MS;
   writeFileSync(join(dir, 'logs', 's.jsonl'), eventLine('idle'));
   const sub = new Subscriber({ session: 's', runDir: dir, stallAfterMs });
   const errors = [];
   sub.on('error', e => errors.push(e));
   const done = sub.start();
-  await Promise.race([done, new Promise(r => setTimeout(r, 1500))]);
+  await Promise.race([done, new Promise(r => setTimeout(r, waitMs))]);
   sub.stop();
   await done;
   return errors;
@@ -223,7 +250,7 @@ test('stallAfterMs ignores slow scattered capture failures that add up over a lo
   const tick = setInterval(() => { frames += 20; failures += 1; snap(); }, 100);
   try {
     snap();
-    assert.equal((await stallError(dir)).length, 0);
+    assert.equal((await stallError(dir, 50, 1500)).length, 0);
     assert.ok(failures >= 10, `the cumulative total must pass the run threshold, got ${failures}`);
   } finally {
     clearInterval(tick);
@@ -355,7 +382,11 @@ test('stallAfterMs stays quiet when a second brief unmatched burst follows a qui
       if (tick === 3 || tick === 10) lines += 40;
       writeSnapshot(dir, snap(lines));
     }, 100);
-    const errors = await stallError(dir, 200);
+    // The second burst lands at tick 10 (~1 s) and must be followed by its
+    // quiet tail; the default wait (stall window + 5 polls = 1200 ms) would
+    // stop inside that tail, degrading this into the single-burst case the
+    // preceding test already covers, so wait explicitly past both.
+    const errors = await stallError(dir, 200, 1500);
     clearInterval(bump);
     assert.equal(errors.length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
