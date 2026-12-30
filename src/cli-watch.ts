@@ -1,6 +1,7 @@
 // The `pluk watch` command (alias: `classify`) and its pipe-pane survival
 // guards (#725 split of src/cli.ts). The flag-value helpers and the rotation
-// cadence it shares with subscribe come from cli-subscribe.ts.
+// cadence it shares with subscribe come from cli-args.ts, beside the shared
+// flag grammar (#868).
 
 import { join } from 'node:path';
 import { watch, CAPTURE_FAILURE_EXIT_COUNT, CAPTURE_FAILURE_EXIT_MS, type OutputErrorBox } from './watch.js';
@@ -8,8 +9,7 @@ import { startDiagnostics, log, MAX_INTERVAL_MS } from './diagnostics.js';
 import { listAvailableCLIs, bundledPatternsDir, getPatternsWithProvenance, hasAnyPattern } from './patterns.js';
 import { ensurePrivateDirectory, isRefusalError, resolveRunDir, rotateLogFileIfNeeded, validateSessionName } from './run-dir.js';
 import { writeLocalStats } from './local-stats.js';
-import { COMMAND_FLAGS, parseArgs } from './cli-args.js';
-import { MAX_DIAGNOSTICS_SECONDS, parseDiagnosticsFlag, parseFilter, LOG_ROTATE_CHECK_INTERVAL_MS } from './cli-subscribe.js';
+import { COMMAND_FLAGS, parseArgs, parseDiagnosticsFlag, parseFilter, parseStallAfterSeconds, LOG_ROTATE_CHECK_INTERVAL_MS } from './cli-args.js';
 import { builtinCLIList } from './cli-commands.js';
 import { ClassifyStallMonitor, CLASSIFY_STALL_POLL_MS } from './classify-stall.js';
 
@@ -43,20 +43,17 @@ export function cmdWatch(args: string[]): void {
   // itself, so it only exists on the session-less path: a session'd watcher
   // is judged by its subscriber, and the checks that need the session (the
   // pipe-installed objective, per-session snapshot freshness) cannot be
-  // self-performed anyway.
-  const stallAfter = flags['stall-after'];
+  // self-performed anyway. The range check itself is the shared one
+  // (cli-args.ts, #868); only the session-positional rejection below is
+  // watch's own.
+  const stallAfterSeconds = parseStallAfterSeconds(flags['stall-after']);
   let stallAfterMs: number | undefined;
-  if (stallAfter !== undefined) {
-    const seconds = Number(stallAfter);
-    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_DIAGNOSTICS_SECONDS) {
-      log('error', `--stall-after expects a positive number of seconds (at most ${MAX_DIAGNOSTICS_SECONDS})`);
-      process.exit(2);
-    }
+  if (stallAfterSeconds !== undefined) {
     if (positional[0] !== undefined) {
       log('error', `--stall-after monitors the session-less classify pipe (pluk watch with no session positional, or the pluk-classify bin); for a session'd watcher run "pluk subscribe <session> --stall-after=<secs>" instead`);
       process.exit(2);
     }
-    stallAfterMs = seconds * 1000;
+    stallAfterMs = stallAfterSeconds * 1000;
   }
 
   const provenance = getPatternsWithProvenance(cli, flags['patterns-dir'], msg => log('info', msg));
