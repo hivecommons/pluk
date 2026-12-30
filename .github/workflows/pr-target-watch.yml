@@ -11,7 +11,7 @@ name: PR-target startup watch
 # other "no durable signal" classes are closed (test.yml, stale.yml,
 # scorecard.yml, release-train.yml): daily, list the repository's
 # `pull_request_target` runs and search-then-create a tracking issue when one
-# ended in `startup_failure` within the last day; a run the policy accepted
+# ended in `startup_failure` within the last two days; a run the policy accepted
 # again, newer than every startup_failure, closes the open tracker, so an
 # open issue always means the block is live. Detection only: the run stays
 # green while the block is up (a repository policy condition, not an
@@ -91,11 +91,11 @@ jobs:
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
           if [ "$blocked" = true ]; then
-            verdict="blocked: $count pull_request_target run(s) ended in startup_failure in the last day"
+            verdict="blocked: $count pull_request_target run(s) ended in startup_failure in the last two days"
           elif [ "$recovered" = true ]; then
             verdict="recovered: pull_request_target runs are starting again"
           else
-            verdict="quiet: no pull_request_target startup_failure in the last day"
+            verdict="quiet: no pull_request_target startup_failure in the last two days"
           fi
           echo "## PR-target startup watch" >> "$GITHUB_STEP_SUMMARY"
           echo "$verdict" >> "$GITHUB_STEP_SUMMARY"
@@ -115,7 +115,7 @@ jobs:
         run: |
           set -euo pipefail
           title="pull_request_target runs are failing to start"
-          body="The repository's Actions event policy is blocking pull_request_target again: $COUNT run(s) of the PR automation workflows ended in startup_failure within the last day ($SUMMARY). While the block is live, PR verification and Copilot automation silently stop for every new PR — a startup failure creates no check run at all, so required-status gating sees a missing status rather than a red one — and the failing runs' actors are bots, so GitHub's failure emails have no human recipient. Clear it per runbooks/pr-target-startup-failure.md (a repository Actions policy; it can silently regress the same way it silently appeared in December, #531). Detected by $GITHUB_WORKFLOW: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body="The repository's Actions event policy is blocking pull_request_target again: $COUNT run(s) of the PR automation workflows ended in startup_failure within the last two days ($SUMMARY). While the block is live, PR verification and Copilot automation silently stop for every new PR — a startup failure creates no check run at all, so required-status gating sees a missing status rather than a red one — and the failing runs' actors are bots, so GitHub's failure emails have no human recipient. Clear it per runbooks/pr-target-startup-failure.md (a repository Actions policy; it can silently regress the same way it silently appeared in December, #531). Detected by $GITHUB_WORKFLOW: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$num" ]; then
             gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
