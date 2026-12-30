@@ -74,6 +74,19 @@ const runPgrep: PgrepRunner = args =>
   });
 
 /**
+ * The loose `watch <session> --run-dir=` signature `countRationguardWatchers`
+ * falls back to when neither reap pattern matches: it cannot be told apart
+ * from `pluk watch`, so it is never counted, only used to veto a false 0.
+ * Built from the same escaped session name and run-dir tail as
+ * `rationguardWatcherPattern`, and matched against the line
+ * `rationguardWatcherArgs` spawns — test/rationguard-watch-contract.test.js
+ * keeps the three in step (#832).
+ */
+export function rationguardWatcherFallbackSignature(session: string, runDir?: string): string {
+  return `watch ${session.replace(/\./g, '\\.')}${runDir === undefined ? ' --run-dir=' : runDirArgPattern(runDir)}`;
+}
+
+/**
  * Count this user's rationguard watchers for `session`, matching both the
  * default `rationguard` command and a `PLUK_RATIONGUARD_BIN` override, as
  * attach does when it reaps stale watchers. pgrep exits 1 for "no match";
@@ -110,7 +123,7 @@ export function countRationguardWatchers(
     }
   }
   if (pids.size === 0) {
-    const signature = `watch ${session.replace(/\./g, '\\.')}${runDir === undefined ? ' --run-dir=' : runDirArgPattern(runDir)}`;
+    const signature = rationguardWatcherFallbackSignature(session, runDir);
     try {
       if (pgrep([...pgrepUserScope(), '-f', signature]).trim()) return null;
     } catch (err) {

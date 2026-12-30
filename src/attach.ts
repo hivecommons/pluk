@@ -100,6 +100,45 @@ export function runDirArgPattern(runDir: string): string {
   return `( .*)? --run-dir=${escapeRegex(resolve(runDir))}( -|$)`;
 }
 
+/** The watcher spawn `rationguardWatcherArgs` builds the argument vector for. */
+export interface RationguardWatcherSpawn {
+  /** The resolved `--rationguard-bin` value: shell words, possibly quoted. */
+  rgBin: string;
+  session: string;
+  /** The resolved run dir, as attach writes it into `--run-dir=`. */
+  runDir: string;
+  cli: string;
+  rebuttal?: string;
+  verbose?: boolean;
+  /** `AttachOptions.rationguardArgs`, forwarded after attach's own flags (#748). */
+  rationguardArgs?: string[];
+}
+
+/**
+ * The argument vector attach spawns the rationguard watcher with, in the
+ * order the spawn site has always used: the bin's shell words, `watch`, the
+ * session, `--run-dir=`, `--cli=`, then the optional rebuttal, verbose and
+ * forwarded flags. `rationguardWatcherPattern` (the stale-watcher reap, both
+ * scopes), `runDirArgPattern` and the `sessions.ts` fallback signature all
+ * match this line as `pgrep -f` renders it — args joined with spaces — so
+ * the order is a contract, not a private detail of the spawn.
+ * test/rationguard-watch-contract.test.js derives the line from this builder
+ * and asserts every matcher still matches it, so a reshape that would
+ * silently split the spawn from the reap or the count fails CI (#832).
+ */
+export function rationguardWatcherArgs(opts: RationguardWatcherSpawn): string[] {
+  return [
+    ...splitShellWords(opts.rgBin),
+    'watch',
+    opts.session,
+    `--run-dir=${opts.runDir}`,
+    `--cli=${opts.cli}`,
+    ...(opts.rebuttal ? [`--rebuttal=${opts.rebuttal}`] : []),
+    ...(opts.verbose ? ['--verbose'] : []),
+    ...(opts.rationguardArgs ?? []),
+  ];
+}
+
 /**
  * `pgrep -f` alone matches every process on the host, whoever owns it. A
  * foreign process whose cmdline happens to match the watcher pattern would
@@ -683,16 +722,15 @@ export function attach(opts: AttachOptions): void {
       }
     }
 
-    const rgArgs = [
-      ...splitShellWords(rgBin),
-      'watch',
+    const rgArgs = rationguardWatcherArgs({
+      rgBin,
       session,
-      `--run-dir=${runDir}`,
-      `--cli=${cli}`,
-      ...(opts.rebuttal ? [`--rebuttal=${opts.rebuttal}`] : []),
-      ...(verbose ? ['--verbose'] : []),
-      ...(opts.rationguardArgs ?? []),
-    ];
+      runDir,
+      cli,
+      rebuttal: opts.rebuttal,
+      verbose,
+      rationguardArgs: opts.rationguardArgs,
+    });
     log(`rationguard command: ${rgArgs.map(shellQuote).join(' ')}`);
 
     diagnosticLog('info', `Starting rationguard watcher in this terminal...`, '');
