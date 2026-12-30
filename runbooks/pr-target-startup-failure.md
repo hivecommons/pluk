@@ -60,12 +60,17 @@ get are the repository's *named* secrets — see the next section.
 
 ## Secrets these workflows may forward
 
-The `pull_request_target` workflows must not use `secrets: inherit` (#814).
-The event runs the base-branch workflow file with repository-secret access
-for any GitHub user who can open or edit a pull request, and `inherit`
-would forward every named secret configured on the repository — present or
-future — to the called reusable workflow on those untrusted events. None is
-needed:
+No workflow in this repository may use `secrets: inherit` (#814, #847).
+`pull_request_target` runs the base-branch workflow file with repository-
+secret access for any GitHub user who can open or edit a pull request, and
+`inherit` would forward every named secret configured on the repository —
+present or future — to the called reusable workflow on those untrusted
+events. The same forwarding from any other trigger hands the same full
+secret set to the called reusable and widens silently with every secret
+added to the repository, so #847 dropped it from the remaining callers
+(`add-help-wanted.yml`, `feedback.yml`, `scorecard.yml`, `stale.yml`,
+`label-helper.yml` — the last two also fire on events any GitHub user can
+trigger). None is needed:
 
 - The pinned `hivecommons/infra` reusables that `pr-verifier.yml` and
   `greetings.yml` call declare no `on.workflow_call.secrets` at all and read
@@ -75,14 +80,15 @@ needed:
   maintained or reduced through a workflow chain, and are set by the
   caller's `permissions:` blocks. A named secret cannot even be passed to
   them: passing a secret a called workflow does not declare is a validation
-  error.
+  error. The same holds for the reusables the five #847 callers pin.
 - `ai-fix.yml` and `copilot-automation.yml` call reusables that declare a
   `token` secret, and forward only that:
   `secrets: token: ${{ secrets.GITHUB_TOKEN }}`.
 
-`test/pr-target-secrets.test.js` fails the suite if a workflow that triggers
-on `pull_request_target` regresses to `secrets: inherit`, so the constraint
-survives future edits.
+`test/pr-target-secrets.test.js` fails the suite if any workflow in
+`.github/workflows/` regresses to `secrets: inherit`, so the constraint
+survives future edits; a named secret that a reusable genuinely declares is
+passed by name instead.
 
 ## Fix (repository admin)
 
