@@ -1,0 +1,1 @@
+- README and `pluk --help` now state that `-h` is message text inside `pluk send <session>`, while `--help` is always a help request (#846).
