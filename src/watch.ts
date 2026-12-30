@@ -69,7 +69,12 @@ export interface WatchStats {
   captureFailures: number;
   /** Lines (stream mode) or frames (capture mode) whose classification threw and were dropped. */
   classifyErrors: number;
-  /** Stream mode: readline/input stream 'error' events swallowed. */
+  /**
+   * Stream mode: input stream 'error' events swallowed. Counted once, on the
+   * input stream itself — readline forwards each of its input's 'error'
+   * events to the interface as well, and that forwarded copy is swallowed
+   * uncounted so one failure advances this by one (#825).
+   */
   inputErrors: number;
   /** Events handed to onEvent (after filtering), including ones the callback threw on. */
   eventsEmitted: number;
@@ -375,8 +380,11 @@ export function watch(opts: WatchOptions): WatchHandle {
   });
 
   rl.on('error', () => {
-    // Silently handle readline errors to keep pipe-pane alive
-    stats.inputErrors++;
+    // Silently swallow the errors readline re-emits on the interface to keep
+    // pipe-pane alive — with no listener here an input error would crash the
+    // process as an unhandled 'error' event. Do not count: readline only
+    // forwards the input stream's own 'error' events, which the listener
+    // below already counts once (#825).
   });
 
   const onInputError = (): void => {
