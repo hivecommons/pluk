@@ -1,0 +1,1 @@
+- The README now states that the `pluk sessions` EVENTS column (JSON `eventCount`) counts the event lines retained in the rotated log, bounded by `PLUK_LOG_KEEP_LINES` and reset by each rotation, rather than a lifetime total (#857).
