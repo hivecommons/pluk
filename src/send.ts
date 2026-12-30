@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ControlRequest } from './control-protocol.js';
 import { log } from './diagnostics.js';
-import { writeLocalStats } from './local-stats.js';
+import { statsSnapshotName, writeLocalStats } from './local-stats.js';
 import { controlCall, controlHasSession } from './control.js';
 import { resolveRunDir } from './run-dir.js';
 import { acquireStatsLock } from './stats-lock.js';
@@ -83,7 +83,7 @@ interface PriorTotals {
 function priorTotals(runDir?: string): PriorTotals {
   let raw: string;
   try {
-    raw = readFileSync(join(resolveRunDir(runDir), 'stats', 'send.json'), 'utf8');
+    raw = readFileSync(join(resolveRunDir(runDir), 'stats', statsSnapshotName('send')), 'utf8');
   } catch (err) {
     // A missing snapshot is a clean start, not a reset of existing history.
     return { sendAttemptsTotal: 0, sendFailuresTotal: 0, unreadable: (err as NodeJS.ErrnoException).code !== 'ENOENT' };
