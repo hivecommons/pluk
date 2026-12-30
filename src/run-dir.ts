@@ -132,7 +132,13 @@ export function isRefusalError(err: unknown): boolean {
   return err instanceof Error && err.message.startsWith('Refusing to use ');
 }
 
-function envPositiveInt(name: string, fallback: number): number {
+/**
+ * Reads a positive-integer knob from the environment, keeping `fallback` when
+ * the variable is unset, empty or not a positive integer. Shared by the
+ * `PLUK_LOG_*` caps here and the `PLUK_*_TIMEOUT_MS` bounds in tmux.ts,
+ * control.ts, control-protocol.ts and attach.ts.
+ */
+export function envPositiveInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
   const parsed = Number(raw);

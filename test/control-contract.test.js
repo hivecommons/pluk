@@ -222,11 +222,21 @@ test('one wedged host fails its own send and does not hide other sessions', asyn
   writeFileSync(join(s.runDir, 'logs', 'wedged.jsonl'), '');
   const server = createServer(() => {}); // accepts, never answers
   await new Promise(resolve => server.listen(join(s.runDir, 'sessions', 'wedged.sock'), resolve));
+  // The client's own socket bound (control-protocol.ts) is what a wedged host
+  // runs into, twice — once for the listing, once for the send. Shrunk via
+  // PLUK_CONTROL_CALL_TIMEOUT_MS so the test does not wait out the 4 s
+  // production default, whose value test/timeout-env-overrides.test.js pins
+  // (#823); it stays well under the 5 s bound control.ts gives the client
+  // child, so the child still answers its own failure.
+  const fast = { PLUK_CONTROL_CALL_TIMEOUT_MS: '250' };
   try {
     // The server lives in this process, which spawnSync blocks: exactly a wedge.
-    const rows = Object.fromEntries(s.list().map(r => [r.session, r.monitoring]));
+    const rows = Object.fromEntries(
+      JSON.parse(pluk(['sessions', '--json', `--run-dir=${s.runDir}`], fast).stdout).sessions
+        .map(r => [r.session, r.monitoring]),
+    );
     assert.deepEqual(rows, { healthy: 'ok', wedged: 'dead' });
-    const r = pluk(['send', 'wedged', '--text=x', `--run-dir=${s.runDir}`]);
+    const r = pluk(['send', 'wedged', '--text=x', `--run-dir=${s.runDir}`], fast);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /timed out/);
   } finally {

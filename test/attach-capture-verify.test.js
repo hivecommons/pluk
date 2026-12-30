@@ -38,11 +38,17 @@ exit 0
 `);
 }
 
+// The not-confirmed tests below assert the failure arm of the verify window,
+// so they shrink it via PLUK_VERIFY_TIMEOUT_MS instead of waiting out the 3 s
+// production default (#823); the default value is pinned by
+// test/timeout-env-overrides.test.js.
 test('attach warns and keeps exit code when the capture pipeline did not come up', () => {
   const stubs = makeStubs({ which: ['tmux', 'pluk'] });
   const runDir = makeRunDir();
   tmuxStub(stubs, runDir, 'verify-fail', { pipe: 0, own: false, sibling: false });
-  const { code, stderr } = runAttach(['verify-fail', `--run-dir=${runDir}`, '--no-open'], stubs);
+  const { code, stderr } = runAttach(['verify-fail', `--run-dir=${runDir}`, '--no-open'], stubs, {
+    PLUK_VERIFY_TIMEOUT_MS: '250',
+  });
   assert.equal(code, 0);
   assert.match(stderr, /capture for verify-fail was not confirmed/);
   assert.match(stderr, /stats\/watch-verify-fail\.json/);
@@ -66,7 +72,9 @@ test('a sibling watcher rewriting the shared watch.json does not confirm this se
   // Session B's own watcher never starts (no stats/watch-verify-sibling.json),
   // but a sibling keeps the shared stats/watch.json fresh inside the window.
   tmuxStub(stubs, runDir, 'verify-sibling', { pipe: 1, own: false, sibling: true });
-  const { code, stderr } = runAttach(['verify-sibling', `--run-dir=${runDir}`, '--no-open'], stubs);
+  const { code, stderr } = runAttach(['verify-sibling', `--run-dir=${runDir}`, '--no-open'], stubs, {
+    PLUK_VERIFY_TIMEOUT_MS: '250',
+  });
   assert.equal(code, 0);
   assert.match(stderr, /capture for verify-sibling was not confirmed/);
   assert.doesNotMatch(stderr, /Session ready/);
@@ -76,7 +84,9 @@ test('a pane query that fails leaves capture unconfirmed instead of crashing att
   const stubs = makeStubs({ which: ['tmux', 'pluk'] });
   const runDir = makeRunDir();
   tmuxStub(stubs, runDir, 'verify-unreadable', { pipe: null, own: true, sibling: false });
-  const { code, stderr } = runAttach(['verify-unreadable', `--run-dir=${runDir}`, '--no-open'], stubs);
+  const { code, stderr } = runAttach(['verify-unreadable', `--run-dir=${runDir}`, '--no-open'], stubs, {
+    PLUK_VERIFY_TIMEOUT_MS: '250',
+  });
   assert.equal(code, 0);
   assert.match(stderr, /capture for verify-unreadable was not confirmed/);
   assert.doesNotMatch(stderr, /Session ready/);
@@ -89,7 +99,9 @@ test('--require-capture exits 1 when the capture pipeline did not come up', () =
   const stubs = makeStubs({ which: ['tmux', 'pluk'] });
   const runDir = makeRunDir();
   tmuxStub(stubs, runDir, 'require-fail', { pipe: 0, own: false, sibling: false });
-  const { code, stderr } = runAttach(['require-fail', `--run-dir=${runDir}`, '--no-open', '--require-capture'], stubs);
+  const { code, stderr } = runAttach(['require-fail', `--run-dir=${runDir}`, '--no-open', '--require-capture'], stubs, {
+    PLUK_VERIFY_TIMEOUT_MS: '250',
+  });
   assert.equal(code, 1);
   assert.match(stderr, /capture for require-fail was not confirmed/);
   assert.match(stderr, /--require-capture: capture for require-fail was not confirmed/);
@@ -129,6 +141,7 @@ test('--require-capture exits 1 before starting the rationguard watcher', () => 
   const { code, stderr } = runAttach(
     ['require-rg', `--run-dir=${runDir}`, '--no-open', '--require-capture', '--rationguard'],
     stubs,
+    { PLUK_VERIFY_TIMEOUT_MS: '250' },
   );
   assert.equal(code, 1);
   assert.match(stderr, /--require-capture: capture for require-rg was not confirmed/);

@@ -1,5 +1,6 @@
 import { connect, type Socket } from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
+import { envPositiveInt } from './run-dir.js';
 
 /** One request to a session's control socket (crux docs/session-control.md). */
 export interface ControlRequest {
@@ -28,6 +29,18 @@ export interface ControlReply {
 const CALL_TIMEOUT_MS = 4000;
 
 /**
+ * `PLUK_CONTROL_CALL_TIMEOUT_MS` overrides {@link CALL_TIMEOUT_MS} (and is read
+ * per call, so the child process spawned by control.ts picks up the setting of
+ * the shell that started pluk). The default stays below control.ts's
+ * child-process bound on purpose — keep any override below
+ * `PLUK_CONTROL_TIMEOUT_MS` too, or the parent kills the client before it can
+ * answer a slow host.
+ */
+export function callTimeoutMs(): number {
+  return envPositiveInt('PLUK_CONTROL_CALL_TIMEOUT_MS', CALL_TIMEOUT_MS);
+}
+
+/**
  * Same wedged-host bound as callSocket, but for the attach handshake only: a
  * host that accepts the socket and never answers the `{op: 'attach'}` request
  * must fail `pluk open` within seconds, exactly like every other control-socket
@@ -37,7 +50,7 @@ const CALL_TIMEOUT_MS = 4000;
 const ATTACH_HANDSHAKE_TIMEOUT_MS = 4000;
 
 /** Sends one request and resolves its reply line. Rejects when the socket fails, closes early or stays silent. */
-export function callSocket(path: string, request: ControlRequest, timeoutMs: number = CALL_TIMEOUT_MS): Promise<ControlReply> {
+export function callSocket(path: string, request: ControlRequest, timeoutMs: number = callTimeoutMs()): Promise<ControlReply> {
   return new Promise((resolve, reject) => {
     const socket = connect(path);
     let data = '';

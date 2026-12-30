@@ -3,7 +3,7 @@ import { lstatSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callSocket, type ControlReply, type ControlRequest } from './control-protocol.js';
-import { isSafeSessionName, resolveRunDir } from './run-dir.js';
+import { envPositiveInt, isSafeSessionName, resolveRunDir } from './run-dir.js';
 
 /**
  * Sessions that do not live on a tmux server. Their host (crux with the
@@ -13,6 +13,17 @@ import { isSafeSessionName, resolveRunDir } from './run-dir.js';
  */
 
 const CONTROL_TIMEOUT_MS = 5000;
+
+/**
+ * `PLUK_CONTROL_TIMEOUT_MS` overrides {@link CONTROL_TIMEOUT_MS} when set to a
+ * positive integer. The bound is a backstop that only fires when the client
+ * child itself hangs, so a test shrinking it should also keep
+ * `PLUK_CONTROL_CALL_TIMEOUT_MS` (control-protocol.ts) below it.
+ */
+export function controlTimeoutMs(): number {
+  return envPositiveInt('PLUK_CONTROL_TIMEOUT_MS', CONTROL_TIMEOUT_MS);
+}
+
 /** A capture with scrollback or a long typed text exceeds execFileSync's 1 MiB default. */
 const CONTROL_MAX_BUFFER = 64 * 1024 * 1024;
 
@@ -46,7 +57,7 @@ function controlCalls(calls: Array<{ path: string; request: ControlRequest }>): 
     input: JSON.stringify(calls),
     encoding: 'utf-8',
     stdio: ['pipe', 'pipe', 'ignore'],
-    timeout: CONTROL_TIMEOUT_MS,
+    timeout: controlTimeoutMs(),
     maxBuffer: CONTROL_MAX_BUFFER,
   });
   return JSON.parse(out) as ControlReply[];
