@@ -28,6 +28,35 @@ const SNAPSHOT_NO_PID_REASON = 'the publisher snapshot has no pid';
 const NO_PIPE_REASON = 'the tmux session is alive but no pipe-pane is open on its pane, so no input can ever reach the watcher — re-run pluk attach';
 const NO_HOST_PIPE_REASON = 'the session host is alive but has no pipe open, so no input can ever reach the watcher — re-run pluk attach';
 /**
+ * How often the stall loop re-reads the publisher snapshot for the pattern-set
+ * degradation checks ({@link Subscriber.publisherDegradedReason}): the
+ * publisher rewrites the snapshot every 30 s, so this only bounds how soon
+ * after a rewrite a degraded set is noticed. Pure small-file reads, the same
+ * rate the session-less pipe's stall monitor polls its own counters (#793).
+ */
+const DEGRADATION_CHECK_INTERVAL_MS = 1_000;
+/**
+ * The publisher snapshot fields the stall checks read from
+ * `stats/watch-<session>.json` (falling back to the shared
+ * `stats/watch.json`): the liveness and counter keys every check shares, plus
+ * the pattern-set provenance keys `pluk watch` publishes (#621) —
+ * `detectorsDisabled` (detectors whose regex failed to compile),
+ * `patternsSource` (which set is classifying) and `patternsRequested`
+ * (whether a `--patterns-dir` was passed, without which a fallback cannot be
+ * told from a legitimately bundled set, #869).
+ */
+type PublisherSnapshot = {
+  pid?: unknown;
+  updated_at?: unknown;
+  session?: unknown;
+  linesSeen?: unknown;
+  framesPolled?: unknown;
+  patternMatches?: unknown;
+  detectorsDisabled?: unknown;
+  patternsSource?: unknown;
+  patternsRequested?: unknown;
+} & Partial<Record<PublisherHealthCounter, unknown>>;
+/**
  * Failed capture polls in an unbroken run before `captureFailures` counts as a
  * dead publisher. The run only grows across snapshot reads in which nearly
  * every polled frame failed ({@link CAPTURE_FAILURE_RATIO}) and resets as soon
@@ -113,7 +142,12 @@ export interface SubscriberOptions {
    * every arriving line is from a newer schema version
    * (`unknownVersionLines` rising with no well-formed event this build can
    * read in between: the subscriber is older than the watcher writing the
-   * log). Off by default.
+   * log), or when the publisher's snapshot shows a degraded pattern set —
+   * `detectorsDisabled` above 0, or a `patternsSource` fallback from a
+   * `--patterns-dir` the snapshot says was requested — that has persisted
+   * for this long, judged on its own tick whether or not bytes are arriving
+   * (a busy session never reaches the silence-gated checks, #869). Off by
+   * default.
    */
   stallAfterMs?: number;
   /**
@@ -186,6 +220,12 @@ export class Subscriber extends EventEmitter {
   private driftSince: number | undefined;
   /** `updated_at` of the last snapshot the drift check judged, so a re-read of the same snapshot is not mistaken for idle input. */
   private lastSnapshotAt: number | undefined;
+  /** When the pattern-set degradation check last read the publisher snapshot; 0 forces the first check on the loop's first poll. */
+  private degradationCheckedAt = 0;
+  /** First observation of a degraded pattern set in a fresh publisher snapshot; undefined while the set is healthy or unreadable. */
+  private degradedSince: number | undefined;
+  /** `updated_at` of the last snapshot the degradation check judged, so a re-read of the same snapshot is not a new observation of the degradation. */
+  private lastProvenanceSnapshotAt: number | undefined;
   /**
    * `updated_at` of the last snapshot the pane-pipe check queried tmux for.
    * The check runs at most once per snapshot: a live publisher rewrites it
@@ -341,6 +381,21 @@ export class Subscriber extends EventEmitter {
       this.log(`tailing from position ${position}${this.filterSet ? ` (filter: ${[...this.filterSet].join(',')})` : ''}`);
 
       while (!this.aborted) {
+        // A degraded pattern set is the one breach a busy session never
+        // reaches: the publisher checks below are gated on the log having
+        // been silent for a whole stall window, and the drift check needs
+        // the *total* match count flat, so surviving detectors keep a
+        // partially degraded set reading green (#869). The publisher does
+        // publish the degradation (detectorsDisabled, patternsSource, #621);
+        // judge it on its own tick, whether or not bytes are arriving.
+        if (this.stallAfterMs !== undefined && Date.now() - this.degradationCheckedAt >= DEGRADATION_CHECK_INTERVAL_MS) {
+          this.degradationCheckedAt = Date.now();
+          const degradedReason = await this.publisherDegradedReason(Date.now());
+          if (degradedReason !== null) {
+            this.reportError(new Error(degradedReason));
+            return;
+          }
+        }
         // A log that keeps receiving lines none of which are pluk events is
         // the log-content equivalent of a rising publisher health counter:
         // the publisher stays healthy (its snapshot counters are flat) and
@@ -536,6 +591,44 @@ export class Subscriber extends EventEmitter {
   }
 
   /**
+   * Reads and validates the publisher snapshot the stall checks judge: the
+   * session's own `stats/watch-<session>.json`, falling back to the shared
+   * `stats/watch.json` when no per-session snapshot exists (a publisher too
+   * old to write one — the shared file keeps today's whole-run-dir
+   * semantics, #575). A snapshot that cannot be read or parsed, is
+   * attributed to another session, or is older than
+   * {@link PUBLISHER_STALE_MS} returns the reason it is unusable, so the
+   * silence-gated checks report it while {@link publisherDegradedReason}
+   * treats the same conditions as no evidence: a dead publisher is the
+   * silence stall's breach, not the degradation check's.
+   */
+  private async readPublisherSnapshot(): Promise<{ snap: PublisherSnapshot; updated: number } | { error: string }> {
+    let raw: string;
+    try {
+      raw = await readFile(join(this.runDir, 'stats', statsSnapshotName('watch', this.session)), 'utf8');
+    } catch (err) {
+      // An unreadable per-session snapshot counts as dead, like the shared one.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return { error: SNAPSHOT_STALE_REASON };
+      // No per-session snapshot: an older publisher only writes the shared file.
+      try {
+        raw = await readFile(join(this.runDir, 'stats', statsSnapshotName('watch')), 'utf8');
+      } catch {
+        return { error: SNAPSHOT_STALE_REASON };
+      }
+    }
+    let snap: PublisherSnapshot;
+    try {
+      snap = JSON.parse(raw);
+    } catch {
+      return { error: SNAPSHOT_STALE_REASON };
+    }
+    if (typeof snap.session === 'string' && snap.session !== this.session) return { error: SNAPSHOT_OTHER_SESSION_REASON };
+    const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
+    if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return { error: SNAPSHOT_STALE_REASON };
+    return { snap, updated };
+  }
+
+  /**
    * True when the publisher snapshot for this session is missing, stale, names
    * a pid that is not running, or shows a watcher whose
    * {@link PUBLISHER_HEALTH_COUNTERS} keep rising: a capture watcher that can no
@@ -565,28 +658,9 @@ export class Subscriber extends EventEmitter {
    * keeps today's whole-run-dir semantics.
    */
   private async publisherDeadReason(): Promise<string | null> {
-    let raw: string;
-    try {
-      raw = await readFile(join(this.runDir, 'stats', statsSnapshotName('watch', this.session)), 'utf8');
-    } catch (err) {
-      // An unreadable per-session snapshot counts as dead, like the shared one.
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return SNAPSHOT_STALE_REASON;
-      // No per-session snapshot: an older publisher only writes the shared file.
-      try {
-        raw = await readFile(join(this.runDir, 'stats', statsSnapshotName('watch')), 'utf8');
-      } catch {
-        return SNAPSHOT_STALE_REASON;
-      }
-    }
-    let snap: { pid?: unknown; updated_at?: unknown; session?: unknown; linesSeen?: unknown; framesPolled?: unknown; patternMatches?: unknown } & Partial<Record<PublisherHealthCounter, unknown>>;
-    try {
-      snap = JSON.parse(raw);
-    } catch {
-      return SNAPSHOT_STALE_REASON;
-    }
-    if (typeof snap.session === 'string' && snap.session !== this.session) return SNAPSHOT_OTHER_SESSION_REASON;
-    const updated = typeof snap.updated_at === 'string' ? Date.parse(snap.updated_at) : NaN;
-    if (!Number.isFinite(updated) || Date.now() - updated > PUBLISHER_STALE_MS) return SNAPSHOT_STALE_REASON;
+    const read = await this.readPublisherSnapshot();
+    if ('error' in read) return read.error;
+    const { snap, updated } = read;
     if (typeof snap.pid !== 'number') return SNAPSHOT_NO_PID_REASON;
     try {
       process.kill(snap.pid, 0);
@@ -671,6 +745,49 @@ export class Subscriber extends EventEmitter {
       return this.publisherPipeDetached(snap);
     }
     return rising;
+  }
+
+  /**
+   * The breach reason when the publisher's snapshot shows it classifying
+   * with a degraded pattern set that has persisted for the whole stall
+   * window, else null: `detectorsDisabled` above 0 (that many detectors'
+   * regexes failed to compile, so events of their type are never emitted
+   * while every other objective stays green — the log stays fresh and busy,
+   * the pid is live, every failure counter is flat), or a `patternsSource`
+   * fallback from a `--patterns-dir` the snapshot says was requested
+   * (`patternsRequested`, without which a bundled set cannot be told from a
+   * fallback). Both fields have been published since #621, but the fallback
+   * warning goes to stderr, which tmux pipe-pane discards, so the snapshot
+   * is the only durable signal — and until #869 nothing automated read it
+   * on the session'd path. Mirrors the session-less pipe's stall monitor
+   * (#793): the degradation is fixed for the life of the watcher, so the
+   * stall window is the supervisor's restart debounce, and a snapshot that
+   * stops showing it (a restarted, repaired watcher) clears the clock.
+   *
+   * Only a fresh, newly rewritten snapshot counts as an observation, so a
+   * file a dead publisher left behind never accumulates evidence — that
+   * publisher is the silence stall's breach — and an unreadable or stale
+   * snapshot proves nothing either way.
+   */
+  private async publisherDegradedReason(now: number): Promise<string | null> {
+    const read = await this.readPublisherSnapshot();
+    if ('error' in read) return null;
+    const { snap, updated } = read;
+    if (updated === this.lastProvenanceSnapshotAt) return null;
+    this.lastProvenanceSnapshotAt = updated;
+    const disabled = typeof snap.detectorsDisabled === 'number' ? snap.detectorsDisabled : undefined;
+    const source = typeof snap.patternsSource === 'string' ? snap.patternsSource : undefined;
+    const fallback = snap.patternsRequested === true && source !== undefined && source !== 'patterns-dir';
+    if ((disabled === undefined || disabled <= 0) && !fallback) {
+      this.degradedSince = undefined;
+      return null;
+    }
+    this.degradedSince ??= now;
+    if (now - this.degradedSince < (this.stallAfterMs ?? 0)) return null;
+    if (disabled !== undefined && disabled > 0) {
+      return `the publisher for ${this.session} is classifying with a degraded pattern set (detectorsDisabled=${disabled} in its snapshot) — those detectors never match, so events of their type are never emitted while every other objective stays green`;
+    }
+    return `the publisher for ${this.session} fell back to the ${source} pattern set although --patterns-dir was given (patternsSource='${source}') — the configured set is not the one classifying, so events only its detectors would catch are missed`;
   }
 
   /**

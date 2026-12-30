@@ -30,7 +30,7 @@ signals pluk already emits. A breach means open this runbook.
 | Output survival guards | `outputErrors` in `stats/watch.json` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Delivery completeness | `rotationGaps` (subscribe `--diagnostics`) | 0 over any period; `pluk subscribe --exit-on-gap` exits 1 the moment it rises, so a supervisor can restart the consumer, with `--from-beginning` to replay the lost lines |
 | Delivery timeliness | `bytesBehindTail` (subscribe `--diagnostics` and `stats/subscribe-<session>.json`, falling back to the shared `stats/subscribe.json`) | 0 whenever sampled once the publisher goes quiet. Sustained above 0 — or growing — while `logs/<session>.jsonl` grows means the subscriber is alive but draining slower than the writer, so events (and the rationguard rebuttals they trigger) are delivered arbitrarily late while every other objective stays green; consume faster or reduce log volume. `pluk subscribe --exit-on-lag=<bytes>` exits 1 when the lag stays above `<bytes>` for the `--stall-after` window (30 s by default), so a supervisor can restart or re-scale the consumer before the lag becomes loss. A lag that grows past the kept rotation tail (`PLUK_LOG_KEEP_LINES`) turns into delivery loss: `rotationGaps` rises. `null` is no reading, not zero lag: the tail has not started or the log cannot be stat'd |
-| Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal |
+| Pattern set provenance | `patternsSource`, `patternsRequested` and `detectorsDisabled` in `stats/watch.json` | `patternsSource` is the set you configured (`patterns-dir` when `patternsRequested` says a `--patterns-dir` was passed) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which `pipe-pane` discards, so this is the only durable signal — and `--stall-after` reads it on its own tick (not only after silence): a `detectorsDisabled` above 0, or a `patternsSource` fallback while `patternsRequested` is true, that has persisted for the stall window is a breach exit, so a busy session with a degraded set no longer reads green on every other objective |
 | Log writability | `logRotationFailures` (watch) | 0 over any period; `--stall-after` treats a rising count as a dead publisher |
 | Stats writability | `statsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` — or their per-session twins — once writes recover) | 0; above 0, a stale freshness reading does not prove the watcher or subscriber died. While the run dir itself is refused by the guard the file can never appear and the counter is unreachable from it — stderr/`--diagnostics` is then the only source (see Triage step 5) |
 | Diagnostics channel writability | `diagnosticsWriteFailures` (watch and subscribe `--diagnostics`, and `stats/watch.json` / `stats/subscribe.json` — or their per-session twins) | 0 over any period; above 0, the reader of pluk's stderr went away (a wrapper, service manager or log shipper that spawned pluk died or restarted), so `--diagnostics` health lines and warnings are lost while the process keeps running — restart whatever reads stderr. Without this counter a dead stderr reader crashed `subscribe` outright and read in `watch` as a rising `outputErrors`, blaming event loss |
@@ -55,7 +55,7 @@ durable signal for a degraded classify run that still exits 0:
 | Objective | Signal | Target |
 | --- | --- | --- |
 | Classify freshness | Age of `updated_at` in `<run-dir>/stats/classify.json` | Under 60 s while the pipe runs; the file is rewritten every 30 s, so 60 s is two missed writes. The file outlives the process, so a stale file means the pipe exited or hung unless `statsWriteFailures` is above 0 |
-| Pattern set provenance | `patternsSource` and `detectorsDisabled` in `stats/classify.json` | `patternsSource` is the set you configured (`patterns-dir` when you passed `--patterns-dir`) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which a stdout-only consumer never sees, so this is the only durable signal |
+| Pattern set provenance | `patternsSource`, `patternsRequested` and `detectorsDisabled` in `stats/classify.json` | `patternsSource` is the set you configured (`patterns-dir` when `patternsRequested` says a `--patterns-dir` was passed) and `detectorsDisabled` is 0; the fallback warning goes to stderr, which a stdout-only consumer never sees, so this is the only durable signal |
 | Input, classification, sink and output health | `classifyErrors`, `inputErrors`, `emitErrors`, `outputErrors` in `stats/classify.json` | 0 over any period; a rising `outputErrors` means events are classified but not delivered (for example a closed consumer pipe) |
 | Stats writability | `statsWriteFailures` in `stats/classify.json` | 0; above 0, a stale snapshot does not prove the pipe died |
 | Diagnostics channel writability | `diagnosticsWriteFailures` in `stats/classify.json` | 0 over any period; above 0, the reader of the pipe's stderr went away, so warnings and `--diagnostics` lines are lost while the pipe keeps classifying — restart whatever reads its stderr |
@@ -104,7 +104,14 @@ when every arriving line is from a newer schema version (the
 schema-compatibility objective — the subscriber is older than the watcher
 writing the log, so all of the session's events are skipped while the log
 stays fresh and never silent; readable events arriving between the skips keep
-it green), so
+it green), or — unlike the checks above, judged on the subscriber's own
+snapshot tick whether or not the log is quiet, because a busy session with a
+degraded set never goes silent and its surviving detectors keep the
+classification coverage objective green — when the publisher's snapshot shows
+a degraded pattern set that has persisted for the stall window:
+`detectorsDisabled` above 0, or a `patternsSource` fallback while
+`patternsRequested` says a `--patterns-dir` was passed (the pattern-set
+provenance objective in the table above), so
 a supervisor can restart the pipeline. Liveness is read
 from the session's own `stats/watch-<session>.json`; with no per-session
 snapshot (a publisher too old to write one) it falls back to the shared
@@ -207,8 +214,10 @@ default); without it, watch `bytesBehindTail` in the snapshot or
    `patternsSource` other than the set you configured (`bundled` or `builtin`
    after a mistyped `--patterns-dir`) or `detectorsDisabled` above 0 (an invalid
    regex in `<cli>.patterns`) means the watcher is classifying with a degraded
-   set while the other counters look healthy; fix the file or path and
-   re-attach (`pluk patterns --patterns-dir=<dir>` checks the set).
+   set while the other counters look healthy; a subscriber running with
+   `--stall-after` exits 1 for it once it has persisted for the stall window,
+   on its own snapshot tick rather than only after silence; fix the file or
+   path and re-attach (`pluk patterns --patterns-dir=<dir>` checks the set).
    `logRotationFailures`
    above 0 means the session log could not be rotated (often an unwritable
    `logs/<session>.jsonl`, sometimes one that can no longer be read back —

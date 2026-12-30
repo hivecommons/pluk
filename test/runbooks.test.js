@@ -293,6 +293,22 @@ test('the classify section documents the --stall-after alarm exit', () => {
   assert.ok(/exit 2/.test(note), 'the --stall-after note does not say a session positional is rejected');
 });
 
+// #869: the pattern-set provenance fields were published (#621) but had no
+// automated reader on the session'd path — only this runbook's human triage
+// step. The session'd --stall-after note must say it enforces that objective
+// too, naming both conditions and the `patternsRequested` flag that makes a
+// fallback detectable from the snapshot alone.
+test('the session-monitoring runbook states subscribe --stall-after enforces the pattern-set provenance objective', () => {
+  const doc = read('session-monitoring-failure.md');
+  const section = doc.slice(doc.indexOf('## Objectives'), doc.indexOf('## Triage'));
+  const row = /Pattern set provenance.*/.exec(section)?.[0] ?? '';
+  assert.ok(row.includes('`patternsRequested`'), 'the pattern-set provenance row does not name the patternsRequested signal');
+  const note = section.slice(section.indexOf('Consumers that cannot poll'));
+  assert.ok(note.includes('`detectorsDisabled`'), 'the session\'d --stall-after note does not name the detectorsDisabled condition');
+  assert.ok(note.includes('`patternsSource`'), 'the session\'d --stall-after note does not name the patternsSource condition');
+  assert.ok(note.includes('`patternsRequested`'), 'the session\'d --stall-after note does not name the patternsRequested condition');
+});
+
 // #684: a subscriber that is alive but perpetually behind the writer passed
 // every other objective — its snapshot stays fresh, its counters keep
 // advancing, no rotation gap — while events (and the rebuttals they trigger)

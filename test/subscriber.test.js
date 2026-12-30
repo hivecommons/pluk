@@ -470,6 +470,134 @@ test('stallAfterMs stays quiet when input and matches are both flat (idle agent)
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// #869: a degraded pattern set — `detectorsDisabled` above 0, or a fallback
+// from a requested `--patterns-dir` — is invisible to every silence-gated
+// check: the log never goes silent, and the surviving detectors keep the
+// `patternMatches` total rising, while events of the disabled detector's
+// type are never emitted. The publisher already publishes the fields (#621);
+// the stall watchdog must read them on its own tick. The snapshots rewrite
+// with a fresh `updated_at` exactly as a live publisher does every 30 s,
+// because the check judges each rewrite, not a re-read of the same file.
+const degradedSnap = (extra) => ({ pid: process.pid, updated_at: new Date().toISOString(), ...extra });
+
+test('stallAfterMs reports an error when the publisher classifies with disabled detectors', async () => {
+  const dir = makeRunDir();
+  try {
+    const degraded = { patternsSource: 'patterns-dir', detectorsDisabled: 2 };
+    writeSnapshot(dir, degradedSnap(degraded));
+    const bump = setInterval(() => writeSnapshot(dir, degradedSnap(degraded)), 200);
+    const errors = await stallError(dir, 50, 2500);
+    clearInterval(bump);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /detectorsDisabled=2/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs reports an error when a requested patterns-dir is not the set classifying', async () => {
+  const dir = makeRunDir();
+  try {
+    // The snapshot cannot lie about the request: patternsRequested says a
+    // --patterns-dir was passed, and patternsSource says it is not in use.
+    const degraded = { patternsSource: 'bundled', detectorsDisabled: 0, patternsRequested: true };
+    writeSnapshot(dir, degradedSnap(degraded));
+    const bump = setInterval(() => writeSnapshot(dir, degradedSnap(degraded)), 200);
+    const errors = await stallError(dir, 50, 2500);
+    clearInterval(bump);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /patternsSource='bundled'/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The issue's own scenario: a busy session whose watcher carries one bad
+// regex never goes silent, so the silence-gated publisher checks never run
+// for it at all — only the degradation tick can see the breach.
+test('stallAfterMs reports degraded detectors while events keep arriving (busy session)', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 's.jsonl');
+  try {
+    const degraded = { patternsSource: 'patterns-dir', detectorsDisabled: 1 };
+    writeSnapshot(dir, degradedSnap(degraded));
+    writeFileSync(log, eventLine('idle'));
+    const sub = new Subscriber({ session: 's', runDir: dir, fromBeginning: true, stallAfterMs: 50 });
+    const errors = [];
+    const events = [];
+    sub.on('error', e => errors.push(e));
+    sub.on('event', e => events.push(e));
+    const done = sub.start();
+    try {
+      await waitFor(() => events.length >= 1);
+      // Well-formed events keep arriving, so the log is never silent and
+      // lastDataAt keeps refreshing: only the degradation tick can error.
+      const feed = setInterval(() => appendFileSync(log, eventLine('idle')), 100);
+      const bump = setInterval(() => writeSnapshot(dir, degradedSnap(degraded)), 200);
+      await new Promise(r => setTimeout(r, 2500));
+      clearInterval(feed);
+      clearInterval(bump);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0].message, /detectorsDisabled=1/);
+      assert.ok(events.length > 1, 'the log stayed busy throughout');
+    } finally {
+      sub.stop();
+      await done;
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when the bundled set is classifying and none was requested', async () => {
+  const dir = makeRunDir();
+  try {
+    // patternsSource 'bundled' with no patternsRequested is the healthy
+    // no---patterns-dir run; only a requested dir makes a fallback a breach.
+    const healthy = { patternsSource: 'bundled', detectorsDisabled: 0 };
+    writeSnapshot(dir, degradedSnap(healthy));
+    const bump = setInterval(() => writeSnapshot(dir, degradedSnap(healthy)), 200);
+    const errors = await stallError(dir, 50, 1500);
+    clearInterval(bump);
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when the requested patterns-dir is the set classifying', async () => {
+  const dir = makeRunDir();
+  try {
+    const healthy = { patternsSource: 'patterns-dir', detectorsDisabled: 0, patternsRequested: true };
+    writeSnapshot(dir, degradedSnap(healthy));
+    const bump = setInterval(() => writeSnapshot(dir, degradedSnap(healthy)), 200);
+    const errors = await stallError(dir, 50, 1500);
+    clearInterval(bump);
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when a degraded publisher is repaired before the window elapses', async () => {
+  const dir = makeRunDir();
+  try {
+    // The first snapshot is degraded, every rewrite after it is healthy —
+    // a watcher restarted on a fixed pattern set — so the clock the first
+    // observation started never reaches the stall window.
+    writeSnapshot(dir, degradedSnap({ patternsSource: 'patterns-dir', detectorsDisabled: 3 }));
+    const bump = setInterval(() => {
+      writeSnapshot(dir, degradedSnap({ patternsSource: 'patterns-dir', detectorsDisabled: 0, patternsRequested: true }));
+    }, 200);
+    const errors = await stallError(dir, 50, 2500);
+    clearInterval(bump);
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stallAfterMs stays quiet when a degraded snapshot is never rewritten', async () => {
+  const dir = makeRunDir();
+  try {
+    // A snapshot a dead or hung publisher left behind stays readable (and
+    // fresh for 60 s) but is re-read, not rewritten: only a live publisher's
+    // rewrites accumulate evidence, and the dead publisher itself is the
+    // silence stall's breach, not this check's.
+    writeSnapshot(dir, degradedSnap({ patternsSource: 'patterns-dir', detectorsDisabled: 2 }));
+    const errors = await stallError(dir, 50, 1500);
+    assert.equal(errors.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 // #575: the shared stats/watch.json is replaced by every watcher in the run
 // dir, so a live sibling masked a dead publisher. The per-session
 // stats/watch-<session>.json is the evidence the stall check must use.

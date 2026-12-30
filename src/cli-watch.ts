@@ -205,6 +205,11 @@ export function cmdWatch(args: string[]): void {
           ...watcher.stats(), ...watcher.classificationStats(), logRotations, logRotationFailures,
           statsWriteFailures, diagnosticsWriteFailures,
           patternsSource: provenance.source, detectorsDisabled: provenance.detectorsDisabled,
+          // #869: patternsSource alone cannot prove a fallback — the
+          // subscriber judging this watcher needs to know a --patterns-dir
+          // was requested at all, the fact the session-less stall monitor
+          // gets from its own patternsDir option.
+          patternsRequested: flags['patterns-dir'] !== undefined,
         }, runDir, session)) statsWriteFailures++;
       };
       reportStats();
@@ -245,6 +250,7 @@ export function cmdWatch(args: string[]): void {
         if (writeLocalStats('classify', {
           ...watcher.stats(), ...watcher.classificationStats(), statsWriteFailures, diagnosticsWriteFailures,
           patternsSource: provenance.source, detectorsDisabled: provenance.detectorsDisabled,
+          patternsRequested: flags['patterns-dir'] !== undefined,
         }, runDir)) lastStatsWriteOkAt = Date.now();
         else statsWriteFailures++;
       };
