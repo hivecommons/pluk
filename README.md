@@ -741,7 +741,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 |--------|-----------|---------|
 | `attach` | `(opts: AttachOptions) => void` | One-command setup: session on tmux (default) or a control-socket backend + CLI + pluk pipe-pane + an optional companion (the rationguard watcher, or any command via `companion`). See the example above. |
 | `AttachOptions` | type | Options for `attach`: see the table below. |
-| `CompanionSpec` | type | A companion command `attach` spawns, reaps and counts per session: `{ bin?: string; head: string[]; args?: string[] }` — `bin` the command as shell words (required to spawn), `head` the leading argv between it and the session name (rationguard's is `['watch']`), `args` extra flags appended after pluk's own `--run-dir=`. The spawn argv, the stale-instance reap and the sessions count are all derived from the spec (#845). |
+| `CompanionSpec` | type | A companion command `attach` spawns and reaps per session: `{ bin?: string; head: string[]; args?: string[] }` — `bin` the command as shell words (required to spawn), `head` the leading argv between it and the session name (rationguard's is `['watch']`), `args` extra flags appended after pluk's own `--run-dir=`. The spawn argv and the stale-instance reap are derived from the spec (#845); the `pluk sessions` watcher count is not — it covers only the rationguard sugar, so a session attached with a different companion reports `0` there (`SessionInfo.rationguardWatchers`). |
 | `send` | `(opts: SendOptions) => void` | Inject text into a running session, on tmux or behind a control socket (what `pluk send` and rationguard rebuttals use). |
 | `SendOptions` | type | Options for `send`: see the table below. |
 
