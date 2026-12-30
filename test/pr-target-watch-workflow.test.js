@@ -30,11 +30,16 @@ const close = step(workflow, 'Close the startup-failure alert once runs start ag
 // the detect step's jq strips before fromdateiso8601). Ages are relative to
 // now so the one-day window is exercised on every run of this test.
 const iso = (minutesAgo) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
-const run = (over) => ({
-  id: 1, name: 'PR Verifier', conclusion: 'success', status: 'completed',
-  created_at: iso(60), html_url: 'https://github.com/hivecommons/pluk/actions/runs/1',
-  ...over,
-});
+const run = (over) => {
+  const merged = {
+    id: 1, name: 'PR Verifier', conclusion: 'success', status: 'completed',
+    created_at: iso(60), ...over,
+  };
+  // GitHub's html_url for a run always ends with that run's id, so the
+  // fixture must derive it from the merged id — a hardcoded URL left the
+  // summary assertion below checking runs/1 against ids 11 and 12.
+  return { html_url: `https://github.com/hivecommons/pluk/actions/runs/${merged.id}`, ...merged };
+};
 
 // Runs the detect step's actual shell with `gh api` mocked to emit the given
 // pages, and returns what it wrote to $GITHUB_OUTPUT.
