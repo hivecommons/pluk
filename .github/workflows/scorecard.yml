@@ -17,8 +17,11 @@ permissions:
 
 jobs:
   analysis:
+    # No `secrets:` — the pinned reusable declares no named secret; its
+    # scorecard run and SARIF upload use only the automatically generated
+    # GITHUB_TOKEN, which reaches a called workflow without any secrets
+    # passing (#814, #847).
     uses: hivecommons/infra/.github/workflows/reusable-scorecard.yml@1416d68a1fd5bd475b96c8ddfcffc8539bfa6b08 # main@2026-09-24
-    secrets: inherit
 
   # The scheduled run is triggered by the Actions bot, so GitHub's own failure
   # emails have no recipient — the same rationale publish.yml's notify job
