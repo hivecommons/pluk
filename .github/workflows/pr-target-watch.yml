@@ -79,11 +79,16 @@ jobs:
             recovered=true
           fi
           summary="$(printf '%s' "$failures" | jq -r '[ .[] | "\(.name) (run \(.id)): \(.html_url)" ] | join("; ")')"
+          # Run names can come from pull request titles. A random delimiter
+          # keeps a line break in one from setting another output.
+          delimiter="summary_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
           {
             echo "count=$count"
             echo "blocked=$blocked"
             echo "recovered=$recovered"
-            echo "summary=$summary"
+            echo "summary<<$delimiter"
+            printf '%s\n' "$summary"
+            echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
           if [ "$blocked" = true ]; then
             verdict="blocked: $count pull_request_target run(s) ended in startup_failure in the last day"

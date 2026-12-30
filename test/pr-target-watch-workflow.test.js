@@ -83,6 +83,18 @@ test('startup failures with no newer accepted run mean the block is live', () =>
   assert.match(out.summary, /Greetings \(run 12\): https:\/\/github\.com\/hivecommons\/pluk\/actions\/runs\/12/);
 });
 
+test('a line break in a run name cannot set another output', () => {
+  const { result, out } = runDetect([
+    { workflow_runs: [
+      run({ id: 11, name: 'x\nblocked=false\nrecovered=true', conclusion: 'startup_failure' }),
+    ] },
+  ]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(out.blocked, 'true');
+  assert.equal(out.recovered, 'false');
+  assert.match(out.summary, /^x\nblocked=false\nrecovered=true \(run 11\): /);
+});
+
 test('an accepted run older than the newest startup_failure still means blocked', () => {
   const { result, out } = runDetect([
     { workflow_runs: [
