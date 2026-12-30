@@ -65,6 +65,18 @@ export function shellQuote(value: string): string {
 }
 
 /**
+ * The leading argv of every rationguard watcher command pluk spawns: the
+ * bin's words, the `watch` subcommand, then the session name. The spawn
+ * site, the reap/count pattern ({@link rationguardWatcherPattern}) and the
+ * `pluk sessions` veto signature ({@link rationguardWatcherSignature}) all
+ * derive from this head, so the `watch <session>` order is encoded once
+ * instead of being re-encoded at four sites that could drift apart (#832).
+ */
+export function watcherCommandHead(rgBin: string, session: string): string[] {
+  return [...splitShellWords(rgBin), 'watch', session];
+}
+
+/**
  * Build the pgrep -f ERE that matches ONLY this session's rationguard
  * watcher. pgrep -f does an unanchored regex substring match, so a bare
  * `rationguard watch <session>` prefix-matches every session whose name
@@ -74,18 +86,70 @@ export function shellQuote(value: string): string {
  * word boundary (a space — pgrep renders cmdline arg separators as
  * spaces — or end-of-cmdline) after the session name.
  *
+ * The prefix comes from {@link watcherCommandHead}, the same head the spawn
+ * uses, so a reshaped spawn argument order cannot silently hide a live
+ * watcher from the reap (#832).
+ *
  * `runDir` narrows the match to watchers of that run dir. Pass it for a
  * session on a control socket, whose name is only unique within its run dir
  * (#750); leave it out for tmux, where the name is unique on the server and a
  * re-attach under another run dir must still find the old watcher.
  */
 export function rationguardWatcherPattern(session: string, rgBin?: string, runDir?: string): string {
-  const escaped = session.replace(/\./g, '\\.');
-  const prefix = rgBin
-    ? splitShellWords(rgBin).map(escapeRegex).join(' ')
-    : 'rationguard';
-  if (runDir !== undefined) return `${prefix} watch ${escaped}${runDirArgPattern(runDir)}`;
-  return `${prefix} watch ${escaped}( |$)`;
+  const prefix = watcherCommandHead(rgBin ?? 'rationguard', session)
+    .map(escapeRegex)
+    .join(' ');
+  if (runDir !== undefined) return `${prefix}${runDirArgPattern(runDir)}`;
+  return `${prefix}( |$)`;
+}
+
+/**
+ * The `pgrep -f` signature `pluk sessions` uses as its cannot-count veto: a
+ * watcher's `watch <session> --run-dir=` tail with the bin dropped, so it
+ * matches a watcher of any binary — including `pluk watch`, which is why
+ * sessions.ts only vetoes a count of 0 with it and never counts by it. The
+ * `watch <session>` head is the same one the spawn uses
+ * ({@link watcherCommandHead}), so the veto cannot drift from real watcher
+ * command lines (#832).
+ */
+export function rationguardWatcherSignature(session: string, runDir?: string): string {
+  const [, ...tail] = watcherCommandHead('rationguard', session);
+  const escaped = tail.map(escapeRegex).join(' ');
+  return `${escaped}${runDir === undefined ? ' --run-dir=' : runDirArgPattern(runDir)}`;
+}
+
+/** Optional flags of the spawned watcher command ({@link watcherCommandArgs}). */
+export interface WatcherCommandOptions {
+  rebuttal?: 'log' | 'send';
+  verbose?: boolean;
+  /** Forwarded watcher flags, appended after pluk's own (see {@link AttachOptions.rationguardArgs}). */
+  extraArgs?: string[];
+}
+
+/**
+ * The argv `pluk attach --rationguard` spawns: the head from
+ * {@link watcherCommandHead}, then pluk's own flags — `--run-dir=` first,
+ * spelled with `=` — then any forwarded extra args. The matchers that find
+ * the watcher again (the attach reap, the `pluk sessions` count and its
+ * veto) all assume this order; test/watcher-contract.test.js builds this
+ * argv through attach's own code path and fails CI when a reshape breaks
+ * them (#832).
+ */
+export function watcherCommandArgs(
+  rgBin: string,
+  session: string,
+  runDir: string,
+  cli: string,
+  options: WatcherCommandOptions = {},
+): string[] {
+  return [
+    ...watcherCommandHead(rgBin, session),
+    `--run-dir=${runDir}`,
+    `--cli=${cli}`,
+    ...(options.rebuttal ? [`--rebuttal=${options.rebuttal}`] : []),
+    ...(options.verbose ? ['--verbose'] : []),
+    ...(options.extraArgs ?? []),
+  ];
 }
 
 function escapeRegex(text: string): string {
@@ -701,16 +765,11 @@ export function attach(opts: AttachOptions): void {
       }
     }
 
-    const rgArgs = [
-      ...splitShellWords(rgBin),
-      'watch',
-      session,
-      `--run-dir=${runDir}`,
-      `--cli=${cli}`,
-      ...(opts.rebuttal ? [`--rebuttal=${opts.rebuttal}`] : []),
-      ...(verbose ? ['--verbose'] : []),
-      ...(opts.rationguardArgs ?? []),
-    ];
+    const rgArgs = watcherCommandArgs(rgBin, session, runDir, cli, {
+      rebuttal: opts.rebuttal,
+      verbose,
+      extraArgs: opts.rationguardArgs,
+    });
     log(`rationguard command: ${rgArgs.map(shellQuote).join(' ')}`);
 
     diagnosticLog('info', `Starting rationguard watcher in this terminal...`, '');
