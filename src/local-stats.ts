@@ -3,6 +3,69 @@ import { join } from 'node:path';
 import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSessionName } from './run-dir.js';
 
 /**
+ * Commands that publish a local stats snapshot (#841). This module is the
+ * single owner of the snapshot filename grammar
+ * `<run-dir>/stats/<command>-<session>.json` (plus the shared
+ * `<command>.json` fallback): every other module builds or parses those
+ * names through {@link statsSnapshotName} and {@link parseStatsSnapshotName}
+ * instead of re-encoding the grammar by hand.
+ */
+export const LOCAL_STATS_COMMANDS = ['watch', 'send', 'subscribe', 'classify'] as const;
+
+/** A command that publishes a local stats snapshot. */
+export type LocalStatsCommand = (typeof LOCAL_STATS_COMMANDS)[number];
+
+/**
+ * Commands whose session-attributed publishers write a per-session stats
+ * twin (`stats/<command>-<session>.json`): `watch` and `subscribe` run for
+ * one session, while `send` is run-dir-wide and `classify` is the
+ * session-less pipe (it must never write `stats/watch.json`, #643). A new
+ * command added here is pruned by `pluk clean` and parsed as a twin the
+ * moment it goes through the same parser; a session'd command missing from
+ * this list is the unbounded-growth regression of #599/#647 again.
+ */
+export const SESSION_STATS_COMMANDS = ['watch', 'subscribe'] as const;
+
+/** A command whose session-attributed publishers write a per-session stats twin. */
+export type SessionStatsCommand = (typeof SESSION_STATS_COMMANDS)[number];
+
+/** A parsed stats snapshot filename stem: a command plus, on a twin, its session. */
+export interface StatsSnapshotName {
+  command: LocalStatsCommand;
+  /** Present only on a per-session twin; never empty. */
+  session?: string;
+}
+
+/**
+ * The snapshot filename for `command`, shared (`<command>.json`) or
+ * session-attributed (`<command>-<session>.json`). The single builder of
+ * both shapes; writers and readers must not spell the name inline.
+ */
+export function statsSnapshotName(command: LocalStatsCommand, session?: string): string {
+  return session === undefined ? `${command}.json` : `${command}-${session}.json`;
+}
+
+/**
+ * Parse a `stats/` entry's stem (the filename minus `.json`) back into its
+ * command and session, or null when the stem is not a name this grammar
+ * owns (an unknown command, a twin of a command that has none, or an empty
+ * session like `watch-`). The single parser of both shapes; scans of the
+ * stats dir (`pluk clean`, `pluk sessions`) must not re-derive the
+ * `<command>-` prefix by hand.
+ */
+export function parseStatsSnapshotName(stem: string): StatsSnapshotName | null {
+  for (const command of LOCAL_STATS_COMMANDS) {
+    if (stem === command) return { command };
+  }
+  for (const command of SESSION_STATS_COMMANDS) {
+    if (!stem.startsWith(`${command}-`)) continue;
+    const session = stem.slice(command.length + 1);
+    return session.length === 0 ? null : { command, session };
+  }
+  return null;
+}
+
+/**
  * Publish the latest process snapshot, never a cross-process aggregate.
  * Fixed filenames and counter keys keep the local scrape surface bounded.
  * Rename a private staging file so readers see complete JSON, and an existing
@@ -26,7 +89,7 @@ import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSe
  * would keep it fresh while a real watcher is dead (#643).
  */
 export function writeLocalStats(
-  command: 'watch' | 'send' | 'subscribe' | 'classify',
+  command: LocalStatsCommand,
   counters: object,
   runDir?: string,
   session?: string,
@@ -55,8 +118,8 @@ export function writeLocalStats(
       }) + '\n');
       renameSync(file, join(dir, name));
     };
-    publish(`${command}.json`, {});
-    if (session !== undefined) publish(`${command}-${session}.json`, { session });
+    publish(statsSnapshotName(command), {});
+    if (session !== undefined) publish(statsSnapshotName(command, session), { session });
     return true;
   } catch {
     // A read-only or unsafe run dir must never break the event stream or send.
@@ -92,7 +155,7 @@ export const LOCAL_STATS_INTERVAL_MS = 30_000;
  * run dir replace the file, so its freshness only proves some pipe is alive.
  */
 export function readLocalStatsUpdatedAt(
-  command: 'watch' | 'send' | 'subscribe' | 'classify',
+  command: LocalStatsCommand,
   runDir?: string,
   session?: string,
 ): number | null {
@@ -100,7 +163,7 @@ export function readLocalStatsUpdatedAt(
     // The session is a snapshot filename segment; reject anything that could
     // traverse out of the private run dir, as writeLocalStats does.
     if (session !== undefined) validateSessionName(session);
-    const name = session === undefined ? `${command}.json` : `${command}-${session}.json`;
+    const name = statsSnapshotName(command, session);
     const raw = readFileSync(join(resolveRunDir(runDir), 'stats', name), 'utf-8');
     const parsed = JSON.parse(raw) as { updated_at?: unknown };
     const ms = typeof parsed.updated_at === 'string' ? Date.parse(parsed.updated_at) : NaN;

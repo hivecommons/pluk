@@ -8,6 +8,7 @@ import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { sanitizeField } from './ansi.js';
 import { log } from './diagnostics.js';
 import { controlPipeDetached } from './control.js';
+import { statsSnapshotName } from './local-stats.js';
 import { tmuxPanePipeActive } from './tmux.js';
 
 const POLL_INTERVAL_MS = 200;
@@ -566,13 +567,13 @@ export class Subscriber extends EventEmitter {
   private async publisherDeadReason(): Promise<string | null> {
     let raw: string;
     try {
-      raw = await readFile(join(this.runDir, 'stats', `watch-${this.session}.json`), 'utf8');
+      raw = await readFile(join(this.runDir, 'stats', statsSnapshotName('watch', this.session)), 'utf8');
     } catch (err) {
       // An unreadable per-session snapshot counts as dead, like the shared one.
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return SNAPSHOT_STALE_REASON;
       // No per-session snapshot: an older publisher only writes the shared file.
       try {
-        raw = await readFile(join(this.runDir, 'stats', 'watch.json'), 'utf8');
+        raw = await readFile(join(this.runDir, 'stats', statsSnapshotName('watch')), 'utf8');
       } catch {
         return SNAPSHOT_STALE_REASON;
       }
