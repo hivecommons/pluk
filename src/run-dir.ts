@@ -13,7 +13,6 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
 import { envPositiveInt } from './env.js';
 
 const PRIVATE_DIR_MODE = 0o700;

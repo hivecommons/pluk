@@ -336,3 +336,15 @@ test('tool_call_started: input_preview truncation never splits a base + combinin
   assert.equal(preview, head + accented);
   assert.equal(Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(preview)).length, 120);
 });
+
+test('payload fields that carry the line are bounded to 1000 graphemes', () => {
+  const big = 'x'.repeat(5000);
+  const err = makeClassifier().classify('Error: ' + big);
+  assert.ok(err);
+  assert.equal(err.type, 'error');
+  assert.equal(err.data.message.length, 1000);
+  const rl = makeClassifier().classify('Claude usage limit reached. ' + big);
+  assert.ok(rl);
+  assert.equal(rl.type, 'rate_limit');
+  assert.equal(rl.data.message.length, 1000);
+});
