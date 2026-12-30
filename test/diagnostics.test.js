@@ -214,8 +214,12 @@ test('startDiagnostics falls back to the default period for a bad value and surv
 });
 
 test('pluk watch --diagnostics prints a final summary on stderr and keeps stdout pure JSONL', () => {
+  // This spawned watcher asserts nothing about the deferred idle verdict, so
+  // shrink its EOF flush window (#822) — per spawn, because the in-process
+  // flush-timer test above must keep exercising the real window.
   const res = spawnSync(process.execPath, [CLI, 'watch', 'diag-cli', '--cli=claude', '--diagnostics'], {
     encoding: 'utf-8', timeout: 30000, input: 'Error: one\nplain line\n',
+    env: { ...process.env, PLUK_STATE_FLUSH_MS: '50' },
   });
   assert.equal(res.status, 0, res.stderr);
   const events = res.stdout.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));

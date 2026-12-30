@@ -17,6 +17,14 @@ import { Subscriber } from '../dist/subscriber.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 const FAST_TIMERS = join(process.cwd(), 'test', 'fixtures', 'fast-timers.mjs');
+
+// No watcher spawned below asserts the deferred idle verdict the EOF flush
+// window exists to deliver, so shrink it from the 3 s default so children
+// exit at stdin EOF in milliseconds instead of waiting the window out
+// (#822). Set at module load, before any child spawns.
+// test/cli-watch-eof-flush.test.js keeps the real window.
+process.env.PLUK_STATE_FLUSH_MS = '50';
+
 const parseLines = text => text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
 const patterns = parsePatternsContent("IDLE_PATTERN='^idle$'\nWORKING_PATTERNS='^working$'\nERROR_PATTERN='^error$'\nTRUST_DIALOG_PATTERN='^blocked$'\n", 'private-cli');
 

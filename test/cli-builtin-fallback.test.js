@@ -13,6 +13,13 @@ import { BUILTIN_PATTERNS } from '../dist/patterns.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
+// No watcher spawned below asserts the deferred idle verdict the EOF flush
+// window exists to deliver, so shrink it from the 3 s default so children
+// exit at stdin EOF in milliseconds instead of waiting the window out
+// (#822). Set at module load, before any child spawns.
+// test/cli-watch-eof-flush.test.js keeps the real window.
+process.env.PLUK_STATE_FLUSH_MS = '50';
+
 // Copies dist/ + package.json (but NOT patterns/) into a scratch dir so
 // bundledPatternsDir() resolves to a path that does not exist.
 function withStrippedInstall(t, fn) {

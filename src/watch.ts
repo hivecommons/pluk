@@ -29,6 +29,33 @@ function positiveNumberOr(value: number | undefined, fallback: number): number {
 }
 
 /**
+ * Stream mode: how long the EOF flush keep-alive waits after the last line —
+ * the state debounce plus a second of slack for the classifier's one-second
+ * clock resolution, so a verdict still deferred at stdin EOF is resolved (and
+ * delivered) before the process exits (#453).
+ */
+const STATE_FLUSH_WINDOW_MS = STATE_DEBOUNCE_SECONDS * 1000 + 1000;
+
+/**
+ * `PLUK_STATE_FLUSH_MS` overrides {@link STATE_FLUSH_WINDOW_MS} in
+ * milliseconds. The window is load-bearing in production, but a test harness
+ * that spawns `pluk watch`, feeds it a line and ends stdin otherwise waits
+ * out the whole window for the child to exit even when it asserts nothing
+ * about the deferred verdict the window exists to deliver (#822); this knob
+ * lets those tests opt out. Unset, empty or not a positive integer keeps the
+ * default, so production behavior is unchanged. The classifier's own debounce
+ * is not affected — a window shorter than the default can simply exit before
+ * a deferred verdict resolves, dropping it, which is why the deferred-verdict
+ * coverage (test/cli-watch-eof-flush.test.js) stays on the real window.
+ */
+function stateFlushWindowMs(): number {
+  const raw = process.env['PLUK_STATE_FLUSH_MS'];
+  if (!raw) return STATE_FLUSH_WINDOW_MS;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : STATE_FLUSH_WINDOW_MS;
+}
+
+/**
  * Bounded aggregate health counters for one watcher. Every field is a count
  * over a fixed category — never a session name, raw terminal output, or any
  * other user-provided value — so the snapshot is safe to log locally.
@@ -319,7 +346,7 @@ export function watch(opts: WatchOptions): WatchHandle {
       } catch {
         stats.classifyErrors++;
       }
-    }, STATE_DEBOUNCE_SECONDS * 1000 + 1000);
+    }, stateFlushWindowMs());
     flushTimer.unref();
   };
 
