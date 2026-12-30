@@ -69,8 +69,9 @@ events. The same forwarding from any other trigger hands the same full
 secret set to the called reusable and widens silently with every secret
 added to the repository, so #847 dropped it from the remaining callers
 (`add-help-wanted.yml`, `feedback.yml`, `scorecard.yml`, `stale.yml`,
-`label-helper.yml` — the last two also fire on events any GitHub user can
-trigger). None is needed:
+`label-helper.yml`; `label-helper.yml` and `add-help-wanted.yml` fire on
+comment events, although #853 now admits only OWNER/MEMBER/COLLABORATOR
+commenters). None is needed:
 
 - The pinned `hivecommons/infra` reusables that `pr-verifier.yml` and
   `greetings.yml` call declare no `on.workflow_call.secrets` at all and read

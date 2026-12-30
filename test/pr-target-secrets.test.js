@@ -7,10 +7,11 @@
 // opening or editing a PR. The same forwarding from any other trigger hands
 // the same full secret set to every called reusable workflow, widens with
 // every secret added to the repository, and (for label-helper and
-// add-help-wanted) is partly reachable by any GitHub user too, so #847
+// add-help-wanted) is partly reachable from comment events too, so #847
 // dropped it everywhere: no pluk workflow may use `secrets: inherit`. None
-// of the infra reusables the repository calls needs a named secret: they
-// declare no `on.workflow_call.secrets` at all and read only the
+// of the infra reusables the repository calls needs `inherit`: they declare
+// no named secret (apart from the `token` secret of reusable-ai-fix and
+// reusable-copilot-automation, passed by name) and read only the
 // automatically generated `GITHUB_TOKEN`, which is created for every
 // workflow run, is always present in a called workflow's `secrets` context
 // (its permissions can only be maintained or reduced through a workflow
@@ -32,7 +33,7 @@ const workflows = readdirSync(new URL('../.github/workflows/', import.meta.url))
   .map((name) => [name, readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8')]);
 
 test('no workflow forwards repository secrets via inherit', () => {
-  const offenders = workflows.filter(([, workflow]) => /^ *secrets: inherit[ \t]*$/m.test(workflow));
+  const offenders = workflows.filter(([, workflow]) => /^ *secrets:[ \t]+inherit[ \t]*(#.*)?$/m.test(workflow));
   assert.deepEqual(
     offenders.map(([name]) => name),
     [],
