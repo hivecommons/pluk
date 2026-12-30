@@ -22,6 +22,13 @@ import { join } from 'node:path';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
 
+// No watcher spawned below asserts the deferred idle verdict the EOF flush
+// window exists to deliver, so shrink it from the 3 s default so children
+// exit at stdin EOF in milliseconds instead of waiting the window out
+// (#822). Set at module load, before any child spawns.
+// test/cli-watch-eof-flush.test.js keeps the real window.
+process.env.PLUK_STATE_FLUSH_MS = '50';
+
 let scratch; // per-run temp root
 let stubBin; // dir holding fake tmux (has-session fails => not alive)
 let aliveBin; // dir holding fake tmux that reports live sessions
