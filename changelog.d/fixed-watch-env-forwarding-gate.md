@@ -1,1 +1,0 @@
-- `test/env-var-contract.test.js` now fails when a `PLUK_*` knob read in `src/` is neither in `FORWARDED_WATCH_ENV` (the settings `pluk attach` prefixes onto the pipe-pane watcher command) nor on an explicit exclusion list with a reason, so a new watch-path knob can no longer be silently dropped in the production pipe-pane deployment (#862).

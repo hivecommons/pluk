@@ -1,1 +1,0 @@
-- `pluk send` and the launch keys `pluk attach` sends no longer hang forever after the keys are sent when a crashed process left a stale `stats/.send-lock` that cannot be removed (for example on a filesystem remounted read-only). The wait is now bounded, and the send totals are then updated without the lock, with a warning.

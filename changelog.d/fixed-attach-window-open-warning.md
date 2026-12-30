@@ -1,1 +1,0 @@
-- `pluk attach --rationguard` now warns, with the reason `osascript` gave, when it cannot open an iTerm2 or Terminal window (for example when macOS refuses the automation permission). It still prints the manual attach command.

@@ -1,1 +1,0 @@
-- `PLUK_LOG_MAX_BYTES` and `PLUK_LOG_KEEP_LINES` now print a one-time stderr warning when set to an invalid value (still falling back to the default), and the README documents the fallback (#818).
