@@ -495,3 +495,21 @@ test('rotateLogFileIfNeeded never drops the newest line, even when it alone exce
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('logMaxBytes/logKeepLines warn once on stderr when a set value is invalid', () => {
+  const lines = [];
+  const orig = console.error;
+  console.error = (m) => lines.push(String(m));
+  try {
+    withEnv({ PLUK_LOG_MAX_BYTES: '500KB-warn', PLUK_LOG_KEEP_LINES: '0' }, () => {
+      assert.strictEqual(logMaxBytes(), DEFAULT_LOG_MAX_BYTES);
+      assert.strictEqual(logMaxBytes(), DEFAULT_LOG_MAX_BYTES);
+      assert.strictEqual(logKeepLines(), DEFAULT_LOG_KEEP_LINES);
+    });
+  } finally {
+    console.error = orig;
+  }
+  assert.strictEqual(lines.length, 2);
+  assert.match(lines[0], /PLUK_LOG_MAX_BYTES is not a positive integer.*500KB-warn.*10485760/);
+  assert.match(lines[1], /PLUK_LOG_KEEP_LINES is not a positive integer/);
+});

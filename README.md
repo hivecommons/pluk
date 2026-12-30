@@ -208,18 +208,19 @@ name.
 | Variable | Default | What it does |
 |----------|---------|---------------|
 | `PLUK_RUN_DIR` | `$XDG_RUNTIME_DIR/pluk`, else `<tmpdir>/pluk-<uid>` | Directory for session metadata and JSONL event logs. The default is volatile storage: `$XDG_RUNTIME_DIR` (`/run/user/<uid>` under systemd) is a tmpfs wiped on reboot and removed on full logout, and `<tmpdir>` (`/tmp`) is tmpfs or age-cleaned by systemd-tmpfiles on many distros, so logs and stats there are silently destroyed by a reboot or full logout. Point `PLUK_RUN_DIR` at persistent storage if you need the logs and stats after the fact (incident forensics, rollback fleet enumeration) |
-| `PLUK_LOG_MAX_BYTES` | `10485760` (10 MiB) | Positive integer byte cap for a session's event log: once exceeded, the log is trimmed to the newest lines that fit under it |
+| `PLUK_LOG_MAX_BYTES` | `10485760` (10 MiB) | Positive integer byte cap for a session's event log: once exceeded, the log is trimmed to the newest lines that fit under it. An invalid value (not a positive integer, e.g. `10MB`) falls back to the default with a one-time stderr warning |
 | `PLUK_LOG_FORMAT` | `text` | Set exactly `json` for one `{"ts":"...","level":"info","message":"..."}` JSON object per pluk stderr diagnostic (`ts` is ISO 8601 wall-clock time, so a redirected log can be aligned with an incident timeline); other values retain human-readable text. `--diagnostics` health summaries are always JSON and unaffected by this variable |
-| `PLUK_LOG_KEEP_LINES` | `5000` | Positive integer; keep up to this many trailing lines across rotation, within the `PLUK_LOG_MAX_BYTES` cap |
+| `PLUK_LOG_KEEP_LINES` | `5000` | Positive integer; keep up to this many trailing lines across rotation, within the `PLUK_LOG_MAX_BYTES` cap. An invalid value falls back to the default with a one-time stderr warning |
 | `PLUK_LOG_RETENTION_DAYS` | *(unset)* | Positive integer; default retention age in days for `pluk clean`, which prunes the event log and per-session stats snapshot of a session that no longer exists (in tmux or behind a control socket) once the file's mtime is at least this old. Unset or invalid keeps retention off (`pluk clean` then requires `--older-than`) |
 | `PLUK_RATIONGUARD_BIN` | *(unset)* | Rationguard command for `pluk attach --rationguard` when it is not on `PATH`; same as `--rationguard-bin` |
 | `PLUK_SESSION_BACKEND` | `tmux` | What hosts the sessions `pluk attach` creates: `tmux` or `libghostty`; same as `--backend`, and an invalid value exits 2 the same way |
+| `PLUK_STATE_FLUSH_MS` | `3000` | Positive integer; milliseconds a stream-mode `pluk watch` keeps running after stdin EOF so a state verdict still deferred by the debounce is flushed before exit (#453). The default is the 2 s state debounce plus 1 s of clock slack; a smaller value can exit before the verdict resolves and drop it, so this is a knob for test harnesses that spawn `pluk watch`, feed it input and wait for the child to exit, not for production tuning. Unset or invalid keeps the default |
 | `PLUK_CRUX_SESSION_BIN` | `crux-session` on `PATH` | The `crux-session` executable that `--backend=libghostty` starts |
 | `NO_COLOR` | *(unset)* | When set, `pluk --help`, `pluk sessions`, `pluk patterns` and all stderr diagnostics are written without ANSI colour codes even on a TTY (colour is already off when the stream is not a TTY) |
 
 `PLUK_LOG_MAX_BYTES`, `PLUK_LOG_KEEP_LINES` and `PLUK_LOG_FORMAT` are read by the `pluk watch` that writes the log. `tmux pipe-pane` runs that watcher under the tmux server's environment, not your shell's, so `pluk attach` forwards all three on the pipe-pane command line (alongside `PLUK_RUN_DIR`) when they are set in the shell that runs it. When wiring `pipe-pane` by hand as above, prefix them onto the command yourself, e.g. `"PLUK_RUN_DIR=$PLUK_RUN_DIR PLUK_LOG_MAX_BYTES=1000000 pluk watch ..."`.
 
-`PLUK_LOG_RETENTION_DAYS` is different: it is read by `pluk clean`, a command you (or your scheduler) run in your own shell, so `attach` never forwards it to the pipe-pane watcher.
+`PLUK_LOG_RETENTION_DAYS` is different: it is read by `pluk clean`, a command you (or your scheduler) run in your own shell, so `attach` never forwards it to the pipe-pane watcher. `attach` does not forward `PLUK_STATE_FLUSH_MS` either — it is a test-harness knob, and a production watcher should keep the full flush window.
 
 </details>
 

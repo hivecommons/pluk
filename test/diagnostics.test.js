@@ -52,7 +52,10 @@ test('watch counts swallowed input errors and classification failures instead of
   const s = handle.stats();
   assert.equal(s.emitErrors, 1, 'onEvent throwing is swallowed and counted as a sink failure');
   assert.equal(s.classifyErrors, 0, 'a sink failure is not a classifier failure');
-  assert.ok(s.inputErrors >= 1, 'input error is swallowed and counted');
+  // Exactly one: readline forwards the input stream's 'error' to the
+  // interface too, and a second listener on the interface used to double the
+  // count (#825).
+  assert.equal(s.inputErrors, 1, 'input error is swallowed and counted once');
 });
 
 test('watch still counts classifier failures as classifyErrors', async () => {
@@ -214,8 +217,12 @@ test('startDiagnostics falls back to the default period for a bad value and surv
 });
 
 test('pluk watch --diagnostics prints a final summary on stderr and keeps stdout pure JSONL', () => {
+  // This spawned watcher asserts nothing about the deferred idle verdict, so
+  // shrink its EOF flush window (#822) — per spawn, because the in-process
+  // flush-timer test above must keep exercising the real window.
   const res = spawnSync(process.execPath, [CLI, 'watch', 'diag-cli', '--cli=claude', '--diagnostics'], {
     encoding: 'utf-8', timeout: 30000, input: 'Error: one\nplain line\n',
+    env: { ...process.env, PLUK_STATE_FLUSH_MS: '50' },
   });
   assert.equal(res.status, 0, res.stderr);
   const events = res.stdout.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));

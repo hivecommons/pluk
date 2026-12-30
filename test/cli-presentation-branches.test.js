@@ -28,6 +28,12 @@ const CLI = join(process.cwd(), 'dist', 'cli.js');
 const INJECT_FAULT = join(process.cwd(), 'test', 'fixtures', 'inject-fault.mjs');
 const FAULT_MARKER = 'PLUK_TEST_FAULT_INJECTED';
 
+// No watcher spawned below asserts the deferred idle verdict the EOF flush
+// window exists to deliver, so shrink it from the 3 s default so children
+// exit at stdin EOF in milliseconds instead of waiting the window out
+// (#822). Set at module load, before any child spawns.
+// test/cli-watch-eof-flush.test.js keeps the real window.
+process.env.PLUK_STATE_FLUSH_MS = '50';
 
 let scratch;
 let stubBin;
