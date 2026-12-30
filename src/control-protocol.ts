@@ -29,12 +29,12 @@ export interface ControlReply {
 const CALL_TIMEOUT_MS = 4000;
 
 /**
- * `PLUK_CONTROL_CALL_TIMEOUT_MS` overrides {@link CALL_TIMEOUT_MS} (and is read
- * per call, so the child process spawned by control.ts picks up the setting of
- * the shell that started pluk). The default stays below control.ts's
- * child-process bound on purpose — keep any override below
- * `PLUK_CONTROL_TIMEOUT_MS` too, or the parent kills the client before it can
- * answer a slow host.
+ * `PLUK_CONTROL_CALL_TIMEOUT_MS` overrides {@link CALL_TIMEOUT_MS}. The
+ * control-client child that runs most requests inherits the environment of
+ * the shell that started pluk, so it sees the same setting as the parent.
+ * The default stays below control.ts's child-process bound on purpose, and
+ * control.ts raises `PLUK_CONTROL_TIMEOUT_MS` to keep that ordering when an
+ * inverted pair of overrides would break it.
  */
 export function callTimeoutMs(): number {
   return envPositiveInt('PLUK_CONTROL_CALL_TIMEOUT_MS', CALL_TIMEOUT_MS);
