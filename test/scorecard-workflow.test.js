@@ -26,6 +26,20 @@ const env = {
   GITHUB_SERVER_URL: 'https://github.com',
 };
 
+// The analysis job inherits the workflow-level grants. Nothing on its path
+// requests an OIDC token (publish_results: false), so id-token: write would
+// only let a compromised pin mint tokens as this repository (#848).
+test('the workflow grants only the permissions the analysis uses', () => {
+  const block = workflow.match(/^permissions:\n((?: {2}.+\n)+)/m);
+  assert.ok(block, 'scorecard.yml must declare workflow-level permissions');
+  assert.deepEqual(block[1].trim().split(/\n\s*/).sort(), [
+    'actions: read',
+    'contents: read',
+    'security-events: write',
+  ]);
+  assert.doesNotMatch(workflow, /^\s*id-token:/m);
+});
+
 // The alert must exist, fire on failure or cancellation, carry the
 // issues: write permission, and stay scoped to the bot-triggered schedule —
 // the push-to-main trigger already emails the pusher (#687).
