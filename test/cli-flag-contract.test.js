@@ -127,3 +127,16 @@ test('help remains available on every subcommand', () => {
     assert.match(result.stdout, /Usage:/);
   }
 });
+
+test('subscribe and watch take their shared flag helpers from cli-args, not from each other', async () => {
+  const { readFileSync } = await import('node:fs');
+  const watchSrc = readFileSync(new URL('../src/cli-watch.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(watchSrc, /from '\.\/cli-subscribe\.js'/);
+  const args = await import('../dist/cli-args.js');
+  for (const name of ['parseFilter', 'parseDiagnosticsFlag', 'parseStallAfterSeconds']) {
+    assert.equal(typeof args[name], 'function', name);
+  }
+  assert.equal(args.parseStallAfterSeconds('30'), 30);
+  assert.equal(typeof args.MAX_DIAGNOSTICS_SECONDS, 'number');
+  assert.equal(typeof args.LOG_ROTATE_CHECK_INTERVAL_MS, 'number');
+});

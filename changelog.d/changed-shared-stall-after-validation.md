@@ -1,0 +1,1 @@
+- Share `--stall-after`, `--diagnostics` and `--filter` validation between `pluk subscribe` and `pluk watch` through one module; no change in accepted values or error text.

@@ -1,51 +1,10 @@
-// The `pluk subscribe` command, plus the flag-value helpers and cadence
-// constant the two streaming commands (`subscribe`, `watch`) share — watch
-// imports them from here (#725 split of src/cli.ts).
+// The `pluk subscribe` command (#725 split of src/cli.ts). The flag-value
+// helpers and cadence constant it shares with `watch` live in cli-args.ts.
 
 import { Subscriber } from './subscriber.js';
-import { startDiagnostics, log, MAX_INTERVAL_MS } from './diagnostics.js';
-import { PLUK_EVENT_TYPES, type PlukEventType } from './event.js';
-import { LOCAL_STATS_INTERVAL_MS, writeLocalStats } from './local-stats.js';
-import { COMMAND_FLAGS, parseArgs } from './cli-args.js';
-
-/**
- * How often a running `pluk watch` checks its log file for rotation. The same
- * tick republishes stats/watch.json (stats/classify.json for the session-less
- * pipe), so it is tied to the cadence that `pluk sessions` uses for its
- * freshness threshold.
- */
-export const LOG_ROTATE_CHECK_INTERVAL_MS = LOCAL_STATS_INTERVAL_MS;
-
-export function parseFilter(raw: string | undefined): PlukEventType[] | undefined {
-  if (raw === undefined) return undefined;
-  const types = raw.split(',').map(t => t.trim());
-  for (const t of types) {
-    if (!(PLUK_EVENT_TYPES as readonly string[]).includes(t)) {
-      log('error', `unknown event type "${t}" (valid: ${PLUK_EVENT_TYPES.join(', ')})`);
-      process.exit(2);
-    }
-  }
-  return types as PlukEventType[];
-}
-
-// Keep the CLI's whole-second maximum within the shared timer limit. Shared
-// with watch's --stall-after validation so the two commands accept the same
-// range.
-export const MAX_DIAGNOSTICS_SECONDS = Math.floor(MAX_INTERVAL_MS / 1000);
-
-export function parseDiagnosticsFlag(raw: string | undefined): string | undefined {
-  if (raw === undefined || raw === 'true') return raw;
-  const seconds = Number(raw);
-  if (!Number.isFinite(seconds) || seconds <= 0) {
-    log('error', `--diagnostics expects a positive number of seconds (or a bare --diagnostics for the 60s default)`);
-    process.exit(2);
-  }
-  if (seconds > MAX_DIAGNOSTICS_SECONDS) {
-    log('error', `--diagnostics must be at most ${MAX_DIAGNOSTICS_SECONDS} seconds`);
-    process.exit(2);
-  }
-  return raw;
-}
+import { startDiagnostics, log } from './diagnostics.js';
+import { writeLocalStats } from './local-stats.js';
+import { COMMAND_FLAGS, LOG_ROTATE_CHECK_INTERVAL_MS, parseArgs, parseDiagnosticsFlag, parseFilter, parseStallAfterSeconds } from './cli-args.js';
 
 export function cmdSubscribe(args: string[]): void {
   const { positional, flags } = parseArgs(args, COMMAND_FLAGS['subscribe']!, 'subscribe');
@@ -61,14 +20,7 @@ export function cmdSubscribe(args: string[]): void {
   const diagnosticsFlag = parseDiagnosticsFlag(flags['diagnostics']);
   const stallAfter = flags['stall-after'];
   let stallAfterMs: number | undefined;
-  if (stallAfter !== undefined) {
-    const seconds = Number(stallAfter);
-    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_DIAGNOSTICS_SECONDS) {
-      log('error', `--stall-after expects a positive number of seconds (at most ${MAX_DIAGNOSTICS_SECONDS})`);
-      process.exit(2);
-    }
-    stallAfterMs = seconds * 1000;
-  }
+  if (stallAfter !== undefined) stallAfterMs = parseStallAfterSeconds(stallAfter) * 1000;
 
   const exitOnLag = flags['exit-on-lag'];
   let exitOnLagBytes: number | undefined;
