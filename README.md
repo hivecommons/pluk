@@ -832,7 +832,7 @@ Every `data` value is a string (an empty string when the classifier could not ex
 | `session_ended` | `cli` |
 | `command_received` | `text`, `sender` |
 
-`cli` names the CLI whose pattern set classified the line (present whenever a pattern set is loaded, which is always for bundled and `--patterns-dir` sets). `auto_approved` is `'false'` until an approval is auto-granted. `tool_call_started.input_preview` is the ANSI-stripped line truncated to 120 graphemes. `command_received` is reserved for `pluk send` telemetry and not currently emitted, so no live event carries its keys.
+`cli` names the CLI whose pattern set classified the line (present whenever a pattern set is loaded, which is always for bundled and `--patterns-dir` sets). `auto_approved` is `'false'` until an approval is auto-granted. `tool_call_started.input_preview` is the ANSI-stripped line truncated to 120 graphemes. The other fields that carry the line (`rate_limit.message`, `error.message`, `login_required.prompt`, `trust_dialog.prompt`, `bypass_permissions.prompt`, `model_changed.to`) are truncated to 1000 graphemes; `raw_output` keeps the full line. `command_received` is reserved for `pluk send` telemetry and not currently emitted, so no live event carries its keys.
 
 `test/event-schema-docs.test.js` pins this table against the payloads `src/classifier.ts` actually emits, so a new event type or `data` key cannot ship without its payload being documented.
 

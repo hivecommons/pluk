@@ -3,6 +3,9 @@ import { PATTERN_KEYS, type PatternId, type PatternSet } from './patterns.js';
 
 export const STATE_DEBOUNCE_SECONDS = 2;
 const TRUNCATE_MAX_RUNES = 120;
+// Bound for the other payload fields that carry the classified line, so one
+// oversized line cannot defeat PLUK_LOG_MAX_BYTES (issue #821).
+const PAYLOAD_MAX_RUNES = 1000;
 
 // ECMA-48 / xterm control sequences, most specific first:
 //   CSI  ESC [ <params 0x30-0x3f>* <intermediates 0x20-0x2f>* <final 0x40-0x7e>
@@ -254,16 +257,16 @@ export class Classifier {
 
     const checks: Array<[PatternId, PlukEventType, () => Record<string, string>]> = [
       ['RATE_LIMIT_PATTERN', 'rate_limit', () => ({
-        cli: this.patterns.cli, message: line, resets_at: extractResetTime(line),
+        cli: this.patterns.cli, message: truncate(line, PAYLOAD_MAX_RUNES), resets_at: extractResetTime(line),
       })],
       ['LOGIN_PATTERN', 'login_required', () => ({
-        cli: this.patterns.cli, prompt: line,
+        cli: this.patterns.cli, prompt: truncate(line, PAYLOAD_MAX_RUNES),
       })],
       ['TRUST_DIALOG_PATTERN', 'trust_dialog', () => ({
-        prompt: line, auto_approved: 'false',
+        prompt: truncate(line, PAYLOAD_MAX_RUNES), auto_approved: 'false',
       })],
       ['BYPASS_PATTERN', 'bypass_permissions', () => ({
-        prompt: line, auto_approved: 'false',
+        prompt: truncate(line, PAYLOAD_MAX_RUNES), auto_approved: 'false',
       })],
       ['TOOL_START_PATTERN', 'tool_call_started', () => ({
         tool: extractTool(line), input_preview: truncate(line, TRUNCATE_MAX_RUNES),
@@ -272,10 +275,10 @@ export class Classifier {
         tool: extractTool(line), duration_ms: extractDuration(line),
       })],
       ['ERROR_PATTERN', 'error', () => ({
-        message: line, severity: 'error',
+        message: truncate(line, PAYLOAD_MAX_RUNES), severity: 'error',
       })],
       ['MODEL_PATTERN', 'model_changed', () => ({
-        from: '', to: line,
+        from: '', to: truncate(line, PAYLOAD_MAX_RUNES),
       })],
       ['SESSION_END_PATTERN', 'session_ended', () => ({
         cli: this.patterns.cli,
