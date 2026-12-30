@@ -11,5 +11,13 @@ permissions:
 
 jobs:
   label-helper:
+    # issue_comment fires for any GitHub user on any open issue or PR, and the
+    # reusable workflow applies labels from comment commands with no permission
+    # check of its own (#849). The call itself must stay limited to commenters
+    # this repository trusts — the same OWNER/MEMBER/COLLABORATOR association
+    # gate ai-fix.yml and copilot-automation.yml use for their label-driven
+    # trust. The comment event always carries author_association, so this is
+    # evaluated before the reusable workflow is invoked at all.
+    if: contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     uses: hivecommons/infra/.github/workflows/reusable-label-helper.yml@1416d68a1fd5bd475b96c8ddfcffc8539bfa6b08 # main@2026-09-24
     secrets: inherit
