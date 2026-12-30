@@ -1,0 +1,1 @@
+- Stats publishes now remove `stats/.snapshot-*` staging directories older than a minute, so a publisher killed mid-write (SIGKILL, the OOM killer, power loss) no longer leaks one into the run dir forever; the run-dir growth runbook's triage now counts them with `ls -A`.
