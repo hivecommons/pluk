@@ -39,7 +39,7 @@ ${paintStdout(ANSI_CYAN, 'Commands:')}
   clean       Prune ended sessions' logs and per-session stats snapshots older than a retention age
   patterns    Show loaded patterns for a CLI
   version     Print version
-  --help, -h  Show this usage (also works after a subcommand)
+  --help, -h  Show this usage (also works after a subcommand; in send, -h is message text once the session is known)
 
 ${paintStdout(ANSI_CYAN, 'Exit codes:')}
   0  success — also watch/subscribe stopped by SIGINT or SIGTERM, and a

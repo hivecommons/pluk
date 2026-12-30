@@ -116,3 +116,14 @@ test('the README Send Command section documents the --session= flag form', () =>
     'the Send Command section should show the session passed as --session= instead of a positional (see #679)',
   );
 });
+
+test('README help row documents the send -h carve-out (#846)', () => {
+  const row = readme.split('\n').find((l) => l.includes('`pluk <command> --help`'));
+  assert.ok(row, 'README CLI table has a --help row');
+  assert.match(row, /except inside `pluk send`/);
+  assert.match(row, /`--help` is always a help request/);
+});
+
+test('pluk --help documents the send -h carve-out (#846)', sourceText, () => {
+  assert.match(usage, /--help, -h .*in send, -h is message text once the session is known/);
+});

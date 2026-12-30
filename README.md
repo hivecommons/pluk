@@ -243,7 +243,7 @@ The four `..._TIMEOUT_MS` variables exist so the test suite (and an operator dia
 | `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive, in tmux or behind a control socket, is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
 | `pluk patterns --cli=claude` | Show loaded patterns for a CLI |
 | `pluk version` | Print the installed version |
-| `pluk <command> --help` / `-h` | Show usage (works after any subcommand) |
+| `pluk <command> --help` / `-h` | Show usage (works after any subcommand). `--help` is always a help request; `-h` is too, except inside `pluk send`, where it is message text once the session is known (after the leading session name, or anywhere on the line when `--session=` is given) |
 
 Unknown, misspelled, or wrong-subcommand `--flags` exit 2 (`unknown flag --name for "pluk <cmd>" (see pluk <cmd> --help)`) instead of being silently ignored. For example, `pluk sessions --cli=claude` is rejected: `--cli` belongs to `attach`, `watch`, and `patterns`, not `sessions`. Run `pluk --help` for the per-command flag lists.
 
