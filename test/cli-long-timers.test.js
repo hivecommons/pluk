@@ -410,11 +410,17 @@ test('watch snapshot reports the bundled set when no patterns-dir is given', asy
   const snapshot = await watchSnapshot(t, []);
   assert.equal(snapshot.patternsSource, 'bundled');
   assert.equal(snapshot.detectorsDisabled, 0);
+  // #869: without the request flag a bundled set cannot be told from a
+  // fallback, so the subscriber's degradation check must not judge it.
+  assert.equal(snapshot.patternsRequested, false);
 });
 
 test('watch snapshot reports the bundled fallback for a mistyped patterns-dir', async t => {
   const snapshot = await watchSnapshot(t, [`--patterns-dir=${join(tmpdir(), 'pluk-no-such-dir-621')}`]);
   assert.equal(snapshot.patternsSource, 'bundled');
+  // The fallback a supervisor can detect: a dir was requested, the bundled
+  // set is classifying (#869).
+  assert.equal(snapshot.patternsRequested, true);
 });
 
 test('watch snapshot counts detectors disabled by an invalid regex', async t => {
@@ -424,4 +430,5 @@ test('watch snapshot counts detectors disabled by an invalid regex', async t => 
   const snapshot = await watchSnapshot(t, [`--patterns-dir=${pdir}`]);
   assert.equal(snapshot.patternsSource, 'patterns-dir');
   assert.equal(snapshot.detectorsDisabled, 1);
+  assert.equal(snapshot.patternsRequested, true);
 });
