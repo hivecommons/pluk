@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { log } from './diagnostics.js';
 
 const PRIVATE_DIR_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
@@ -132,17 +133,29 @@ export function isRefusalError(err: unknown): boolean {
   return err instanceof Error && err.message.startsWith('Refusing to use ');
 }
 
+/** Variables already warned about, so a per-write caller warns once per process. */
+const warnedInvalidEnv = new Set<string>();
+
 /**
  * Reads a positive-integer knob from the environment, keeping `fallback` when
  * the variable is unset, empty or not a positive integer. Shared by the
  * `PLUK_LOG_*` caps here and the `PLUK_*_TIMEOUT_MS` bounds in tmux.ts,
- * control.ts, control-protocol.ts and attach.ts.
+ * control.ts, control-protocol.ts and attach.ts. An invalid value warns once
+ * per process and falls back rather than exit (#451, #818).
  */
 export function envPositiveInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
   const parsed = Number(raw);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+  if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  // Fall back rather than exit (#451): this runs inside the pipe-pane watcher,
+  // where exiting would silently stop logging. Warn once so it is not silent (#818).
+  const key = `${name}=${raw}`;
+  if (!warnedInvalidEnv.has(key)) {
+    warnedInvalidEnv.add(key);
+    log('warn', `${name} is not a positive integer (${JSON.stringify(raw)}); using the default ${fallback}`);
+  }
+  return fallback;
 }
 
 /** `PLUK_LOG_MAX_BYTES` overrides {@link DEFAULT_LOG_MAX_BYTES} when set to a positive integer. */
