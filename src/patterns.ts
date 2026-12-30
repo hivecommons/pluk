@@ -235,6 +235,7 @@ export const BUILTIN_PATTERNS: Record<string, string> = {
   bob: BOB_PATTERNS,
 };
 
+/** True when at least one detector of the set compiled. */
 export function hasAnyPattern(p: PatternSet): boolean {
   return Object.values(p).some((v) => v instanceof RegExp);
 }

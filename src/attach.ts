@@ -273,7 +273,11 @@ export function companionCommandArgs(spec: CompanionSpec, session: string, runDi
   return [...companionCommandHead(spec, session), `--run-dir=${runDir}`, ...(spec.args ?? [])];
 }
 
-function escapeRegex(text: string): string {
+/**
+ * Escape literal text for the `pgrep -f` patterns built here. Exported so a
+ * consumer that builds its own pattern escapes the same characters.
+ */
+export function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
@@ -302,6 +306,11 @@ function appleScriptString(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+/**
+ * Split a command string into words the way attach() splits
+ * `rationguardBin` and a companion's `bin`: POSIX quoting and backslash
+ * escapes, no expansion.
+ */
 export function splitShellWords(input: string): string[] {
   const words: string[] = [];
   let current = '';

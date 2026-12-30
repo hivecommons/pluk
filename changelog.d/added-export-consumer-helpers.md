@@ -1,0 +1,1 @@
+- The package root now exports `splitShellWords`, `resolveRationguardBin`, `escapeRegex`, `hasControlSocket` and `hasAnyPattern`, so a consumer such as rationguard can use them without importing from `dist/` or keeping its own copies (hivecommons/rationguard#644). Their behavior is unchanged.

@@ -646,6 +646,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `PatternSet` | type | One compiled `RegExp` or `null` per detector: `cli`, `idle`, `working`, `rateLimit`, `login`, `trustDialog`, `bypass`, `toolStart`, `toolEnd`, `error`, `model`, `sessionEnd`. A `null` detector never matches. |
 | `PatternId` | type | A detector key: `IDLE_PATTERN`, `WORKING_PATTERNS`, `RATE_LIMIT_PATTERN`, `LOGIN_PATTERN`, `TRUST_DIALOG_PATTERN`, `BYPASS_PATTERN`, `TOOL_START_PATTERN`, `TOOL_END_PATTERN`, `ERROR_PATTERN`, `MODEL_PATTERN`, `SESSION_END_PATTERN`. |
 | `PatternWarning` | type | `(msg: string) => void` — the warning callback the loading functions accept. |
+| `hasAnyPattern` | `(p: PatternSet) => boolean` | True when at least one detector of the set compiled. `false` means nothing usable was parsed, for example from an empty pattern file. |
 
 #### Subscribing
 
@@ -745,6 +746,10 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `AttachOptions` | type | Options for `attach`: see the table below. |
 | `CompanionSpec` | type | A companion command `attach` spawns and reaps per session: `{ bin?: string; head: string[]; args?: string[] }` — `bin` the command as shell words (required to spawn), `head` the leading argv between it and the session name (rationguard's is `['watch']`), `args` extra flags appended after pluk's own `--run-dir=`. The spawn argv and the stale-instance reap are derived from the spec (#845); the `pluk sessions` watcher count is not — it covers only the rationguard sugar, so a session attached with a different companion reports `0` there (`SessionInfo.rationguardWatchers`). |
 | `send` | `(opts: SendOptions) => void` | Inject text into a running session, on tmux or behind a control socket (what `pluk send` and rationguard rebuttals use). |
+| `splitShellWords` | `(input: string) => string[]` | Split a command string into words exactly as `attach` splits `rationguardBin` and a companion's `bin`: POSIX quoting and backslash escapes, no expansion. Throws on an unterminated quote. |
+| `resolveRationguardBin` | `(override?: string) => string` | The rationguard command `attach` would spawn: `override`, then `PLUK_RATIONGUARD_BIN`, then `rationguard` on `PATH`. Throws when it is not found. The two further parameters are test seams. |
+| `escapeRegex` | `(text: string) => string` | Escape literal text for a `pgrep -f` pattern, with the same characters pluk's own watcher patterns escape. |
+| `hasControlSocket` | `(session: string, runDir?: string) => boolean` | True when the run dir holds a control socket for the session that this user owns, so the session does not live on tmux. |
 | `SendOptions` | type | Options for `send`: see the table below. |
 
 `AttachOptions` fields:
