@@ -123,3 +123,7 @@ test('README help row documents the send -h carve-out (#846)', () => {
   assert.match(row, /except inside `pluk send`/);
   assert.match(row, /`--help` is always a help request/);
 });
+
+test('pluk --help documents the send -h carve-out (#846)', sourceText, () => {
+  assert.match(usage, /--help, -h .*in send, -h is message text once the session is known/);
+});
