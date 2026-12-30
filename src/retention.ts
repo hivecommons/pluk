@@ -1,13 +1,11 @@
 import { readdirSync, lstatSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { controlSessionsNotEnded } from './control.js';
+import { parseStatsSnapshotName } from './local-stats.js';
 import { resolveRunDir } from './run-dir.js';
 import { tmuxListSessionNames } from './tmux.js';
 
 const MS_PER_DAY = 86_400_000;
-
-/** Commands whose session-attributed publishers write a per-session stats twin. */
-const SESSION_STATS_COMMANDS = ['watch', 'subscribe'] as const;
 
 /**
  * A file that retention could not remove, or a directory it could not list;
@@ -104,26 +102,21 @@ function logCandidates(logsDir: string, failures: PruneFailure[]): PruneCandidat
 
 /**
  * `stats/<command>-<session>.json` per-session twins (#575, #638): one
- * candidate per session-attributed watcher or subscriber snapshot. The
- * shared `stats/<command>.json` snapshots are bounded by design — one per
- * command, atomically replaced — so they are not retention's to remove and
- * are ignored, as is anything else in `stats/`. Session names may contain
- * dashes (`validateSessionName` allows them), so only the leading
- * `<command>-` prefix is stripped: `watch-subscribe-x.json` is the watch
- * twin of session `subscribe-x`.
+ * candidate per session-attributed watcher or subscriber snapshot, parsed
+ * with the same `parseStatsSnapshotName` that owns the grammar in
+ * `local-stats.ts` (#841). The shared `stats/<command>.json` snapshots are
+ * bounded by design — one per command, atomically replaced — so they are not
+ * retention's to remove and are ignored, as is anything else in `stats/`.
  */
 function statsCandidates(statsDir: string, failures: PruneFailure[]): PruneCandidate[] {
   const candidates: PruneCandidate[] = [];
   for (const file of readdirSafe(statsDir, failures)) {
-    if (!file.endsWith('.json')) continue;
-    const stem = file.slice(0, -'.json'.length);
-    const command = SESSION_STATS_COMMANDS.find(c => stem.startsWith(`${c}-`));
-    if (command === undefined) continue;
-    const session = stem.slice(command.length + 1);
+    const twin = parseStatsSnapshotName(file);
+    if (twin === null) continue;
     // A real session is never empty (validateSessionName rejects ""), so an
     // entry like `watch-.json` names no session; leave it alone.
-    if (session.length === 0) continue;
-    candidates.push({ file: join(statsDir, file), session });
+    if (twin.session.length === 0) continue;
+    candidates.push({ file: join(statsDir, file), session: twin.session });
   }
   return candidates;
 }
