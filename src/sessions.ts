@@ -8,7 +8,7 @@ import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { tmuxListSessionNames, tmuxPanePipeActive } from './tmux.js';
 import { LOCAL_STATS_INTERVAL_MS, readLocalStatsUpdatedAt } from './local-stats.js';
 import { sanitizeField } from './ansi.js';
-import { pgrepUserScope, rationguardWatcherPattern, runDirArgPattern } from './attach.js';
+import { pgrepUserScope, rationguardWatcherPattern, rationguardWatcherSignature } from './attach.js';
 
 // Re-exported for existing consumers; the sanitizer now lives in ansi.ts so
 // every module that prints untrusted log-derived text shares one definition.
@@ -110,7 +110,7 @@ export function countRationguardWatchers(
     }
   }
   if (pids.size === 0) {
-    const signature = `watch ${session.replace(/\./g, '\\.')}${runDir === undefined ? ' --run-dir=' : runDirArgPattern(runDir)}`;
+    const signature = rationguardWatcherSignature(session, runDir);
     try {
       if (pgrep([...pgrepUserScope(), '-f', signature]).trim()) return null;
     } catch (err) {
