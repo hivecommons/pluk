@@ -772,7 +772,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 
 | Export | Signature | Purpose |
 |--------|-----------|---------|
-| `startDiagnostics` | `(command: 'watch' \| 'subscribe', snapshot: () => Record<string, number>, flag: string \| undefined, write?: (line: string) => void) => () => void` | Opt-in, local-only health diagnostics (the library side of [`--diagnostics`](#health-diagnostics-watch-subscribe)): writes one JSON line per period to `write` (stderr by default) with the bounded counters your `snapshot` callback returns. `flag` is the raw `--diagnostics` value — unset disables, `'true'` means the 60 s default, a number sets the period in seconds (invalid values fall back to the default). Returns a function that writes a final summary and stops the timer. |
+| `startDiagnostics` | `(command: 'watch' \| 'subscribe' \| 'classify', snapshot: () => Record<string, unknown>, flag: string \| undefined, write?: (line: string) => void) => () => void` | Opt-in, local-only health diagnostics (the library side of [`--diagnostics`](#health-diagnostics-watch-subscribe)): writes one JSON line per period to `write` (stderr by default) with the bounded counters your `snapshot` callback returns (a counter value may itself be a record over a fixed key set, as watch's `patternMatches` is). `command` labels each line: `'classify'` is the session-less classify pipe, the label its `stats/classify.json` snapshot also carries. `flag` is the raw `--diagnostics` value — unset disables, `'true'` means the 60 s default, a number sets the period in seconds (invalid values fall back to the default). Returns a function that writes a final summary and stops the timer. |
 
 ## Event Types
 
@@ -832,7 +832,7 @@ Every `data` value is a string (an empty string when the classifier could not ex
 | `session_ended` | `cli` |
 | `command_received` | `text`, `sender` |
 
-`cli` names the CLI whose pattern set classified the line (present whenever a pattern set is loaded, which is always for bundled and `--patterns-dir` sets). `auto_approved` is `'false'` until an approval is auto-granted. `tool_call_started.input_preview` is the ANSI-stripped line truncated to 120 graphemes. `command_received` is reserved for `pluk send` telemetry and not currently emitted, so no live event carries its keys.
+`cli` names the CLI whose pattern set classified the line (present whenever a pattern set is loaded, which is always for bundled and `--patterns-dir` sets). `auto_approved` is `'false'` until an approval is auto-granted. `tool_call_started.input_preview` is the ANSI-stripped line truncated to 120 graphemes. The other fields that carry the line (`rate_limit.message`, `error.message`, `login_required.prompt`, `trust_dialog.prompt`, `bypass_permissions.prompt`, `model_changed.to`) are truncated to 1000 graphemes; `raw_output` keeps the full line. `command_received` is reserved for `pluk send` telemetry and not currently emitted, so no live event carries its keys.
 
 `test/event-schema-docs.test.js` pins this table against the payloads `src/classifier.ts` actually emits, so a new event type or `data` key cannot ship without its payload being documented.
 
