@@ -6,6 +6,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { watch } from '../dist/watch.js';
+import { Classifier } from '../dist/classifier.js';
 
 function collect(opts = {}) {
   const input = new PassThrough();
@@ -269,4 +270,43 @@ test('stop() removes the input error listener and is idempotent', () => {
     process.off('warning', onWarning);
   }
   assert.equal(warnings.filter(w => w.name === 'MaxListenersExceededWarning').length, 0);
+});
+
+// #822: the EOF flush window is the state debounce plus clock slack (3 s at
+// the default), and a test harness that spawns `pluk watch` and ends stdin
+// pays it in full even when it asserts nothing about the deferred verdict the
+// window exists to deliver. PLUK_STATE_FLUSH_MS lets those tests opt out, so
+// pin both of its contracts here: a positive integer shrinks the armed timer
+// to exactly that many milliseconds, and anything else keeps the default.
+// The timer's firing is observed the same way test/diagnostics.test.js
+// observes it — a throwing flush lands in classifyErrors — so neither window
+// has to be waited out in real time.
+test('PLUK_STATE_FLUSH_MS overrides the EOF flush window', async t => {
+  const previous = process.env.PLUK_STATE_FLUSH_MS;
+  const originalFlush = Classifier.prototype.flush;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PLUK_STATE_FLUSH_MS;
+    else process.env.PLUK_STATE_FLUSH_MS = previous;
+    Classifier.prototype.flush = originalFlush;
+  });
+
+  for (const [value, firesAtMs] of [['50', 50], ['nope', 3000]]) {
+    process.env.PLUK_STATE_FLUSH_MS = value;
+    Classifier.prototype.flush = () => { throw new Error('flush blew up'); };
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { input, handle } = collect();
+    input.write('esc to interrupt\n');
+    // readline delivers 'line' on the stream's next tick, which the mocked
+    // timers do not hold back, so one turn is enough to arm the flush.
+    await new Promise(r => setImmediate(r));
+    assert.equal(handle.stats().linesSeen, 1, `${value}: line was processed`);
+    assert.equal(handle.stats().classifyErrors, 0, `${value}: classify() itself did not fail`);
+
+    t.mock.timers.tick(firesAtMs - 1);
+    assert.equal(handle.stats().classifyErrors, 0, `${value}: the flush must not fire before its window`);
+    t.mock.timers.tick(1);
+    handle.stop();
+    assert.equal(handle.stats().classifyErrors, 1, `${value}: the flush fired at ${firesAtMs} ms`);
+    t.mock.timers.reset();
+  }
 });
