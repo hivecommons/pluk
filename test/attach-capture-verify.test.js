@@ -2,8 +2,6 @@
 // session-attributed stats/watch-<session>.json — the shared stats/watch.json is rewritten by
 // every watcher in the run dir, so a sibling cannot stand in for this session's watcher, #630).
 // --require-capture (#696) turns the unverified outcome into exit 1 for scripted callers.
-// Every not-confirmed test shortens the verify window via PLUK_VERIFY_TIMEOUT_MS so it does
-// not wait out the 3 s production default (pinned in test/env-timeouts.test.js).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -40,12 +38,17 @@ exit 0
 `);
 }
 
+// The not-confirmed tests below assert the failure arm of the verify window,
+// so they shrink it via PLUK_VERIFY_TIMEOUT_MS instead of waiting out the 3 s
+// production default (#823); the default value is pinned by
+// test/timeout-env-overrides.test.js.
 test('attach warns and keeps exit code when the capture pipeline did not come up', () => {
   const stubs = makeStubs({ which: ['tmux', 'pluk'] });
   const runDir = makeRunDir();
   tmuxStub(stubs, runDir, 'verify-fail', { pipe: 0, own: false, sibling: false });
-  const { code, stderr } = runAttach(['verify-fail', `--run-dir=${runDir}`, '--no-open'], stubs,
-    { PLUK_VERIFY_TIMEOUT_MS: '250' });
+  const { code, stderr } = runAttach(['verify-fail', `--run-dir=${runDir}`, '--no-open'], stubs, {
+    PLUK_VERIFY_TIMEOUT_MS: '250',
+  });
   assert.equal(code, 0);
   assert.match(stderr, /capture for verify-fail was not confirmed/);
   assert.match(stderr, /stats\/watch-verify-fail\.json/);
@@ -69,8 +72,9 @@ test('a sibling watcher rewriting the shared watch.json does not confirm this se
   // Session B's own watcher never starts (no stats/watch-verify-sibling.json),
   // but a sibling keeps the shared stats/watch.json fresh inside the window.
   tmuxStub(stubs, runDir, 'verify-sibling', { pipe: 1, own: false, sibling: true });
-  const { code, stderr } = runAttach(['verify-sibling', `--run-dir=${runDir}`, '--no-open'], stubs,
-    { PLUK_VERIFY_TIMEOUT_MS: '250' });
+  const { code, stderr } = runAttach(['verify-sibling', `--run-dir=${runDir}`, '--no-open'], stubs, {
+    PLUK_VERIFY_TIMEOUT_MS: '250',
+  });
   assert.equal(code, 0);
   assert.match(stderr, /capture for verify-sibling was not confirmed/);
   assert.doesNotMatch(stderr, /Session ready/);
@@ -80,8 +84,9 @@ test('a pane query that fails leaves capture unconfirmed instead of crashing att
   const stubs = makeStubs({ which: ['tmux', 'pluk'] });
   const runDir = makeRunDir();
   tmuxStub(stubs, runDir, 'verify-unreadable', { pipe: null, own: true, sibling: false });
-  const { code, stderr } = runAttach(['verify-unreadable', `--run-dir=${runDir}`, '--no-open'], stubs,
-    { PLUK_VERIFY_TIMEOUT_MS: '250' });
+  const { code, stderr } = runAttach(['verify-unreadable', `--run-dir=${runDir}`, '--no-open'], stubs, {
+    PLUK_VERIFY_TIMEOUT_MS: '250',
+  });
   assert.equal(code, 0);
   assert.match(stderr, /capture for verify-unreadable was not confirmed/);
   assert.doesNotMatch(stderr, /Session ready/);
@@ -94,8 +99,9 @@ test('--require-capture exits 1 when the capture pipeline did not come up', () =
   const stubs = makeStubs({ which: ['tmux', 'pluk'] });
   const runDir = makeRunDir();
   tmuxStub(stubs, runDir, 'require-fail', { pipe: 0, own: false, sibling: false });
-  const { code, stderr } = runAttach(['require-fail', `--run-dir=${runDir}`, '--no-open', '--require-capture'], stubs,
-    { PLUK_VERIFY_TIMEOUT_MS: '250' });
+  const { code, stderr } = runAttach(['require-fail', `--run-dir=${runDir}`, '--no-open', '--require-capture'], stubs, {
+    PLUK_VERIFY_TIMEOUT_MS: '250',
+  });
   assert.equal(code, 1);
   assert.match(stderr, /capture for require-fail was not confirmed/);
   assert.match(stderr, /--require-capture: capture for require-fail was not confirmed/);
@@ -107,8 +113,7 @@ test('--require-capture exits 1 when the capture pipeline did not come up', () =
 test('--require-capture exits 1 when no pluk binary was found, so the pipe-pane was never wired', () => {
   const stubs = makeStubs({ which: ['tmux'], npxOk: false });
   const runDir = makeRunDir();
-  const { code, stderr } = runAttach(['require-nobin', `--run-dir=${runDir}`, '--no-open', '--require-capture'], stubs,
-    { PLUK_VERIFY_TIMEOUT_MS: '250' });
+  const { code, stderr } = runAttach(['require-nobin', `--run-dir=${runDir}`, '--no-open', '--require-capture'], stubs);
   assert.equal(code, 1);
   assert.match(stderr, /pluk binary not found, skipping pipe-pane attachment/);
   assert.match(stderr, /--require-capture: no pluk binary was found/);

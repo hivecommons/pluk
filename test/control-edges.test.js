@@ -92,10 +92,10 @@ test('attach to a host whose pipe cannot be confirmed warns', async () => {
   writeFileSync(join(bin, 'osascript'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'osascript'), 0o755);
   // With rationguard and no window to open, attach prints how to connect.
-  // The verify window is shortened via PLUK_VERIFY_TIMEOUT_MS so the test
-  // does not wait out the 3 s production default.
-  const r = pluk(['attach', 'mute', '--rationguard', `--run-dir=${dir}`], bin,
-    { TERM_PROGRAM: '', PLUK_VERIFY_TIMEOUT_MS: '250' });
+  // The host never confirms its pipe, so the test would wait out the 3 s
+  // capture-verify window; PLUK_VERIFY_TIMEOUT_MS shrinks it instead (#823),
+  // the default value being pinned by test/timeout-env-overrides.test.js.
+  const r = pluk(['attach', 'mute', '--rationguard', `--run-dir=${dir}`], bin, { TERM_PROGRAM: '', PLUK_VERIFY_TIMEOUT_MS: '250' });
   assert.match(r.stderr, /capture for mute was not confirmed/);
   assert.match(r.stderr, new RegExp(`To interact with the agent: pluk open mute '--run-dir=${dir}'`));
   assert.match(r.stdout, new RegExp(`rg run dir: ${dir}`), 'rebuttals must find the session by run dir');
@@ -210,9 +210,10 @@ test('sessions says so when a host does not answer, instead of only showing it d
   writeFileSync(join(dir, 'logs', 'wedged.jsonl'), '');
   const { bin } = stubTmux('exit 0');
 
-  // The per-request bound is shortened via PLUK_CONTROL_CALL_TIMEOUT_MS so
-  // the probe does not wait out the 4 s production default (pinned in
-  // test/env-timeouts.test.js).
+  // The wedged host runs into the client's own per-request idle bound, so
+  // PLUK_CONTROL_CALL_TIMEOUT_MS shrinks it instead of waiting out the 4 s
+  // production default, whose value test/timeout-env-overrides.test.js pins
+  // (#823); it stays under the child-process bound control.ts enforces.
   const json = pluk(['sessions', '--json', `--run-dir=${dir}`], bin, { PLUK_CONTROL_CALL_TIMEOUT_MS: '250' });
   assert.equal(json.status, 0, json.stderr);
   assert.equal(JSON.parse(json.stdout).controlError, 'no answer in time from: wedged');

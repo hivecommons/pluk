@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-
 import { envPositiveInt } from './env.js';
 
 /**
@@ -19,13 +18,17 @@ import { envPositiveInt } from './env.js';
 // call could freeze it between side effects, leaving a session that exists
 // but has no capture and no CLI. Only the interactive `attach` command is
 // deliberately left unbounded.
-//
-// `PLUK_TMUX_QUERY_TIMEOUT_MS` (positive integer milliseconds) overrides the
-// 5 s default, so a test — or an operator against a known-slow server — can
-// shorten the wait without changing the code. Read per call, not once at
-// start-up, so an in-process caller can change it between commands.
+const TMUX_QUERY_TIMEOUT_MS = 5000;
+
+/**
+ * `PLUK_TMUX_QUERY_TIMEOUT_MS` overrides {@link TMUX_QUERY_TIMEOUT_MS} when set
+ * to a positive integer, so a test (or an operator with a slow or wedged
+ * server) can shrink the bound instead of waiting out the production default.
+ * Read per call, not at import, so an in-process consumer such as the watch
+ * capture loop picks up a change made mid-run.
+ */
 export function tmuxQueryTimeoutMs(): number {
-  return envPositiveInt('PLUK_TMUX_QUERY_TIMEOUT_MS', 5000);
+  return envPositiveInt('PLUK_TMUX_QUERY_TIMEOUT_MS', TMUX_QUERY_TIMEOUT_MS);
 }
 
 /**

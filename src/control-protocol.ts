@@ -1,6 +1,5 @@
 import { connect, type Socket } from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
-
 import { envPositiveInt } from './env.js';
 
 /** One request to a session's control socket (crux docs/session-control.md). */
@@ -26,30 +25,27 @@ export interface ControlReply {
   text?: string;
 }
 
+/** Shorter than control.ts's bound on the child process, so one wedged host cannot fail a whole batch. */
+const CALL_TIMEOUT_MS = 4000;
+
 /**
- * How long one control-socket request may go unanswered before pluk reads the
- * host as wedged: every `callSocket` request, and — as the same wedged-host
- * bound — the `pluk open` attach handshake, where a host that accepts the
- * socket and never answers the `{op: 'attach'}` request must fail within
- * seconds, exactly like every other request. The handshake bound is cleared
- * once the reply header arrives, so the interactive session that follows
- * stays unbounded by design.
+ * `PLUK_CONTROL_CALL_TIMEOUT_MS` overrides {@link CALL_TIMEOUT_MS}. The
+ * control-client child that runs most requests inherits the environment of
+ * the shell that started pluk, so it sees the same setting as the parent.
+ * The default stays below control.ts's child-process bound on purpose, and
+ * control.ts raises `PLUK_CONTROL_TIMEOUT_MS` to keep that ordering when an
+ * inverted pair of overrides would break it.
  *
- * Kept at or below control.ts's `controlTimeoutMs()` bound on the batch
- * helper, so one wedged host fails its own request without outliving the
- * helper that asks several hosts at once; raising this above that bound
- * silently inverts that per-request-vs-batch ordering. Both are read per
- * call, not once at start-up.
- *
- * `PLUK_CONTROL_CALL_TIMEOUT_MS` (positive integer milliseconds) overrides
- * the 4 s default.
+ * The same bound also covers the `attach` handshake (below), so a host that
+ * accepts the socket and never answers `{op: 'attach'}` fails `pluk open`
+ * within seconds exactly like every other request.
  */
-export function controlCallTimeoutMs(): number {
-  return envPositiveInt('PLUK_CONTROL_CALL_TIMEOUT_MS', 4000);
+export function callTimeoutMs(): number {
+  return envPositiveInt('PLUK_CONTROL_CALL_TIMEOUT_MS', CALL_TIMEOUT_MS);
 }
 
 /** Sends one request and resolves its reply line. Rejects when the socket fails, closes early or stays silent. */
-export function callSocket(path: string, request: ControlRequest, timeoutMs: number = controlCallTimeoutMs()): Promise<ControlReply> {
+export function callSocket(path: string, request: ControlRequest, timeoutMs: number = callTimeoutMs()): Promise<ControlReply> {
   return new Promise((resolve, reject) => {
     const socket = connect(path);
     let data = '';
@@ -107,7 +103,7 @@ export function attachTerminal(
   path: string,
   input: NodeJS.ReadStream = process.stdin,
   output: NodeJS.WriteStream = process.stdout,
-  handshakeTimeoutMs: number = controlCallTimeoutMs(),
+  handshakeTimeoutMs: number = callTimeoutMs(),
 ): Promise<string> {
   if (!input.isTTY || !output.isTTY) {
     return Promise.reject(new Error('cannot attach: not a terminal'));

@@ -497,12 +497,17 @@ export function openInNewWindow(
 }
 
 // mutation-shard-cut: mutation.yml splits this file into two Stryker shards after this line.
-// `PLUK_VERIFY_TIMEOUT_MS` (positive integer milliseconds) overrides the 3 s
-// default window, so a test can shorten the wait without changing the code.
-export function verifyTimeoutMs(): number {
-  return envPositiveInt('PLUK_VERIFY_TIMEOUT_MS', 3000);
-}
+const VERIFY_TIMEOUT_MS = 3000;
 const VERIFY_POLL_MS = 100;
+
+/**
+ * `PLUK_VERIFY_TIMEOUT_MS` overrides {@link VERIFY_TIMEOUT_MS} when set to a
+ * positive integer, so a test asserting the not-confirmed path does not wait
+ * out the 3 s production window. Read per call, inside verifyCapture.
+ */
+export function verifyTimeoutMs(): number {
+  return envPositiveInt('PLUK_VERIFY_TIMEOUT_MS', VERIFY_TIMEOUT_MS);
+}
 
 // attach is fully synchronous (execFileSync); Atomics.wait is Node's only
 // synchronous sleep, so do not swap it for setTimeout.

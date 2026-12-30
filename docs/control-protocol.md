@@ -109,12 +109,14 @@ A host that answers too slowly is treated as not answering.
 | 5 s in total | Every request except the `attach` handshake and the `watch --capture` polls. pluk makes these from a helper process, which may ask several hosts at once and is stopped after 5 s, its own start-up included. |
 | 15 s | Starting a host (below). |
 
-The 4 s and 5 s bounds are the defaults: `PLUK_CONTROL_CALL_TIMEOUT_MS` and
-`PLUK_CONTROL_TIMEOUT_MS` (positive integer milliseconds) override them, and
-an unset or invalid value keeps the default. Keep the per-request bound at or
-below the total one: a single request allowed to outlive the helper that asks
-several hosts at once would let one wedged host fail that helper's every
-request, inverting the per-request-vs-batch split the two bounds exist to make.
+The per-request 4 s bound is the default of the `PLUK_CONTROL_CALL_TIMEOUT_MS`
+environment setting, and the 5 s backstop of `PLUK_CONTROL_TIMEOUT_MS` (see
+the environment table in the README); the tmux queries have their own
+`PLUK_TMUX_QUERY_TIMEOUT_MS`. The `attach` handshake follows the same
+`PLUK_CONTROL_CALL_TIMEOUT_MS` bound as every other request, up to its reply
+line. The 5 s backstop is enforced to sit at least 1 s above the
+4 s call bound, so an inverted pair of overrides cannot make the helper process
+stop before the call bound it guards has fired.
 
 What an unanswered request does:
 
