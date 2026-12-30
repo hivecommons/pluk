@@ -26,7 +26,7 @@ function atLeast(actual, minimum) {
 test('package.json overrides minimatch and qs inside the stryker subtree only', () => {
   const stryker = pkg.overrides?.['@stryker-mutator/core'];
   assert.ok(stryker, 'overrides must scope to @stryker-mutator/core, not the whole tree');
-  assert.equal(stryker.minimatch, '^11.0.1', 'override @stryker-mutator/core > minimatch to ^11.0.1 (GHSA-g3hv-75wg-m249)');
+  assert.equal(stryker.minimatch, '^11.0.25', 'override @stryker-mutator/core > minimatch to ^11.0.25 (GHSA-g3hv-75wg-m249, GHSA-p9q2-3w37-w9wr)');
   assert.equal(stryker['typed-rest-client']?.qs, '^6.17.1', 'override @stryker-mutator/core > typed-rest-client > qs to ^6.17.1');
   assert.deepEqual(Object.keys(pkg.overrides), ['@stryker-mutator/core'], 'no override may apply outside the stryker subtree');
 });
