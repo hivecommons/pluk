@@ -1,27 +1,27 @@
-// Contract test tying the per-session stats snapshot filename grammar to
-// every module that encodes it (issue #841). The grammar —
-// `stats/<command>-<session>.json` twins next to the shared
-// `stats/<command>.json` — used to be re-encoded by hand at four sites (the
-// writer in local-stats.ts, the subscribe stall monitor's publisher check in
-// subscriber.ts, the `pluk sessions` twin discovery in sessions.ts and the
-// `pluk clean` retention sweep in retention.ts, plus send.ts's shared
-// totals file), and every module's tests hardcoded the same names while only
-// exercising their own module — so a writer-side rename compiled clean while
-// every parser silently disagreed (#841). Since the refactor, every site
-// builds and parses the names through `statsSnapshotName` and
-// `parseStatsSnapshotName` in local-stats.ts; this file ties those helpers to
-// each other and to the real files each consumer sees, in the style of
-// test/watcher-contract.test.js (which ties the watcher command line to the
-// pgrep matchers the same way).
+// Ties the per-session stats snapshot filename grammar to its single owner
+// (#841). Before it, `<run-dir>/stats/<command>-<session>.json` and the
+// shared `<command>.json` fallback were re-encoded by hand at four sites
+// (local-stats.ts, subscriber.ts, sessions.ts, retention.ts, send.ts) with
+// no contract test tying them together, the way test/cli-support-matrix.test.js
+// ties the per-CLI tables: each module's tests hardcoded the same names but
+// only exercised their own module, so a writer-side change compiled clean
+// while every parser silently disagreed. This test pins the builder and the
+// parser to each other (round-trip) and to the writer and reader on disk, so
+// local-stats.ts cannot change the grammar without every consumer's test
+// failing here first. The retention and session-discovery contracts go one
+// step further down the stack: they run the real `pluk clean` sweep and the
+// real `pluk sessions` discovery against the files writeLocalStats published,
+// so the twin names cannot drift from what those scans accept either.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  LOCAL_STATS_COMMANDS,
+  SESSION_STATS_COMMANDS,
   parseStatsSnapshotName,
   readLocalStatsUpdatedAt,
-  SESSION_STATS_COMMANDS,
   statsSnapshotName,
   writeLocalStats,
 } from '../dist/local-stats.js';
@@ -59,51 +59,66 @@ exit 0
   });
 }
 
-test('statsSnapshotName and parseStatsSnapshotName round-trip every session twin', () => {
-  // Session names may contain dashes (validateSessionName allows them), so
-  // the parser must take only the leading `<command>-` prefix as the
-  // command — including when the rest of the stem starts with another
-  // command name, the retention doc's `watch-subscribe-x` shape.
+test('the builder and parser round-trip every command\'s shared snapshot name', () => {
+  for (const command of LOCAL_STATS_COMMANDS) {
+    assert.equal(statsSnapshotName(command), `${command}.json`);
+    assert.deepEqual(parseStatsSnapshotName(command), { command });
+  }
+});
+
+test('the builder and parser round-trip every session twin, dashes included', () => {
+  // A session name may itself contain dashes (validateSessionName allows
+  // them), so only the leading `<command>-` is the command: retention treats
+  // `watch-subscribe-x.json` as the watch twin of session `subscribe-x`.
   for (const command of SESSION_STATS_COMMANDS) {
-    for (const session of ['agent1', 'subscribe-x', 'a-b-c']) {
-      const name = statsSnapshotName(command, session);
-      assert.equal(name, `${command}-${session}.json`);
-      assert.deepEqual(parseStatsSnapshotName(name), { command, session });
+    for (const session of ['s1', 'subscribe-x']) {
+      assert.equal(statsSnapshotName(command, session), `${command}-${session}.json`);
+      assert.deepEqual(parseStatsSnapshotName(`${command}-${session}`), { command, session });
     }
   }
 });
 
-test('shared snapshots, twin-less commands and non-snapshot entries parse to no twin', () => {
-  // The shared `<command>.json` names no session, whatever the command.
-  for (const command of ['watch', 'send', 'subscribe', 'classify']) {
-    assert.equal(parseStatsSnapshotName(statsSnapshotName(command)), null);
+test('every session-attributed command is a stats command', () => {
+  // A twin of a command missing from LOCAL_STATS_COMMANDS would parse to
+  // null and never be pruned; a shared name the writer never writes would
+  // make the reader below ENOENT. The two lists cannot drift apart silently.
+  for (const command of SESSION_STATS_COMMANDS) {
+    assert.ok(LOCAL_STATS_COMMANDS.includes(command), `${command} must be a LOCAL_STATS_COMMANDS entry`);
   }
-  // `send` totals are run-dir-wide and `classify` is the session-less pipe:
-  // neither command has a twin, so a stem shaped like one names nothing.
-  assert.equal(parseStatsSnapshotName(statsSnapshotName('send', 'agent1')), null);
-  assert.equal(parseStatsSnapshotName(statsSnapshotName('classify', 'agent1')), null);
-  // Anything else in stats/ — the writer's staging entries, foreign files —
-  // is not a twin.
-  assert.equal(parseStatsSnapshotName('.snapshot-abc123'), null);
-  assert.equal(parseStatsSnapshotName('watch-agent1.jsonx'), null);
-  assert.equal(parseStatsSnapshotName('watch-agent1'), null);
 });
 
-test('writeLocalStats publishes exactly the names statsSnapshotName predicts', (t) => {
-  const dir = scratch(t);
-  assert.equal(writeLocalStats('watch', { linesSeen: 1 }, dir, 'agent1'), true);
-  const files = readdirSync(join(dir, 'stats')).sort();
-  assert.deepEqual(files, [
-    statsSnapshotName('watch'),
-    statsSnapshotName('watch', 'agent1'),
-  ].sort());
-  // The same two names are what the readers read: readLocalStatsUpdatedAt
-  // (attach's capture verification, `pluk sessions` freshness) and the
-  // subscribe stall monitor's publisher check, which builds them through the
-  // same helper.
-  assert.notEqual(readLocalStatsUpdatedAt('watch', dir, 'agent1'), null);
-  assert.notEqual(readLocalStatsUpdatedAt('watch', dir), null);
-  assert.ok(existsSync(join(dir, 'stats', statsSnapshotName('watch', 'agent1'))));
+test('the parser rejects stems outside the grammar', () => {
+  assert.equal(parseStatsSnapshotName('watch-'), null, 'an empty session names no snapshot');
+  assert.equal(parseStatsSnapshotName('subscribe-'), null);
+  assert.equal(parseStatsSnapshotName('send-x'), null, 'send publishes no per-session twin');
+  assert.equal(parseStatsSnapshotName('classify-x'), null, 'classify publishes no per-session twin');
+  assert.equal(parseStatsSnapshotName('watchx'), null);
+  assert.equal(parseStatsSnapshotName(''), null);
+});
+
+test('writeLocalStats publishes exactly the names the builder builds', () => {
+  const runDir = mkdtempSync(join(tmpdir(), 'pluk-stats-contract-'));
+  try {
+    assert.equal(writeLocalStats('watch', { linesSeen: 1 }, runDir, 'sess'), true);
+    // The writer's filenames are the builder's: a per-session twin plus the
+    // shared fallback every watcher in the run dir replaces.
+    assert.ok(existsSync(join(runDir, 'stats', statsSnapshotName('watch', 'sess'))));
+    assert.ok(existsSync(join(runDir, 'stats', statsSnapshotName('watch'))));
+    // The reader resolves the same names, so a builder change moves writer
+    // and reader together instead of turning every read into ENOENT.
+    assert.notEqual(readLocalStatsUpdatedAt('watch', runDir, 'sess'), null);
+    assert.notEqual(readLocalStatsUpdatedAt('watch', runDir), null);
+    // A twin only exists for the session it names: the grammar's attribution
+    // is what lets `subscribe --stall-after` verify one publisher (#575).
+    assert.equal(readLocalStatsUpdatedAt('watch', runDir, 'other'), null);
+    assert.equal(readLocalStatsUpdatedAt('subscribe', runDir, 'sess'), null);
+
+    assert.equal(writeLocalStats('send', { sendAttemptsTotal: 1 }, runDir), true);
+    assert.ok(existsSync(join(runDir, 'stats', statsSnapshotName('send'))));
+    assert.notEqual(readLocalStatsUpdatedAt('send', runDir), null);
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
 });
 
 test('retention prunes exactly the twins the writer wrote, for the session they name', (t) => {

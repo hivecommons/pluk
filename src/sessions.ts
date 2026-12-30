@@ -228,12 +228,14 @@ function countEvents(filePath: string): number {
  * --capture` polls tmux and never writes `logs/<session>.jsonl` (only stream
  * mode's pipe-pane `>>` redirection appends to it), yet it publishes the same
  * 30 s snapshot a stream watcher does, so the twin is the only on-disk proof
- * the session is monitored. Only `watch` twins are scanned, through the same
- * `parseStatsSnapshotName` that owns the grammar in `local-stats.ts` (#841):
- * the shared `watch.json` names no session, and a `subscribe-` twin names a
- * subscriber's target, not a watcher of its own. Names are guarded with the
- * same `validateSessionName` retention applies to the twins it prunes, so a
- * stray `stats/watch-*.json` cannot become an unsafe row label.
+ * the session is monitored. Only `watch-` twins are scanned: the shared
+ * `watch.json` names no session, and a `subscribe-` twin names a subscriber's
+ * target, not a watcher of its own. The `<command>-<session>` stems are
+ * parsed by local-stats.ts's {@link parseStatsSnapshotName} — the single
+ * owner of the snapshot filename grammar (#841) — so this scan cannot drift
+ * from what `writeLocalStats` publishes. Names are guarded with the same
+ * `validateSessionName` retention applies to the twins it prunes, so a stray
+ * `stats/watch-*.json` cannot become an unsafe row label.
  */
 function watchTwinSessions(statsDir: string): Set<string> {
   const sessions = new Set<string>();
@@ -246,19 +248,19 @@ function watchTwinSessions(statsDir: string): Set<string> {
     return sessions;
   }
   for (const file of files) {
-    const twin = parseStatsSnapshotName(file);
-    if (twin === null || twin.command !== 'watch') continue;
-    const session = twin.session;
-    // A real session is never empty (validateSessionName rejects ""), and a
-    // name that fails the safe-name check cannot have been published by a
-    // session'd watcher, so it names no session here.
-    if (session.length === 0) continue;
+    if (!file.endsWith('.json')) continue;
+    const parsed = parseStatsSnapshotName(file.slice(0, -'.json'.length));
+    // Only a `watch` twin names a watcher of its own: the shared `watch`
+    // snapshot parses with no session, and a `subscribe` twin names a
+    // subscriber's target. A name that fails the safe-name check cannot have
+    // been published by a session'd watcher, so it names no session here.
+    if (parsed?.command !== 'watch' || parsed.session === undefined) continue;
     try {
-      validateSessionName(session);
+      validateSessionName(parsed.session);
     } catch {
       continue;
     }
-    sessions.add(session);
+    sessions.add(parsed.session);
   }
   return sessions;
 }

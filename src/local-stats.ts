@@ -3,71 +3,64 @@ import { join } from 'node:path';
 import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSessionName } from './run-dir.js';
 
 /**
- * A command that publishes a snapshot in `<run-dir>/stats/` through
- * {@link writeLocalStats}. This type is the writer's side of the snapshot
- * filename grammar; the reader side lives in {@link statsSnapshotName} and
- * {@link parseStatsSnapshotName} below, so a new command cannot be written
- * without the shared name and parser following it.
+ * Commands that publish a local stats snapshot (#841). This module is the
+ * single owner of the snapshot filename grammar
+ * `<run-dir>/stats/<command>-<session>.json` (plus the shared
+ * `<command>.json` fallback): every other module builds or parses those
+ * names through {@link statsSnapshotName} and {@link parseStatsSnapshotName}
+ * instead of re-encoding the grammar by hand.
  */
-export type StatsCommand = 'watch' | 'send' | 'subscribe' | 'classify';
+export const LOCAL_STATS_COMMANDS = ['watch', 'send', 'subscribe', 'classify'] as const;
+
+/** A command that publishes a local stats snapshot. */
+export type LocalStatsCommand = (typeof LOCAL_STATS_COMMANDS)[number];
 
 /**
- * The commands whose publishers are session-attributed and write a
- * per-session twin `stats/<command>-<session>.json` next to the shared
- * `stats/<command>.json` (#575, #638). `send` totals are run-dir-wide and
- * `classify` is the session-less watch pipe, so neither has a twin.
- *
- * This list is the single owner of "which commands have per-session twins":
- * `parseStatsSnapshotName` accepts exactly these stems, and the retention
- * sweep (`pluk clean`) and `pluk sessions` twin discovery both parse through
- * it — a command that starts publishing a twin must be added here (and to
- * {@link StatsCommand}) or its twins are neither pruned nor discovered, the
- * drift issue #841 filed this grammar's single ownership for.
+ * Commands whose session-attributed publishers write a per-session stats
+ * twin (`stats/<command>-<session>.json`): `watch` and `subscribe` run for
+ * one session, while `send` is run-dir-wide and `classify` is the
+ * session-less pipe (it must never write `stats/watch.json`, #643). A new
+ * command added here is pruned by `pluk clean` and parsed as a twin the
+ * moment it goes through the same parser; a session'd command missing from
+ * this list is the unbounded-growth regression of #599/#647 again.
  */
-export const SESSION_STATS_COMMANDS = ['watch', 'subscribe'] as const satisfies readonly StatsCommand[];
+export const SESSION_STATS_COMMANDS = ['watch', 'subscribe'] as const;
 
-/** A command whose publishers write a per-session stats twin. */
+/** A command whose session-attributed publishers write a per-session stats twin. */
 export type SessionStatsCommand = (typeof SESSION_STATS_COMMANDS)[number];
 
-/** A per-session stats twin, as parsed from a `stats/` entry by {@link parseStatsSnapshotName}. */
-export interface ParsedStatsSnapshotName {
-  command: SessionStatsCommand;
-  session: string;
+/** A parsed stats snapshot filename stem: a command plus, on a twin, its session. */
+export interface StatsSnapshotName {
+  command: LocalStatsCommand;
+  /** Present only on a per-session twin; never empty. */
+  session?: string;
 }
 
 /**
- * Filename of a stats snapshot in `<run-dir>/stats/`: the shared
- * `<command>.json`, or the session-attributed twin `<command>-<session>.json`
- * when `session` is given. Every site that reads or writes a snapshot builds
- * its name here — `writeLocalStats` and `readLocalStatsUpdatedAt` in this
- * module, the subscribe stall monitor's publisher check, `send`'s prior
- * totals — so the grammar has one owner (#841) and a naming change cannot
- * compile clean while a reader keeps the old name.
+ * The snapshot filename for `command`, shared (`<command>.json`) or
+ * session-attributed (`<command>-<session>.json`). The single builder of
+ * both shapes; writers and readers must not spell the name inline.
  */
-export function statsSnapshotName(command: StatsCommand, session?: string): string {
+export function statsSnapshotName(command: LocalStatsCommand, session?: string): string {
   return session === undefined ? `${command}.json` : `${command}-${session}.json`;
 }
 
 /**
- * Parse a `stats/` directory entry back into its twin, the inverse of
- * {@link statsSnapshotName}: `watch-agent1.json` is the `watch` twin of
- * session `agent1`. Returns null for the shared `<command>.json` stems
- * (they name no session), for commands without per-session twins (`send`,
- * `classify`), and for anything else in `stats/`.
- *
- * Session names may contain dashes (`validateSessionName` allows them), so
- * only the leading `<command>-` prefix is taken as the command: the first
- * entry of {@link SESSION_STATS_COMMANDS} whose prefix matches wins, so
- * `watch-subscribe-x.json` is the watch twin of session `subscribe-x`, never
- * the subscribe twin of `watch-x`. That makes the list's order part of the
- * grammar; keep it stable.
+ * Parse a `stats/` entry's stem (the filename minus `.json`) back into its
+ * command and session, or null when the stem is not a name this grammar
+ * owns (an unknown command, a twin of a command that has none, or an empty
+ * session like `watch-`). The single parser of both shapes; scans of the
+ * stats dir (`pluk clean`, `pluk sessions`) must not re-derive the
+ * `<command>-` prefix by hand.
  */
-export function parseStatsSnapshotName(name: string): ParsedStatsSnapshotName | null {
-  if (!name.endsWith('.json')) return null;
-  const stem = name.slice(0, -'.json'.length);
+export function parseStatsSnapshotName(stem: string): StatsSnapshotName | null {
+  for (const command of LOCAL_STATS_COMMANDS) {
+    if (stem === command) return { command };
+  }
   for (const command of SESSION_STATS_COMMANDS) {
     if (!stem.startsWith(`${command}-`)) continue;
-    return { command, session: stem.slice(command.length + 1) };
+    const session = stem.slice(command.length + 1);
+    return session.length === 0 ? null : { command, session };
   }
   return null;
 }
@@ -96,7 +89,7 @@ export function parseStatsSnapshotName(name: string): ParsedStatsSnapshotName | 
  * would keep it fresh while a real watcher is dead (#643).
  */
 export function writeLocalStats(
-  command: StatsCommand,
+  command: LocalStatsCommand,
   counters: object,
   runDir?: string,
   session?: string,
@@ -162,7 +155,7 @@ export const LOCAL_STATS_INTERVAL_MS = 30_000;
  * run dir replace the file, so its freshness only proves some pipe is alive.
  */
 export function readLocalStatsUpdatedAt(
-  command: StatsCommand,
+  command: LocalStatsCommand,
   runDir?: string,
   session?: string,
 ): number | null {
