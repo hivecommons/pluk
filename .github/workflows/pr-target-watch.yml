@@ -37,8 +37,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # One day of lookback: the schedule is daily, so each run covers the
-      # runs since the previous one. Epoch arithmetic only (no `date -d`):
+      # Two days of lookback: the schedule is daily, but GitHub delays
+      # scheduled runs under load, so a 24h window could leave a gap that no
+      # run ever examines and a startup_failure raised and lifted inside it
+      # would go unreported. Consecutive windows overlap instead. Epoch arithmetic only (no `date -d`):
       # this step's shell runs verbatim on the macOS test runners, whose BSD
       # date accepts neither -d nor -I shorthands. `gh api --paginate`
       # concatenates one JSON object per page, so `jq -s` merges the pages
@@ -52,7 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cutoff=$(( $(date +%s) - 86400 ))
+          cutoff=$(( $(date +%s) - 172800 ))
           runs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request_target&per_page=100" \
             | jq -s --argjson cutoff "$cutoff" '
                 [ .[] | .workflow_runs[]?

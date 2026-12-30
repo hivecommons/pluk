@@ -3,7 +3,7 @@
 `pr-target-watch.yml` runs every day at 07:15 UTC (schedule) and on manual
 dispatch. It lists the repository's `pull_request_target` workflow runs and
 opens (or comments on) a `pull_request_target runs are failing to start`
-tracking issue when one ended in `startup_failure` within the last day; the
+tracking issue when one ended in `startup_failure` within the last two days; the
 block itself, and the repository Actions policy that clears it, are
 [pr-target-startup-failure.md](pr-target-startup-failure.md). The check is
 detection-only: a blocked event keeps the run green.

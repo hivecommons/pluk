@@ -28,7 +28,7 @@ const close = step(workflow, 'Close the startup-failure alert once runs start ag
 // A workflow-run fixture the way `gh api --paginate` returns them: one JSON
 // object per page, concatenated, with fractional-second timestamps (which
 // the detect step's jq strips before fromdateiso8601). Ages are relative to
-// now so the one-day window is exercised on every run of this test.
+// now so the two-day window is exercised on every run of this test.
 const iso = (minutesAgo) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
 const run = (over) => {
   const merged = {
@@ -121,10 +121,10 @@ test('a run still in progress (no conclusion yet) counts as accepted', () => {
   assert.equal(out.recovered, 'true');
 });
 
-test('a startup_failure outside the one-day window is not counted', () => {
+test('a startup_failure outside the two-day window is not counted', () => {
   const { result, out } = runDetect([
     { workflow_runs: [
-      run({ id: 9, conclusion: 'startup_failure', created_at: iso(30 * 60) }),
+      run({ id: 9, conclusion: 'startup_failure', created_at: iso(60 * 60) }),
       run({ id: 10, conclusion: 'success', created_at: iso(60) }),
     ] },
   ]);
