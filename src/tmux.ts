@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { envPositiveInt } from './run-dir.js';
+import { envPositiveInt } from './env.js';
 
 /**
  * Shared seam for every synchronous `tmux` invocation in pluk.

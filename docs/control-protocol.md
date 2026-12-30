@@ -112,9 +112,9 @@ A host that answers too slowly is treated as not answering.
 The per-request 4 s bound is the default of the `PLUK_CONTROL_CALL_TIMEOUT_MS`
 environment setting, and the 5 s backstop of `PLUK_CONTROL_TIMEOUT_MS` (see
 the environment table in the README); the tmux queries have their own
-`PLUK_TMUX_QUERY_TIMEOUT_MS`. The `attach` handshake's 4 s is a separate fixed
-bound with no override — it shares the call bound's default value today but is
-not governed by it. The 5 s backstop is enforced to sit at least 1 s above the
+`PLUK_TMUX_QUERY_TIMEOUT_MS`. The `attach` handshake follows the same
+`PLUK_CONTROL_CALL_TIMEOUT_MS` bound as every other request, up to its reply
+line. The 5 s backstop is enforced to sit at least 1 s above the
 4 s call bound, so an inverted pair of overrides cannot make the helper process
 stop before the call bound it guards has fired.
 

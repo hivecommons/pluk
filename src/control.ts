@@ -4,7 +4,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callSocket, callTimeoutMs, type ControlReply, type ControlRequest } from './control-protocol.js';
 import { log } from './diagnostics.js';
-import { envPositiveInt, isSafeSessionName, resolveRunDir } from './run-dir.js';
+import { envPositiveInt } from './env.js';
+import { isSafeSessionName, resolveRunDir } from './run-dir.js';
 
 /**
  * Sessions that do not live on a tmux server. Their host (crux with the

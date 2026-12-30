@@ -9,11 +9,8 @@ by `crux-session`). For a session on the tmux server, `pluk open` is
 
 When `<run-dir>/sessions/<session>.sock` exists and is owned by this user,
 `pluk open` talks to the host twice, and the message says which step the host
-did not answer. Each step is bounded at about 4 s, but only step 1 follows
-`PLUK_CONTROL_CALL_TIMEOUT_MS` (the README's environment table lists the
-override); step 2's attach handshake has its own fixed 4 s bound, which no
-environment setting changes, so shrinking the knob speeds up a wedged `info`
-request only:
+did not answer. Each step is bounded at about 4 s by default
+(`PLUK_CONTROL_CALL_TIMEOUT_MS` overrides it):
 
 1. It asks the host for `info`, to learn whether the session is alive. A host
    that is running and accepting connections but answering nothing fails here,

@@ -1,6 +1,6 @@
 import { connect, type Socket } from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
-import { envPositiveInt } from './run-dir.js';
+import { envPositiveInt } from './env.js';
 
 /** One request to a session's control socket (crux docs/session-control.md). */
 export interface ControlRequest {
@@ -35,19 +35,14 @@ const CALL_TIMEOUT_MS = 4000;
  * The default stays below control.ts's child-process bound on purpose, and
  * control.ts raises `PLUK_CONTROL_TIMEOUT_MS` to keep that ordering when an
  * inverted pair of overrides would break it.
+ *
+ * The same bound also covers the `attach` handshake (below), so a host that
+ * accepts the socket and never answers `{op: 'attach'}` fails `pluk open`
+ * within seconds exactly like every other request.
  */
 export function callTimeoutMs(): number {
   return envPositiveInt('PLUK_CONTROL_CALL_TIMEOUT_MS', CALL_TIMEOUT_MS);
 }
-
-/**
- * Same wedged-host bound as callSocket, but for the attach handshake only: a
- * host that accepts the socket and never answers the `{op: 'attach'}` request
- * must fail `pluk open` within seconds, exactly like every other control-socket
- * request. It is cleared once the reply header arrives, so the interactive
- * session that follows stays unbounded by design.
- */
-const ATTACH_HANDSHAKE_TIMEOUT_MS = 4000;
 
 /** Sends one request and resolves its reply line. Rejects when the socket fails, closes early or stays silent. */
 export function callSocket(path: string, request: ControlRequest, timeoutMs: number = callTimeoutMs()): Promise<ControlReply> {
@@ -108,7 +103,7 @@ export function attachTerminal(
   path: string,
   input: NodeJS.ReadStream = process.stdin,
   output: NodeJS.WriteStream = process.stdout,
-  handshakeTimeoutMs: number = ATTACH_HANDSHAKE_TIMEOUT_MS,
+  handshakeTimeoutMs: number = callTimeoutMs(),
 ): Promise<string> {
   if (!input.isTTY || !output.isTTY) {
     return Promise.reject(new Error('cannot attach: not a terminal'));

@@ -136,6 +136,31 @@ test('attach times out on a host that never answers the handshake', async t => {
   assert.deepEqual([tty.raw, tty.text], [[], '']);
 });
 
+// The handshake's default bound is the same PLUK_CONTROL_CALL_TIMEOUT_MS the
+// one-shot calls read (it was a separate fixed 4 s constant that only shared
+// the call bound's value): shrinking the knob shortens the handshake too,
+// without the caller passing an explicit timeoutMs.
+test('the attach handshake bound follows PLUK_CONTROL_CALL_TIMEOUT_MS', async t => {
+  const silent = await host(t, () => {});
+  const tty = new Terminal();
+  const saved = process.env.PLUK_CONTROL_CALL_TIMEOUT_MS;
+  process.env.PLUK_CONTROL_CALL_TIMEOUT_MS = '150';
+  const startedAt = Date.now();
+  try {
+    await assert.rejects(attachTerminal(silent.path, tty, tty), err => {
+      assert.match(err.message, /cannot attach: session control timed out/);
+      assert.equal(err.code, 'ETIMEDOUT');
+      return true;
+    });
+    // Well under the 4000 ms default: only the override can have fired.
+    assert.ok(Date.now() - startedAt < 2000, 'the handshake must use the override, not the 4 s default');
+  } finally {
+    if (saved === undefined) delete process.env.PLUK_CONTROL_CALL_TIMEOUT_MS;
+    else process.env.PLUK_CONTROL_CALL_TIMEOUT_MS = saved;
+  }
+  assert.deepEqual([tty.raw, tty.text], [[], '']);
+});
+
 // The bound covers only request → header reply: once streaming has begun, an
 // attached session may sit idle indefinitely without being cut off.
 test('the handshake timeout is lifted once the reply header arrives', async t => {
