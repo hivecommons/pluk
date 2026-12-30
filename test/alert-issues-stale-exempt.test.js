@@ -25,6 +25,8 @@ const ALERTS = [
   ['release-train.yml', 'Alert that the release train is idle'],
   ['release-train.yml', 'Open or update the failure issue'],
   ['stale.yml', 'Open or update the failure issue'],
+  ['pr-target-watch.yml', 'Alert that pull_request_target runs are failing to start'],
+  ['pr-target-watch.yml', 'Open or update the failure issue'],
 ];
 
 const env = {
@@ -39,6 +41,10 @@ const env = {
   // straight to the alert path, so the other env values above are unused.
   SELECT_RESULT: 'failure',
   FILES: '[]',
+  // pr-target-watch.yml's alert step reads these from the detect step's
+  // outputs; a non-zero COUNT takes it straight to the alert path.
+  COUNT: '1',
+  SUMMARY: 'PR Verifier (run 11): https://github.com/hivecommons/pluk/actions/runs/11',
 };
 
 // `labelFails` makes the mocked `gh issue create` reject any --label, as gh

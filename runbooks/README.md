@@ -17,7 +17,8 @@ Start here when something is wrong with a pluk release or a monitored session.
 | `pluk send` fails, or injected text / rebuttals never reach the agent | [send-failure.md](send-failure.md) |
 | The `Test` workflow failed on `main`, leaving every PR to test against a broken commit | [test-failure.md](test-failure.md) |
 | The weekly `OpenSSF Scorecard` run failed, or the Code scanning tab's last analysis is going stale | [scorecard-failure.md](scorecard-failure.md) |
-| A `pull_request_target` workflow (`pr-verifier`, `greetings`, `ai-fix`, `copilot-automation`) ends in `startup_failure` with no jobs | [pr-target-startup-failure.md](pr-target-startup-failure.md) |
+| A `pull_request_target` workflow (`pr-verifier`, `greetings`, `ai-fix`, `copilot-automation`) ends in `startup_failure` with no jobs, or a `pull_request_target runs are failing to start` issue is open | [pr-target-startup-failure.md](pr-target-startup-failure.md) |
+| The daily `PR-target startup watch` run failed, or a `PR-target startup watch failed` issue is open — the startup-failure detector itself is down, so a blocked `pull_request_target` event has no signal again | [pr-target-watch-failure.md](pr-target-watch-failure.md) |
 | The FOSSA license scan failed red, or opened its `FOSSA license scanning is not configured` tracking issue | [fossa-failure.md](fossa-failure.md) |
 | The nightly mutation run measured nothing or only part of `src/`, or a `Mutation nightly produced no report` / `incomplete report` issue is open | [mutation-nightly-failure.md](mutation-nightly-failure.md) |
 | The daily `Stale Issues` run failed, or a `Stale bot failed` issue is open — the stale sweeper is down, so inactive issues stop being marked `lifecycle/stale` and closed | [stale-failure.md](stale-failure.md) |
