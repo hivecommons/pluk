@@ -8,7 +8,13 @@ import { resolveRunDir, validateSessionName } from './run-dir.js';
 import { tmuxListSessionNames, tmuxPanePipeActive } from './tmux.js';
 import { LOCAL_STATS_INTERVAL_MS, parseStatsSnapshotName, readLocalStatsUpdatedAt } from './local-stats.js';
 import { sanitizeField } from './ansi.js';
-import { pgrepUserScope, rationguardWatcherPattern, rationguardWatcherSignature } from './attach.js';
+import {
+  companionWatcherPattern,
+  companionWatcherSignature,
+  pgrepUserScope,
+  rationguardCompanionSpec,
+  type CompanionSpec,
+} from './attach.js';
 
 // Re-exported for existing consumers; the sanitizer now lives in ansi.ts so
 // every module that prints untrusted log-derived text shares one definition.
@@ -46,7 +52,10 @@ export interface SessionInfo {
   /**
    * Running rationguard watcher processes for this session, owned by the
    * invoking user (the pattern `pluk attach --rationguard` reaps with; on a
-   * control socket, only those of this run dir).
+   * control socket, only those of this run dir). A derived view over the
+   * generic companion count ({@link countCompanionWatchers} over the
+   * rationguard specs): a session attached with a different companion
+   * reports 0 here.
    * A `--rationguard` session should have exactly 1; null when pgrep could
    * not be run.
    */
@@ -74,28 +83,28 @@ const runPgrep: PgrepRunner = args =>
   });
 
 /**
- * Count this user's rationguard watchers for `session`, matching both the
- * default `rationguard` command and a `PLUK_RATIONGUARD_BIN` override, as
- * attach does when it reaps stale watchers. pgrep exits 1 for "no match";
- * any other failure (pgrep missing, timeout) returns null so an unknown
- * state is never reported as 0. A watcher started with a custom
- * `--rationguard-bin` (or an env var only the attaching shell had) matches
- * neither pattern, and its binary is unknowable here. When no pattern matches
- * but a process still shows attach's `watch <session> --run-dir=` signature,
- * the answer is unknown (null), not 0: that signature cannot be told apart
- * from `pluk watch`, so it is never counted, only used to veto a false 0.
- * `runDir` limits all of this to watchers of that run dir, as attach does for
- * a session on a control socket.
+ * Count this user's processes running any of the given companion specs'
+ * commands for `session`, the counting half of the companion mechanism
+ * `pluk attach` spawns and reaps with (#845). Every spec's pattern (the
+ * spec's bin + head + session, as attach spawns it) is pgrep'd; identical
+ * patterns are asked once. pgrep exits 1 for "no match"; any other failure
+ * (pgrep missing, timeout) returns null so an unknown state is never
+ * reported as 0. When no pattern matches but a process still shows the
+ * first spec's `<head> <session> --run-dir=` signature (its bin dropped, so
+ * it matches a companion of any binary), the answer is unknown (null), not
+ * 0: that signature cannot be told apart from `pluk watch`, so it is never
+ * counted, only used to veto a false 0. `runDir` limits all of this to
+ * watchers of that run dir, as attach does for a session on a control
+ * socket. An empty spec list counts nothing: 0.
  */
-export function countRationguardWatchers(
+export function countCompanionWatchers(
   session: string,
-  env: NodeJS.ProcessEnv = process.env,
+  specs: readonly CompanionSpec[],
   pgrep: PgrepRunner = runPgrep,
   runDir?: string,
 ): number | null {
-  const override = (env['PLUK_RATIONGUARD_BIN'] ?? '').trim();
-  const patterns = new Set([rationguardWatcherPattern(session, undefined, runDir)]);
-  if (override) patterns.add(rationguardWatcherPattern(session, override, runDir));
+  if (specs.length === 0) return 0;
+  const patterns = [...new Set(specs.map(spec => companionWatcherPattern(spec, session, runDir)))];
   const pids = new Set<string>();
   for (const pattern of patterns) {
     let output: string;
@@ -110,7 +119,7 @@ export function countRationguardWatchers(
     }
   }
   if (pids.size === 0) {
-    const signature = rationguardWatcherSignature(session, runDir);
+    const signature = companionWatcherSignature(specs[0]!, session, runDir);
     try {
       if (pgrep([...pgrepUserScope(), '-f', signature]).trim()) return null;
     } catch (err) {
@@ -118,6 +127,26 @@ export function countRationguardWatchers(
     }
   }
   return pids.size;
+}
+
+/**
+ * Count this user's rationguard watchers for `session` — the derived view
+ * over {@link countCompanionWatchers} the rationguard specs build: the
+ * default `rationguard` command plus a `PLUK_RATIONGUARD_BIN` override, as
+ * attach does when it reaps stale watchers. A watcher started with a custom
+ * `--rationguard-bin` (or an env var only the attaching shell had) matches
+ * neither pattern, and its binary is unknowable here.
+ */
+export function countRationguardWatchers(
+  session: string,
+  env: NodeJS.ProcessEnv = process.env,
+  pgrep: PgrepRunner = runPgrep,
+  runDir?: string,
+): number | null {
+  const override = (env['PLUK_RATIONGUARD_BIN'] ?? '').trim();
+  const specs = [rationguardCompanionSpec()];
+  if (override) specs.push(rationguardCompanionSpec({ bin: override }));
+  return countCompanionWatchers(session, specs, pgrep, runDir);
 }
 
 /**
