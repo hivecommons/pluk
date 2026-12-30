@@ -52,7 +52,10 @@ test('watch counts swallowed input errors and classification failures instead of
   const s = handle.stats();
   assert.equal(s.emitErrors, 1, 'onEvent throwing is swallowed and counted as a sink failure');
   assert.equal(s.classifyErrors, 0, 'a sink failure is not a classifier failure');
-  assert.ok(s.inputErrors >= 1, 'input error is swallowed and counted');
+  // Exactly one: readline forwards the input stream's 'error' to the
+  // interface too, and a second listener on the interface used to double the
+  // count (#825).
+  assert.equal(s.inputErrors, 1, 'input error is swallowed and counted once');
 });
 
 test('watch still counts classifier failures as classifyErrors', async () => {
