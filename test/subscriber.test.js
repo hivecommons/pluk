@@ -7,6 +7,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Subscriber, subscribe } from '../dist/subscriber.js';
 
+// Mirrors POLL_INTERVAL_MS in src/subscriber.ts (not exported). The stall
+// watchdog only checks at these 200 ms boundaries, so a false stall fires at
+// the first empty poll after the stall window; a few polls of margin is
+// enough to prove the watchdog stays quiet, no need to burn a fixed 1.5 s.
+const POLL_INTERVAL_MS = 200;
+// Mirrors FILE_WAIT_POLL_MS in src/subscriber.ts (not exported). start()'s
+// wait-for-the-log loop re-checks the fileWaitTimeoutMs deadline only after
+// one of these 1 s sleeps, so however small the deadline is, the timeout
+// error fires at ~1 s — a wait sized against POLL_INTERVAL_MS would stop
+// before that path ever runs.
+const FILE_WAIT_POLL_MS = 1000;
+
 function makeRunDir() {
   const dir = mkdtempSync(join(tmpdir(), 'pluk-sub-'));
   mkdirSync(join(dir, 'logs'), { recursive: true });
@@ -73,7 +85,10 @@ test('subscribe() does not raise unhandledRejection when the log never appears a
   process.on('unhandledRejection', onRejection);
   try {
     const sub = subscribe('never-appears', () => {}, { runDir: dir, fileWaitTimeoutMs: 50 });
-    await new Promise(resolve => setTimeout(resolve, 50 + 3 * POLL_INTERVAL_MS));
+    // The wait must cover the ~1 s firing of the "Timeout waiting for" error
+    // (deadline re-checked only after a FILE_WAIT_POLL_MS sleep) or the
+    // no-listener reportError path this test exists to cover never runs.
+    await new Promise(resolve => setTimeout(resolve, 50 + FILE_WAIT_POLL_MS + POLL_INTERVAL_MS));
     sub.stop();
     assert.deepEqual(rejections, []);
   } finally {
@@ -116,11 +131,6 @@ function writeSnapshot(dir, snap) {
 function writeSessionSnapshot(dir, session, snap) {
   writeSnapshotAtomic(join(dir, 'stats', `watch-${session}.json`), snap);
 }
-
-// Mirrors POLL_INTERVAL_MS in src/subscriber.ts (not exported). A false stall
-// fires at the first empty poll after the window, so a few polls of margin is
-// enough to prove the watchdog stays quiet; no need to burn a fixed 1.5 s.
-const POLL_INTERVAL_MS = 200;
 
 async function stallError(dir, ...rest) {
   // An explicit `undefined` must reach the Subscriber, so don't use a default parameter.
@@ -361,7 +371,11 @@ test('stallAfterMs stays quiet when a second brief unmatched burst follows a qui
       if (tick === 3 || tick === 10) lines += 40;
       writeSnapshot(dir, snap(lines));
     }, 100);
-    const errors = await stallError(dir, 200);
+    // The second burst lands at tick 10 (~1 s); the default wait (stall
+    // window + 3 polls = 800 ms) would stop before it, degrading this into
+    // the single-burst case the preceding test already covers, so wait
+    // explicitly past the second burst and its quiet tail.
+    const errors = await stallError(dir, 200, 1500);
     clearInterval(bump);
     assert.equal(errors.length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
