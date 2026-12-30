@@ -22,6 +22,15 @@ export interface AttachOptions {
   runDir?: string;
   rationguard?: boolean;
   rebuttal?: 'log' | 'send';
+  /**
+   * A generic companion command pluk spawns, reaps and counts for the
+   * session instead of the rationguard watcher — the mechanism
+   * `--rationguard` is the sugar for (#845). Mutually exclusive with the
+   * rationguard options ({@link rationguard}, {@link rationguardBin},
+   * {@link rationguardArgs}, {@link rebuttal}): those are the thin wrapper
+   * that builds the rationguard {@link CompanionSpec}.
+   */
+  companion?: CompanionSpec;
   noRaw?: boolean;
   workDir?: string;
   noOpen?: boolean;
@@ -65,38 +74,109 @@ export function shellQuote(value: string): string {
 }
 
 /**
- * The leading argv of every rationguard watcher command pluk spawns: the
- * bin's words, the `watch` subcommand, then the session name. The spawn
- * site, the reap/count pattern ({@link rationguardWatcherPattern}) and the
- * `pluk sessions` veto signature ({@link rationguardWatcherSignature}) all
- * derive from this head, so the `watch <session>` order is encoded once
- * instead of being re-encoded at four sites that could drift apart (#832).
+ * A companion command pluk spawns, reaps and counts per session — the
+ * generic mechanism `--rationguard` is the sugar for (#845). The command
+ * line pluk builds from a spec is
+ *
+ *   <bin words> <head words> <session> --run-dir=<runDir> <args...>
+ *
+ * and every pgrep matcher that must find the spawned process again (the
+ * attach reap, the `pluk sessions` count and its cannot-count veto) is
+ * derived from the same spec, so the spawn and the matchers cannot drift
+ * apart (#832). The bin words and the head identify the companion on the
+ * process table, the session name makes the match per-session, and the
+ * `--run-dir=` flag pluk itself appends narrows it to one run dir for a
+ * session on a control socket (#750).
  */
-export function watcherCommandHead(rgBin: string, session: string): string[] {
-  return [...splitShellWords(rgBin), 'watch', session];
+export interface CompanionSpec {
+  /**
+   * The command to spawn, as shell words: a bare name is looked up on PATH,
+   * extra words become leading arguments (e.g. `'npx --yes pkg'`). Omitted
+   * means the spec describes the command's shape only: a pattern built from
+   * it matches a command of ANY binary with that head — what the sessions
+   * veto uses — so it cannot count (it cannot be told apart from pluk's own
+   * `watch`). A spec passed to {@link attach} must carry one.
+   */
+  bin?: string;
+  /**
+   * The leading argv between the bin words and the session name — the
+   * companion's subcommand, e.g. `['watch']` for the rationguard watcher.
+   */
+  head: string[];
+  /**
+   * Extra arguments appended after pluk's own `--run-dir=` flag, the
+   * forwarding path for companion-specific flags (see
+   * {@link AttachOptions.rationguardArgs} for why flags must not be spliced
+   * into the bin).
+   */
+  args?: string[];
 }
 
 /**
- * Build the pgrep -f ERE that matches ONLY this session's rationguard
- * watcher. pgrep -f does an unanchored regex substring match, so a bare
- * `rationguard watch <session>` prefix-matches every session whose name
- * starts with ours (attaching "agent" would kill — and silently disable —
- * the rationguard watcher of "agent-2"). Dots in session names are regex
- * wildcards with the same overmatch effect. Escape them and require a
- * word boundary (a space — pgrep renders cmdline arg separators as
- * spaces — or end-of-cmdline) after the session name.
+ * The rationguard watcher's {@link CompanionSpec}: the sugar behind
+ * `--rationguard` / `--rationguard-bin` / `--rationguard-args` /
+ * `--rebuttal` (#845). `bin` defaults to the plain `rationguard` PATH
+ * command, so a spec built without one matches watchers of the default
+ * command — what the reap and the sessions count run alongside the
+ * resolved command, so a watcher spawned under one form is still found
+ * after the other is configured.
+ */
+export function rationguardCompanionSpec(
+  opts: {
+    bin?: string;
+    cli?: string;
+    rebuttal?: 'log' | 'send';
+    verbose?: boolean;
+    extraArgs?: string[];
+  } = {},
+): CompanionSpec {
+  return {
+    bin: opts.bin ?? 'rationguard',
+    head: ['watch'],
+    args: [
+      ...(opts.cli === undefined ? [] : [`--cli=${opts.cli}`]),
+      ...(opts.rebuttal === undefined ? [] : [`--rebuttal=${opts.rebuttal}`]),
+      ...(opts.verbose ? ['--verbose'] : []),
+      ...(opts.extraArgs ?? []),
+    ],
+  };
+}
+
+/**
+ * The leading argv of a companion's command line: the bin's words, the
+ * spec's head, then the session name. The spawn site, the reap/count
+ * pattern ({@link companionWatcherPattern}) and the `pluk sessions` veto
+ * signature ({@link companionWatcherSignature}) all derive from this head,
+ * so the command order is encoded once instead of being re-encoded at four
+ * sites that could drift apart (#832). A spec without a {@link
+ * CompanionSpec.bin} yields the head of a command of any binary.
+ */
+export function companionCommandHead(spec: CompanionSpec, session: string): string[] {
+  return [...(spec.bin === undefined ? [] : splitShellWords(spec.bin)), ...spec.head, session];
+}
+
+/**
+ * Build the pgrep -f ERE that matches ONLY this session's companion
+ * watchers, from the spec pluk spawns them with. pgrep -f does an
+ * unanchored regex substring match, so a bare `<bin> <head> <session>`
+ * prefix-matches every session whose name starts with ours (attaching
+ * "agent" would kill — and silently disable — the companion watcher of
+ * "agent-2"). Dots in session names are regex wildcards with the same
+ * overmatch effect. Escape them and require a word boundary (a space —
+ * pgrep renders cmdline arg separators as spaces — or end-of-cmdline)
+ * after the session name.
  *
- * The prefix comes from {@link watcherCommandHead}, the same head the spawn
- * uses, so a reshaped spawn argument order cannot silently hide a live
- * watcher from the reap (#832).
+ * The prefix comes from {@link companionCommandHead}, the same head the
+ * spawn uses, so a reshaped spawn argument order cannot silently hide a
+ * live watcher from the reap (#832).
  *
  * `runDir` narrows the match to watchers of that run dir. Pass it for a
  * session on a control socket, whose name is only unique within its run dir
  * (#750); leave it out for tmux, where the name is unique on the server and a
  * re-attach under another run dir must still find the old watcher.
  */
-export function rationguardWatcherPattern(session: string, rgBin?: string, runDir?: string): string {
-  const prefix = watcherCommandHead(rgBin ?? 'rationguard', session)
+export function companionWatcherPattern(spec: CompanionSpec, session: string, runDir?: string): string {
+  const prefix = companionCommandHead(spec, session)
     .map(escapeRegex)
     .join(' ');
   if (runDir !== undefined) return `${prefix}${runDirArgPattern(runDir)}`;
@@ -105,17 +185,43 @@ export function rationguardWatcherPattern(session: string, rgBin?: string, runDi
 
 /**
  * The `pgrep -f` signature `pluk sessions` uses as its cannot-count veto: a
- * watcher's `watch <session> --run-dir=` tail with the bin dropped, so it
- * matches a watcher of any binary — including `pluk watch`, which is why
+ * companion's `<head> <session> --run-dir=` tail with the bin dropped, so
+ * it matches a watcher of any binary — including `pluk watch`, which is why
  * sessions.ts only vetoes a count of 0 with it and never counts by it. The
- * `watch <session>` head is the same one the spawn uses
- * ({@link watcherCommandHead}), so the veto cannot drift from real watcher
- * command lines (#832).
+ * head is the same one the spawn uses ({@link companionCommandHead}), so
+ * the veto cannot drift from real watcher command lines (#832).
+ */
+export function companionWatcherSignature(spec: CompanionSpec, session: string, runDir?: string): string {
+  const escaped = [...spec.head, session].map(escapeRegex).join(' ');
+  return `${escaped}${runDir === undefined ? ' --run-dir=' : runDirArgPattern(runDir)}`;
+}
+
+/**
+ * The leading argv of every rationguard watcher command pluk spawns, as the
+ * rationguard {@link CompanionSpec} builds it. Kept for existing consumers;
+ * the spec-driven builders are {@link companionCommandHead} and its
+ * siblings.
+ */
+export function watcherCommandHead(rgBin: string, session: string): string[] {
+  return companionCommandHead(rationguardCompanionSpec({ bin: rgBin }), session);
+}
+
+/**
+ * The pgrep -f reap/count pattern for this session's rationguard watchers —
+ * {@link companionWatcherPattern} over the rationguard {@link
+ * CompanionSpec}. `rgBin` defaults to the plain `rationguard` command, so
+ * the pattern also finds watchers spawned without an override.
+ */
+export function rationguardWatcherPattern(session: string, rgBin?: string, runDir?: string): string {
+  return companionWatcherPattern(rationguardCompanionSpec({ bin: rgBin }), session, runDir);
+}
+
+/**
+ * The `pgrep -f` cannot-count veto for rationguard watchers — {@link
+ * companionWatcherSignature} over the rationguard {@link CompanionSpec}.
  */
 export function rationguardWatcherSignature(session: string, runDir?: string): string {
-  const [, ...tail] = watcherCommandHead('rationguard', session);
-  const escaped = tail.map(escapeRegex).join(' ');
-  return `${escaped}${runDir === undefined ? ' --run-dir=' : runDirArgPattern(runDir)}`;
+  return companionWatcherSignature(rationguardCompanionSpec(), session, runDir);
 }
 
 /** Optional flags of the spawned watcher command ({@link watcherCommandArgs}). */
@@ -128,12 +234,12 @@ export interface WatcherCommandOptions {
 
 /**
  * The argv `pluk attach --rationguard` spawns: the head from
- * {@link watcherCommandHead}, then pluk's own flags — `--run-dir=` first,
- * spelled with `=` — then any forwarded extra args. The matchers that find
- * the watcher again (the attach reap, the `pluk sessions` count and its
- * veto) all assume this order; test/watcher-contract.test.js builds this
- * argv through attach's own code path and fails CI when a reshape breaks
- * them (#832).
+ * {@link companionCommandHead}, then pluk's own flags — `--run-dir=` first,
+ * spelled with `=` — then the watcher flags the rationguard sugar forwards.
+ * The matchers that find the watcher again (the attach reap, the `pluk
+ * sessions` count and its veto) all assume this order;
+ * test/watcher-contract.test.js builds this argv through attach's own code
+ * path and fails CI when a reshape breaks them (#832).
  */
 export function watcherCommandArgs(
   rgBin: string,
@@ -142,14 +248,29 @@ export function watcherCommandArgs(
   cli: string,
   options: WatcherCommandOptions = {},
 ): string[] {
-  return [
-    ...watcherCommandHead(rgBin, session),
-    `--run-dir=${runDir}`,
-    `--cli=${cli}`,
-    ...(options.rebuttal ? [`--rebuttal=${options.rebuttal}`] : []),
-    ...(options.verbose ? ['--verbose'] : []),
-    ...(options.extraArgs ?? []),
-  ];
+  return companionCommandArgs(
+    rationguardCompanionSpec({
+      bin: rgBin,
+      cli,
+      rebuttal: options.rebuttal,
+      verbose: options.verbose,
+      extraArgs: options.extraArgs,
+    }),
+    session,
+    runDir,
+  );
+}
+
+/**
+ * The argv pluk spawns for a companion: the head from {@link
+ * companionCommandHead}, then pluk's own `--run-dir=` flag — spelled with
+ * `=`, and the anchor the run-dir-scoped reap pattern matches — then the
+ * spec's forwarded args. The matchers that find the companion again (the
+ * attach reap, the `pluk sessions` count and its veto) all assume this
+ * order.
+ */
+export function companionCommandArgs(spec: CompanionSpec, session: string, runDir: string): string[] {
+  return [...companionCommandHead(spec, session), `--run-dir=${runDir}`, ...(spec.args ?? [])];
 }
 
 function escapeRegex(text: string): string {
@@ -407,6 +528,29 @@ export function resolveRationguardBin(
   );
 }
 
+/**
+ * Validate a generic {@link CompanionSpec} before any session side effect,
+ * the way {@link resolveRationguardBin} does for the sugar: the spec must
+ * name a bin command, and its first word must exist on PATH (extra words
+ * are leading arguments, not a path of their own). Unlike the sugar there
+ * is no implicit fetch and no env override — the caller names the exact
+ * command, so a missing one is the caller's error, not something to look
+ * up. `lookup` is an injection seam for tests.
+ */
+export function resolveCompanionSpec(
+  spec: CompanionSpec,
+  lookup: (candidates: string[]) => string = findExecutable,
+): CompanionSpec {
+  if (spec.bin === undefined || spec.bin.trim() === '') {
+    throw new Error('companion spec requires a bin command to spawn (shell words, e.g. "mywatcher" or "npx --yes mywatcher")');
+  }
+  const [first] = splitShellWords(spec.bin);
+  if (!first || !lookup([first])) {
+    throw new Error(`companion command not found or not executable: ${spec.bin}`);
+  }
+  return spec;
+}
+
 function detectTerminal(): 'iterm2' | 'terminal' | 'unknown' {
   const termProgram = process.env['TERM_PROGRAM'] ?? '';
   if (termProgram === 'iTerm.app') return 'iterm2';
@@ -569,10 +713,41 @@ export function attach(opts: AttachOptions): void {
 
   log(`session=${session} cli=${cli} runDir=${runDir} workDir=${workDir}`);
 
-  // Resolve before any tmux side effect so a missing rationguard fails the
-  // attach cleanly instead of leaving a half-wired session behind.
-  const rgBin = opts.rationguard ? resolveRationguardBin(opts.rationguardBin) : '';
-  if (rgBin) log(`rationguard binary: ${rgBin}`);
+  // A companion is resolved before any tmux side effect so a missing command
+  // fails the attach cleanly instead of leaving a half-wired session behind.
+  // The rationguard options are sugar over the generic spec: passing both
+  // shapes at once is a caller error, not something to merge silently.
+  if (opts.companion !== undefined &&
+      (opts.rationguard || opts.rationguardBin !== undefined || opts.rationguardArgs !== undefined || opts.rebuttal !== undefined)) {
+    throw new Error('pass either companion or the rationguard options (--rationguard, --rationguard-bin, --rationguard-args, --rebuttal), not both');
+  }
+  let companionSpec: CompanionSpec | undefined;
+  // Every spec whose watchers the reap must find: the spawn spec plus, for
+  // the rationguard sugar, the default PATH command's — a watcher spawned
+  // under one form must still be reaped after the other is configured.
+  const reapSpecs: CompanionSpec[] = [];
+  // The companion's name in progress and warning lines: the last word of its
+  // command, so the rationguard sugar's messages keep their exact wording
+  // ("rationguard watcher") and a generic companion is named by its own
+  // binary instead of by rationguard's.
+  let companionLabel = 'companion';
+  if (opts.companion !== undefined) {
+    companionSpec = resolveCompanionSpec(opts.companion);
+    reapSpecs.push(companionSpec);
+    companionLabel = splitShellWords(companionSpec.bin ?? '').at(-1) || 'companion';
+  } else if (opts.rationguard) {
+    const rgBin = resolveRationguardBin(opts.rationguardBin);
+    log(`rationguard binary: ${rgBin}`);
+    companionSpec = rationguardCompanionSpec({
+      bin: rgBin,
+      cli,
+      rebuttal: opts.rebuttal,
+      verbose,
+      extraArgs: opts.rationguardArgs,
+    });
+    reapSpecs.push(companionSpec, rationguardCompanionSpec());
+    companionLabel = 'rationguard';
+  }
 
   const logsDir = join(runDir, 'logs');
   log(`Securing run directory: ${runDir}`);
@@ -723,7 +898,7 @@ export function attach(opts: AttachOptions): void {
     process.exit(1);
   }
 
-  if (opts.rationguard) {
+  if (companionSpec) {
     if (!opts.noOpen) {
       const attachCommand = controlled
         ? `${plukBin || 'pluk'} open ${session} ${shellQuote(`--run-dir=${runDir}`)}`
@@ -734,10 +909,11 @@ export function attach(opts: AttachOptions): void {
       log('skipping terminal window (--no-open)');
     }
 
-    // Both patterns may match the same process; collect PIDs once so kill never sees duplicates.
+    // Patterns of different specs (the resolved command and the default one)
+    // may match the same process; collect PIDs once so kill never sees duplicates.
     // A control-socket session shares its name with sessions in other run dirs, whose watchers must live.
     const scope = controlled ? runDir : undefined;
-    const patterns = new Set([rationguardWatcherPattern(session, rgBin, scope), rationguardWatcherPattern(session, undefined, scope)]);
+    const patterns = new Set(reapSpecs.map(spec => companionWatcherPattern(spec, session, scope)));
     const pids = new Set<string>();
     for (const pattern of patterns) {
       try {
@@ -754,7 +930,7 @@ export function attach(opts: AttachOptions): void {
     }
     if (pids.size > 0) {
       const list = [...pids];
-      log(`killing ${list.length} existing rationguard watcher(s) for ${session}: ${list.join(', ')}`);
+      log(`killing ${list.length} existing ${companionLabel} watcher(s) for ${session}: ${list.join(', ')}`);
       // Reap per PID: a watcher that exited since pgrep must not abort a half-wired attach.
       for (const pid of list) {
         try {
@@ -764,23 +940,19 @@ export function attach(opts: AttachOptions): void {
           if (/no such process/i.test(stderrText)) {
             log(`watcher ${pid} already exited; nothing to kill`);
           } else {
-            diagnosticLog('warn', `could not kill stale rationguard watcher ${pid}; continuing`);
+            diagnosticLog('warn', `could not kill stale ${companionLabel} watcher ${pid}; continuing`);
           }
         }
       }
     }
 
-    const rgArgs = watcherCommandArgs(rgBin, session, runDir, cli, {
-      rebuttal: opts.rebuttal,
-      verbose,
-      extraArgs: opts.rationguardArgs,
-    });
-    log(`rationguard command: ${rgArgs.map(shellQuote).join(' ')}`);
+    const companionArgv = companionCommandArgs(companionSpec, session, runDir);
+    log(`${companionLabel} command: ${companionArgv.map(shellQuote).join(' ')}`);
 
-    diagnosticLog('info', `Starting rationguard watcher in this terminal...`, '');
+    diagnosticLog('info', `Starting ${companionLabel} watcher in this terminal...`, '');
     diagnosticLog('info', `Detections will appear here. Ctrl+C to stop.\n`, '');
 
-    const [cmd, ...args] = rgArgs;
+    const [cmd, ...args] = companionArgv;
     // Register before spawning: the watcher can signal readiness (and a SIGINT
     // can arrive) the instant it starts, and an unhandled SIGINT would kill us
     // with the default disposition instead of reaping the watcher and exiting 0.
@@ -808,14 +980,14 @@ export function attach(opts: AttachOptions): void {
     watcher = child;
 
     child.on('error', err => {
-      diagnosticLog('error', `Failed to start rationguard (${cmd}): ${err.message}`, '');
+      diagnosticLog('error', `Failed to start ${companionLabel} (${cmd}): ${err.message}`, '');
       process.exit(1);
     });
     child.on('exit', (code, signal) => {
       // stdio is inherited, so a watcher that fails on its own may say why, but
       // one killed by a signal (OOM, or a second attach reaping it) says nothing.
       if (signal || code) {
-        diagnosticLog('warn', `rationguard watcher for ${session} ${signal ? `was killed by ${signal}` : `exited with status ${code}`}; it is no longer watching the session`, '');
+        diagnosticLog('warn', `${companionLabel} watcher for ${session} ${signal ? `was killed by ${signal}` : `exited with status ${code}`}; it is no longer watching the session`, '');
       }
       process.exit(code ?? (signal ? 1 : 0));
     });

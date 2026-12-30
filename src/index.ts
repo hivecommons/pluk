@@ -7,5 +7,5 @@ export { watch, emptyWatchStats, CAPTURE_FAILURE_EXIT_COUNT, CAPTURE_FAILURE_EXI
 export { startDiagnostics } from './diagnostics.js';
 export { discoverSessions, discoverSessionsWithStatus, type SessionInfo, type SessionDiscovery, type DiscoverSessionsOptions } from './sessions.js';
 export { pruneEndedSessionLogs, logRetentionDays, type PruneOptions, type PruneResult, type PruneFailure } from './retention.js';
-export { attach, type AttachOptions } from './attach.js';
+export { attach, type AttachOptions, type CompanionSpec } from './attach.js';
 export { send, type SendOptions } from './send.js';

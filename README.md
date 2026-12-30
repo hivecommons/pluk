@@ -739,8 +739,9 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 
 | Export | Signature | Purpose |
 |--------|-----------|---------|
-| `attach` | `(opts: AttachOptions) => void` | One-command setup: session on tmux (default) or a control-socket backend + CLI + pluk pipe-pane + optional rationguard watcher. See the example above. |
+| `attach` | `(opts: AttachOptions) => void` | One-command setup: session on tmux (default) or a control-socket backend + CLI + pluk pipe-pane + an optional companion (the rationguard watcher, or any command via `companion`). See the example above. |
 | `AttachOptions` | type | Options for `attach`: see the table below. |
+| `CompanionSpec` | type | A companion command `attach` spawns, reaps and counts per session: `{ bin?: string; head: string[]; args?: string[] }` — `bin` the command as shell words (required to spawn), `head` the leading argv between it and the session name (rationguard's is `['watch']`), `args` extra flags appended after pluk's own `--run-dir=`. The spawn argv, the stale-instance reap and the sessions count are all derived from the spec (#845). |
 | `send` | `(opts: SendOptions) => void` | Inject text into a running session, on tmux or behind a control socket (what `pluk send` and rationguard rebuttals use). |
 | `SendOptions` | type | Options for `send`: see the table below. |
 
@@ -754,6 +755,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 | `cliArgs` | string | — | Extra arguments appended to the launch command |
 | `runDir` | string | run-dir resolution | Root holding `logs/` and `stats/` |
 | `rationguard` | boolean | `false` | Start a rationguard watcher for the session (reaps this user's stale watchers for it first; without tmux, only those of the same run dir) |
+| `companion` | `CompanionSpec` | — | Spawn a generic companion command per session — the mechanism `--rationguard` is the sugar for (#845): pluk spawns `<bin words> <head> <session> --run-dir=<runDir> <args...>`, reaps this user's stale instances of the spec's command for the session first, and stays in the terminal with it. Mutually exclusive with `rationguard`, `rationguardBin`, `rationguardArgs` and `rebuttal` |
 | `rationguardBin` | string | PATH lookup | Explicit rationguard command (shell words); overrides PATH lookup |
 | `rationguardArgs` | string[] | — | Extra arguments appended to the spawned rationguard watcher, after `watch`, the session and pluk's own flags; forwarding watcher flags through `rationguardBin` instead hides the watcher from the stale-watcher reap |
 | `rebuttal` | `'log' \| 'send'` | — | Rationguard rebuttal mode: `send` injects text into the session, `log` only records |
