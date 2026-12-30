@@ -772,7 +772,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 
 | Export | Signature | Purpose |
 |--------|-----------|---------|
-| `startDiagnostics` | `(command: 'watch' \| 'subscribe', snapshot: () => Record<string, number>, flag: string \| undefined, write?: (line: string) => void) => () => void` | Opt-in, local-only health diagnostics (the library side of [`--diagnostics`](#health-diagnostics-watch-subscribe)): writes one JSON line per period to `write` (stderr by default) with the bounded counters your `snapshot` callback returns. `flag` is the raw `--diagnostics` value — unset disables, `'true'` means the 60 s default, a number sets the period in seconds (invalid values fall back to the default). Returns a function that writes a final summary and stops the timer. |
+| `startDiagnostics` | `(command: 'watch' \| 'subscribe' \| 'classify', snapshot: () => Record<string, unknown>, flag: string \| undefined, write?: (line: string) => void) => () => void` | Opt-in, local-only health diagnostics (the library side of [`--diagnostics`](#health-diagnostics-watch-subscribe)): writes one JSON line per period to `write` (stderr by default) with the bounded counters your `snapshot` callback returns (a counter value may itself be a record over a fixed key set, as watch's `patternMatches` is). `command` labels each line: `'classify'` is the session-less classify pipe, the label its `stats/classify.json` snapshot also carries. `flag` is the raw `--diagnostics` value — unset disables, `'true'` means the 60 s default, a number sets the period in seconds (invalid values fall back to the default). Returns a function that writes a final summary and stops the timer. |
 
 ## Event Types
 

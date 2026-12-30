@@ -100,3 +100,21 @@ for (const [name, file] of Object.entries({
     assert.deepEqual(missing, [], `README ${name} table is missing fields: ${missing.join(', ')}`);
   });
 }
+
+// The reference rows carry signatures, not only names, and the export-name
+// check above cannot see a signature drift: the startDiagnostics row kept
+// `'watch' | 'subscribe'` and `Record<string, number>` after #653 and #655
+// widened both (#819). Pin that row's parameter types to src/diagnostics.ts.
+test('the README startDiagnostics row matches its parameter types in src/diagnostics.ts', sourceText, () => {
+  const path = join(repoRoot, 'src', 'diagnostics.ts');
+  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
+  const fn = source.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'startDiagnostics');
+  assert.ok(fn, 'Expected function startDiagnostics in src/diagnostics.ts');
+  const row = apiReferenceSection(readme).split(/\r?\n/).find((line) => line.startsWith('| `startDiagnostics` |'));
+  assert.ok(row, 'README "### API reference" should keep a startDiagnostics row');
+  const signature = row.split(' | ')[1].replace(/\\\|/g, '|');
+  for (const param of fn.parameters.slice(0, 2)) {
+    const documented = `${param.name.getText(source)}: ${param.type.getText(source)}`;
+    assert.ok(signature.includes(documented), `README startDiagnostics row should document \`${documented}\`, found ${signature}`);
+  }
+});
