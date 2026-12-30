@@ -7,11 +7,13 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+# Exactly what the reusable workflow's analysis job declares. It needs no OIDC
+# token while it runs with publish_results: false; add id-token: write only in
+# the change that turns publishing on (#848).
 permissions:
   security-events: write
   contents: read
   actions: read
-  id-token: write
 
 jobs:
   analysis:

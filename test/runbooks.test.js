@@ -382,7 +382,7 @@ test('the attach-failure runbook has cause rows for the window-open and watcher-
     'could not open a ${terminal} window: ${reason}',
     "warnWindowNotOpened('iTerm2',",
     "warnWindowNotOpened('Terminal',",
-    'rationguard watcher for ${session} ${signal ? `was killed by ${signal}` : `exited with status ${code}`}; it is no longer watching the session',
+    '${companionLabel} watcher for ${session} ${signal ? `was killed by ${signal}` : `exited with status ${code}`}; it is no longer watching the session',
   ]) {
     assert.ok(source.includes(printed), `src/attach.ts no longer has: ${printed}`);
   }
