@@ -1,0 +1,204 @@
+name: PR-target startup watch
+
+# A `pull_request_target` workflow blocked by the repository's Actions event
+# policy ends in `startup_failure`: no job runs, no log, and no check run at
+# all, so required-status gating sees a missing status rather than a red one
+# (runbooks/pr-target-startup-failure.md). The December outage (#531) ran
+# three days and was found by a manual sweep, not by an alert: the four
+# caller workflows' runs are triggered by bots, so GitHub's failure emails
+# had no human recipient, and nothing in the repository looked for the
+# `startup_failure` conclusion (#840). This watch closes that gap the way the
+# other "no durable signal" classes are closed (test.yml, stale.yml,
+# scorecard.yml, release-train.yml): daily, list the repository's
+# `pull_request_target` runs and search-then-create a tracking issue when one
+# ended in `startup_failure` within the last two days; a run the policy accepted
+# again, newer than every startup_failure, closes the open tracker, so an
+# open issue always means the block is live. Detection only: the run stays
+# green while the block is up (a repository policy condition, not an
+# infrastructure fault), and nothing changes in the four caller workflows,
+# the infra pins or the Actions policy itself. Runs on the schedule and on
+# manual dispatch only — never on a pull request — so it adds no check
+# context to PRs.
+on:
+  schedule:
+    - cron: "15 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  issues: write
+
+concurrency:
+  group: pr-target-startup-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Two days of lookback: the schedule is daily, but GitHub delays
+      # scheduled runs under load, so a 24h window could leave a gap that no
+      # run ever examines and a startup_failure raised and lifted inside it
+      # would go unreported. Consecutive windows overlap instead. Epoch arithmetic only (no `date -d`):
+      # this step's shell runs verbatim on the macOS test runners, whose BSD
+      # date accepts neither -d nor -I shorthands. `gh api --paginate`
+      # concatenates one JSON object per page, so `jq -s` merges the pages
+      # before the window filter; timestamps lose their fractional seconds
+      # because `fromdateiso8601` takes the exact ...Z form. `set -o
+      # pipefail` makes an API failure fail the step, which is what the
+      # notify job below is for.
+      - name: Detect startup failures on pull_request_target runs
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cutoff=$(( $(date +%s) - 172800 ))
+          runs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request_target&per_page=100" \
+            | jq -s --argjson cutoff "$cutoff" '
+                [ .[] | .workflow_runs[]?
+                | select((.created_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) > $cutoff) ]')"
+          failures="$(printf '%s' "$runs" | jq '[ .[] | select(.conclusion == "startup_failure") ]')"
+          count="$(printf '%s' "$failures" | jq 'length')"
+          # The verdict compares the newest startup_failure with the newest
+          # run the event policy accepted — any conclusion but
+          # startup_failure; a run still queued or in progress has
+          # conclusion null and counts, because a blocked event never gets
+          # that far. Failures with no newer accepted run mean the block is
+          # live; an accepted run newer than every startup_failure means it
+          # was lifted. A day with no pull_request_target runs at all proves
+          # nothing either way, so it neither opens nor closes the alert.
+          newest_failure="$(printf '%s' "$failures" | jq '[ .[] | .created_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 ] | max // 0')"
+          newest_started="$(printf '%s' "$runs" | jq '[ .[] | select(.conclusion != "startup_failure") | .created_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 ] | max // 0')"
+          blocked=false
+          recovered=false
+          if [ "$count" -gt 0 ] && [ "$newest_started" -le "$newest_failure" ]; then
+            blocked=true
+          elif [ "$newest_started" -gt 0 ] && [ "$newest_started" -gt "$newest_failure" ]; then
+            recovered=true
+          fi
+          summary="$(printf '%s' "$failures" | jq -r '[ .[] | "\(.name) (run \(.id)): \(.html_url)" ] | join("; ")')"
+          # Run names can come from pull request titles. A random delimiter
+          # keeps a line break in one from setting another output.
+          delimiter="summary_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          {
+            echo "count=$count"
+            echo "blocked=$blocked"
+            echo "recovered=$recovered"
+            echo "summary<<$delimiter"
+            printf '%s\n' "$summary"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$blocked" = true ]; then
+            verdict="blocked: $count pull_request_target run(s) ended in startup_failure in the last two days"
+          elif [ "$recovered" = true ]; then
+            verdict="recovered: pull_request_target runs are starting again"
+          else
+            verdict="quiet: no pull_request_target startup_failure in the last two days"
+          fi
+          echo "## PR-target startup watch" >> "$GITHUB_STEP_SUMMARY"
+          echo "$verdict" >> "$GITHUB_STEP_SUMMARY"
+          echo "$verdict"
+
+      # Search-then-create like release-train.yml and fossa.yml, on a stable
+      # title (the failing-run list moves with every run, so the body carries
+      # it): any open issue with this exact title is the tracker, and each
+      # detection comments with the current failing runs so the tracker stays
+      # current.
+      - name: Alert that pull_request_target runs are failing to start
+        if: steps.detect.outputs.blocked == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COUNT: ${{ steps.detect.outputs.count }}
+          SUMMARY: ${{ steps.detect.outputs.summary }}
+        run: |
+          set -euo pipefail
+          title="pull_request_target runs are failing to start"
+          body="The repository's Actions event policy is blocking pull_request_target again: $COUNT run(s) of the PR automation workflows ended in startup_failure within the last two days ($SUMMARY). While the block is live, PR verification and Copilot automation silently stop for every new PR — a startup failure creates no check run at all, so required-status gating sees a missing status rather than a red one — and the failing runs' actors are bots, so GitHub's failure emails have no human recipient. Clear it per runbooks/pr-target-startup-failure.md (a repository Actions policy; it can silently regress the same way it silently appeared in December, #531). Detected by $GITHUB_WORKFLOW: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            # lifecycle/frozen keeps the stale bot from closing a still-live
+            # alert (#688); if the label is gone, alert without it rather than not at all.
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --label lifecycle/frozen \
+              || { echo "::warning::could not apply the lifecycle/frozen label; opening the alert without it, so the stale bot may close it"; gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; }
+          fi
+
+      # The recovery half of the alert step (#677, the convention test.yml
+      # and scorecard.yml follow): a pull_request_target run the policy
+      # accepted, newer than every startup_failure, proves the block was
+      # lifted, so close the open tracker — an open issue always means the
+      # block is live now, and the next block opens a fresh issue instead of
+      # appending to a recovered thread.
+      - name: Close the startup-failure alert once runs start again
+        if: steps.detect.outputs.recovered == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"pull_request_target runs are failing to start\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: a pull_request_target run started again after the newest startup_failure, so the event policy is no longer blocking it (runbooks/pr-target-startup-failure.md): $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+
+  # The scheduled run is triggered by the Actions bot, so GitHub's own failure
+  # emails have no recipient — the same rationale scorecard.yml's and
+  # release-train.yml's notify jobs record. A failed daily run otherwise
+  # leaves no durable signal, and this workflow is the only detector for the
+  # blocked-event condition (#840, realized as #531): the runbooks index's
+  # symptom for it is the "pull_request_target runs are failing to start"
+  # issue it opens, so when the detector itself is the broken part, that
+  # symptom never appears and a recurrence is invisible again — the exact
+  # failure mode this workflow exists to close (#786). Scope to the schedule:
+  # a manual dispatch has a human behind it who already sees the failure.
+  notify:
+    name: Alert maintainers on failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: check
+    if: (cancelled() || failure()) && github.event_name == 'schedule'
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="PR-target startup watch failed"
+          body="$GITHUB_WORKFLOW failed on $GITHUB_REF_NAME: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (see runbooks/pr-target-watch-failure.md). This check is the only detector for blocked pull_request_target runs (#840): while it stays down, no 'pull_request_target runs are failing to start' issue can open, so sweep the four workflows by hand as runbooks/pr-target-startup-failure.md describes."
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            # lifecycle/frozen keeps the stale bot from closing a still-live
+            # alert (#688); if the label is gone, alert without it rather than not at all.
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body" --label lifecycle/frozen \
+              || { echo "::warning::could not apply the lifecycle/frozen label; opening the alert without it, so the stale bot may close it"; gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; }
+          fi
+
+  # The recovery half of the notify job (#677, the convention scorecard.yml
+  # and test.yml follow): any successful run — the next daily schedule or a
+  # manual dispatch — proves the watch works again, so close the open alert;
+  # an open issue always means the daily watch is currently down, and the
+  # next outage opens a fresh issue instead of appending to a recovered
+  # thread.
+  close-alert:
+    name: Close the failure issue on recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: check
+    if: success()
+    permissions:
+      issues: write
+    steps:
+      - name: Close the recovered failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="PR-target startup watch failed"
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$num" ]; then
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Recovered: $GITHUB_WORKFLOW succeeded on ${GITHUB_REF_NAME}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi

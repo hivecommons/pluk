@@ -4,6 +4,13 @@ Four workflows trigger on `pull_request_target`: `pr-verifier.yml`,
 `greetings.yml`, `ai-fix.yml` and `copilot-automation.yml`. When one of them
 concludes **Startup failure**, no job in the workflow has run.
 
+The daily `PR-target startup watch` workflow detects this automatically
+(#840): when a `pull_request_target` run ends in `startup_failure`, it opens
+(or comments on) a `pull_request_target runs are failing to start` issue and
+closes it once a run starts again. This runbook is the triage for the block
+itself; the watch's own failures are
+[pr-target-watch-failure.md](pr-target-watch-failure.md).
+
 ## Triage
 
 ```sh

@@ -13,7 +13,22 @@ export function step(workflow, name) {
     }, []).join('\n');
 }
 
-// Parse a GITHUB_OUTPUT file into an object.
+// Parse a GITHUB_OUTPUT file into an object: `key=value` lines, and
+// multi-line values written as `key<<delimiter`, the value, `delimiter`.
 export function outputs(file) {
-  return Object.fromEntries(readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => l.split(/=(.*)/s).slice(0, 2)));
+  const lines = readFileSync(file, 'utf8').split('\n');
+  const entries = [];
+  while (lines.length) {
+    const line = lines.shift();
+    if (!line) continue;
+    const heredoc = line.match(/^([^=]+?)<<(.+)$/);
+    if (!heredoc) {
+      entries.push(line.split(/=(.*)/s).slice(0, 2));
+      continue;
+    }
+    const end = lines.indexOf(heredoc[2]);
+    if (end < 0) throw new Error(`unterminated output: ${heredoc[1]}`);
+    entries.push([heredoc[1], lines.splice(0, end + 1).slice(0, -1).join('\n')]);
+  }
+  return Object.fromEntries(entries);
 }
