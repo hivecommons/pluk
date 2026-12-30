@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSessionName } from './run-dir.js';
+import { ensurePrivateDirectory, ensurePrivateLogFile, envPositiveInt, resolveRunDir, validateSessionName } from './run-dir.js';
 import { log as diagnosticLog } from './diagnostics.js';
 import { readLocalStatsUpdatedAt } from './local-stats.js';
 import { assertPipePaneCommandFits, exactTarget, tmuxAttach, tmuxHasSession, tmuxNewSession, tmuxPanePipeActive, tmuxPipePane, tmuxRunInherited } from './tmux.js';
@@ -486,6 +486,15 @@ export function openInNewWindow(
 const VERIFY_TIMEOUT_MS = 3000;
 const VERIFY_POLL_MS = 100;
 
+/**
+ * `PLUK_VERIFY_TIMEOUT_MS` overrides {@link VERIFY_TIMEOUT_MS} when set to a
+ * positive integer, so a test asserting the not-confirmed path does not wait
+ * out the 3 s production window. Read per call, inside verifyCapture.
+ */
+export function verifyTimeoutMs(): number {
+  return envPositiveInt('PLUK_VERIFY_TIMEOUT_MS', VERIFY_TIMEOUT_MS);
+}
+
 // attach is fully synchronous (execFileSync); Atomics.wait is Node's only
 // synchronous sleep, so do not swap it for setTimeout.
 function sleepSync(ms: number): void {
@@ -500,7 +509,7 @@ function sleepSync(ms: number): void {
  * (#630). Returns false on timeout; never throws.
  */
 function verifyCapture(session: string, runDir: string, since: number, isPiped: () => boolean): boolean {
-  const deadline = Date.now() + VERIFY_TIMEOUT_MS;
+  const deadline = Date.now() + verifyTimeoutMs();
   for (;;) {
     let piped = false;
     try {

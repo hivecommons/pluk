@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { callSocket, type ControlReply, type ControlRequest } from './control-protocol.js';
-import { isSafeSessionName, resolveRunDir } from './run-dir.js';
+import { callSocket, callTimeoutMs, type ControlReply, type ControlRequest } from './control-protocol.js';
+import { log } from './diagnostics.js';
+import { envPositiveInt, isSafeSessionName, resolveRunDir } from './run-dir.js';
 
 /**
  * Sessions that do not live on a tmux server. Their host (crux with the
@@ -13,6 +14,38 @@ import { isSafeSessionName, resolveRunDir } from './run-dir.js';
  */
 
 const CONTROL_TIMEOUT_MS = 5000;
+
+/**
+ * Start-up and reply margin the child-process backstop keeps above the
+ * per-request idle bound of control-protocol.ts (the gap between the two
+ * production defaults, 5000 − 4000).
+ */
+const CONTROL_MARGIN_MS = 1000;
+
+/** Whether the inverted-bounds warning has been emitted, so it warns once per process. */
+let warnedInvertedControlTimeout = false;
+
+/**
+ * `PLUK_CONTROL_TIMEOUT_MS` overrides {@link CONTROL_TIMEOUT_MS} when set to a
+ * positive integer. The bound is a backstop that only fires when the client
+ * child itself hangs, so it is enforced above `PLUK_CONTROL_CALL_TIMEOUT_MS`
+ * (control-protocol.ts): an override that would sit within the margin of the
+ * call bound is raised to call + margin, so the parent never kills the client
+ * child before it can report a host's own failure. A raised bound warns once
+ * per process (#823).
+ */
+export function controlTimeoutMs(): number {
+  const bound = envPositiveInt('PLUK_CONTROL_TIMEOUT_MS', CONTROL_TIMEOUT_MS);
+  const call = callTimeoutMs();
+  const minimum = call + CONTROL_MARGIN_MS;
+  if (bound >= minimum) return bound;
+  if (!warnedInvertedControlTimeout) {
+    warnedInvertedControlTimeout = true;
+    log('warn', `PLUK_CONTROL_TIMEOUT_MS (${bound} ms) does not sit ${CONTROL_MARGIN_MS} ms above PLUK_CONTROL_CALL_TIMEOUT_MS (${call} ms); using ${minimum} ms so the client child can report a host's own failure`);
+  }
+  return minimum;
+}
+
 /** A capture with scrollback or a long typed text exceeds execFileSync's 1 MiB default. */
 const CONTROL_MAX_BUFFER = 64 * 1024 * 1024;
 
@@ -46,7 +79,7 @@ function controlCalls(calls: Array<{ path: string; request: ControlRequest }>): 
     input: JSON.stringify(calls),
     encoding: 'utf-8',
     stdio: ['pipe', 'pipe', 'ignore'],
-    timeout: CONTROL_TIMEOUT_MS,
+    timeout: controlTimeoutMs(),
     maxBuffer: CONTROL_MAX_BUFFER,
   });
   return JSON.parse(out) as ControlReply[];

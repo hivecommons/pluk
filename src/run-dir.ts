@@ -136,7 +136,14 @@ export function isRefusalError(err: unknown): boolean {
 /** Variables already warned about, so a per-write caller warns once per process. */
 const warnedInvalidEnv = new Set<string>();
 
-function envPositiveInt(name: string, fallback: number): number {
+/**
+ * Reads a positive-integer knob from the environment, keeping `fallback` when
+ * the variable is unset, empty or not a positive integer. Shared by the
+ * `PLUK_LOG_*` caps here and the `PLUK_*_TIMEOUT_MS` bounds in tmux.ts,
+ * control.ts, control-protocol.ts and attach.ts. An invalid value warns once
+ * per process and falls back rather than exit (#451, #818).
+ */
+export function envPositiveInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
   const parsed = Number(raw);

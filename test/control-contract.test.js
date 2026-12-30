@@ -91,7 +91,7 @@ function start(name, args = [], extra) {
   const r = pluk(['attach', name, '--backend=libghostty', '--command=agent', '--no-open', `--run-dir=${runDir}`, ...args], extra);
   assert.equal(r.status, 0, r.stderr);
   const log = join(runDir, 'logs', `${name}.jsonl`);
-  return { runDir, r, log: () => readFileSync(log, 'utf-8'), list: () => JSON.parse(pluk(['sessions', '--json', `--run-dir=${runDir}`]).stdout).sessions };
+  return { runDir, r, log: () => readFileSync(log, 'utf-8'), list: (extra) => JSON.parse(pluk(['sessions', '--json', `--run-dir=${runDir}`], extra).stdout).sessions };
 }
 
 test('attach --backend=libghostty creates, captures from start-up, and confirms capture', async () => {
@@ -222,11 +222,18 @@ test('one wedged host fails its own send and does not hide other sessions', asyn
   writeFileSync(join(s.runDir, 'logs', 'wedged.jsonl'), '');
   const server = createServer(() => {}); // accepts, never answers
   await new Promise(resolve => server.listen(join(s.runDir, 'sessions', 'wedged.sock'), resolve));
+  // The client's own socket bound (control-protocol.ts) is what a wedged host
+  // runs into, twice — once for the listing, once for the send. Shrunk via
+  // PLUK_CONTROL_CALL_TIMEOUT_MS so the test does not wait out the 4 s
+  // production default, whose value test/timeout-env-overrides.test.js pins
+  // (#823); it stays well under the bound control.ts enforces above it for
+  // the client child, so the child still answers its own failure.
+  const fast = { PLUK_CONTROL_CALL_TIMEOUT_MS: '250' };
   try {
     // The server lives in this process, which spawnSync blocks: exactly a wedge.
-    const rows = Object.fromEntries(s.list().map(r => [r.session, r.monitoring]));
+    const rows = Object.fromEntries(s.list(fast).map(r => [r.session, r.monitoring]));
     assert.deepEqual(rows, { healthy: 'ok', wedged: 'dead' });
-    const r = pluk(['send', 'wedged', '--text=x', `--run-dir=${s.runDir}`]);
+    const r = pluk(['send', 'wedged', '--text=x', `--run-dir=${s.runDir}`], fast);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /timed out/);
   } finally {
