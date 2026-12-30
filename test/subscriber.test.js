@@ -285,9 +285,10 @@ test('stallAfterMs reports an error when a live publisher keeps dropping events 
   const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), eventsEmitted: 50, emitErrors: n });
   try {
     writeSnapshot(dir, snap(1));
-    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    let n = 1;
+    const bump = setInterval(() => writeSnapshot(dir, snap(++n)), 100);
     const errors = await stallError(dir);
-    clearTimeout(bump);
+    clearInterval(bump);
     assert.equal(errors.length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -383,9 +384,10 @@ test('stallAfterMs reports an error when a live publisher keeps failing to class
   const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), linesSeen: 50, classifyErrors: n });
   try {
     writeSnapshot(dir, snap(1));
-    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    let n = 1;
+    const bump = setInterval(() => writeSnapshot(dir, snap(++n)), 100);
     const errors = await stallError(dir);
-    clearTimeout(bump);
+    clearInterval(bump);
     assert.equal(errors.length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -395,9 +397,10 @@ test('stallAfterMs reports an error when a live publisher keeps hitting input er
   const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), linesSeen: 50, inputErrors: n });
   try {
     writeSnapshot(dir, snap(1));
-    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    let n = 1;
+    const bump = setInterval(() => writeSnapshot(dir, snap(++n)), 100);
     const errors = await stallError(dir);
-    clearTimeout(bump);
+    clearInterval(bump);
     assert.equal(errors.length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -728,9 +731,10 @@ test('stallAfterMs reports an error when a live publisher keeps swallowing outpu
   const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), eventsEmitted: 50, outputErrors: n });
   try {
     writeSnapshot(dir, snap(1));
-    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    let n = 1;
+    const bump = setInterval(() => writeSnapshot(dir, snap(++n)), 100);
     const errors = await stallError(dir);
-    clearTimeout(bump);
+    clearInterval(bump);
     assert.equal(errors.length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -748,9 +752,10 @@ test('stallAfterMs reports an error when a live publisher keeps failing to rotat
   const snap = (n) => ({ pid: process.pid, updated_at: new Date().toISOString(), logRotations: 5, logRotationFailures: n });
   try {
     writeSnapshot(dir, snap(1));
-    const bump = setTimeout(() => writeSnapshot(dir, snap(2)), 300);
+    let n = 1;
+    const bump = setInterval(() => writeSnapshot(dir, snap(++n)), 100);
     const errors = await stallError(dir);
-    clearTimeout(bump);
+    clearInterval(bump);
     assert.equal(errors.length, 1);
     assert.match(errors[0].message, /logRotationFailures/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
