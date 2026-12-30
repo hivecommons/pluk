@@ -348,3 +348,15 @@ test('payload fields that carry the line are bounded to 1000 graphemes', () => {
   assert.equal(rl.type, 'rate_limit');
   assert.equal(rl.data.message.length, 1000);
 });
+
+test('rawOutput truncates an oversized line to 1000 graphemes (#866)', () => {
+  const c = makeClassifier();
+  assert.equal(c.rawOutput('x'.repeat(5_000_000)).data.line.length, 1000);
+  assert.equal(c.rawOutput('short').data.line, 'short');
+});
+
+test('rawOutput bounds a single unbounded grapheme cluster (#866)', () => {
+  const c = makeClassifier();
+  const line = 'e' + '\u0301'.repeat(5_000_000);
+  assert.ok(c.rawOutput(line).data.line.length <= 8000);
+});

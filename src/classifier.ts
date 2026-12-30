@@ -3,8 +3,8 @@ import { PATTERN_KEYS, type PatternId, type PatternSet } from './patterns.js';
 
 export const STATE_DEBOUNCE_SECONDS = 2;
 const TRUNCATE_MAX_RUNES = 120;
-// Bound for the other payload fields that carry the classified line, so one
-// oversized line cannot defeat PLUK_LOG_MAX_BYTES (issue #821).
+// Bound for the payload fields that carry the classified line (including
+// raw_output), so one oversized line cannot defeat PLUK_LOG_MAX_BYTES (issue #821).
 const PAYLOAD_MAX_RUNES = 1000;
 
 // ECMA-48 / xterm control sequences, most specific first:
@@ -43,12 +43,25 @@ function splitCodePoints(s: string): string[] {
 
 // Counts grapheme clusters so a ZWJ sequence, flag pair or base + combining
 // mark is never cut in half.
+// A single grapheme cluster can be unbounded (a base followed by millions of
+// combining marks), so the result is also capped at CLUSTER_UNITS_FACTOR UTF-16
+// code units per allowed grapheme.
+const CLUSTER_UNITS_FACTOR = 8;
+
+function capUnits(s: string, limit: number): string {
+  if (s.length <= limit) return s;
+  const last = s.charCodeAt(limit - 1);
+  // Do not end on a lone high surrogate.
+  return s.slice(0, last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit);
+}
+
 function truncate(s: string, max: number): string {
+  const limit = max * CLUSTER_UNITS_FACTOR;
   if (s.length <= max) return s;
   const units = graphemeSegmenter
     ? Array.from(graphemeSegmenter.segment(s), (seg) => seg.segment)
     : splitCodePoints(s);
-  return units.length > max ? units.slice(0, max).join('') : s;
+  return capUnits(units.length > max ? units.slice(0, max).join('') : s, limit);
 }
 
 // The kind suffix is space-separated (`● npm test (shell)`); without the
@@ -301,7 +314,7 @@ export class Classifier {
 
   rawOutput(line: string): PlukEvent {
     this.seq++;
-    return createEvent(this.session, this.pane, this.source, this.seq, 'raw_output', { line });
+    return createEvent(this.session, this.pane, this.source, this.seq, 'raw_output', { line: truncate(line, PAYLOAD_MAX_RUNES) });
   }
 
   /** Reserved event factory; pluk send does not currently emit command telemetry. */

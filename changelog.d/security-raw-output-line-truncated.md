@@ -1,0 +1,1 @@
+- `raw_output` events now truncate `data.line` to 1000 graphemes, like the other payload fields, so one oversized session line can no longer keep the event log above `PLUK_LOG_MAX_BYTES` on the default `pluk attach` path (#866).
