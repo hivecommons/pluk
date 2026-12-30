@@ -1,0 +1,1 @@
+- Sped up the `stallAfterMs` "stays quiet" tests by scaling their wait to the stall window instead of a fixed 1.5 s.

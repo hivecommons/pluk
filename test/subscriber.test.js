@@ -73,7 +73,7 @@ test('subscribe() does not raise unhandledRejection when the log never appears a
   process.on('unhandledRejection', onRejection);
   try {
     const sub = subscribe('never-appears', () => {}, { runDir: dir, fileWaitTimeoutMs: 50 });
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    await new Promise(resolve => setTimeout(resolve, 50 + 3 * POLL_INTERVAL_MS));
     sub.stop();
     assert.deepEqual(rejections, []);
   } finally {
@@ -117,15 +117,22 @@ function writeSessionSnapshot(dir, session, snap) {
   writeSnapshotAtomic(join(dir, 'stats', `watch-${session}.json`), snap);
 }
 
+// Mirrors POLL_INTERVAL_MS in src/subscriber.ts (not exported). A false stall
+// fires at the first empty poll after the window, so a few polls of margin is
+// enough to prove the watchdog stays quiet; no need to burn a fixed 1.5 s.
+const POLL_INTERVAL_MS = 200;
+
 async function stallError(dir, ...rest) {
   // An explicit `undefined` must reach the Subscriber, so don't use a default parameter.
   const stallAfterMs = rest.length ? rest[0] : 50;
+  // Optional explicit wait for tests that need the watchdog to observe a long window.
+  const waitMs = rest[1] ?? (stallAfterMs ?? 50) + 3 * POLL_INTERVAL_MS;
   writeFileSync(join(dir, 'logs', 's.jsonl'), eventLine('idle'));
   const sub = new Subscriber({ session: 's', runDir: dir, stallAfterMs });
   const errors = [];
   sub.on('error', e => errors.push(e));
   const done = sub.start();
-  await Promise.race([done, new Promise(r => setTimeout(r, 1500))]);
+  await Promise.race([done, new Promise(r => setTimeout(r, waitMs))]);
   sub.stop();
   await done;
   return errors;
@@ -223,7 +230,7 @@ test('stallAfterMs ignores slow scattered capture failures that add up over a lo
   const tick = setInterval(() => { frames += 20; failures += 1; snap(); }, 100);
   try {
     snap();
-    assert.equal((await stallError(dir)).length, 0);
+    assert.equal((await stallError(dir, 50, 1500)).length, 0);
     assert.ok(failures >= 10, `the cumulative total must pass the run threshold, got ${failures}`);
   } finally {
     clearInterval(tick);
