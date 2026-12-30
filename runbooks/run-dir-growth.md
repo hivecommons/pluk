@@ -33,9 +33,14 @@ is a rising `logRotationFailures` (see
    ```sh
    ls "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/logs" | wc -l
    du -sh "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/logs"
-   ls "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/stats" | wc -l
+   ls -A "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/stats" | wc -l
+   ls -A "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/stats" | grep -c '^\.snapshot-'
    ```
-   A single huge file is a rotation problem
+   `ls -A` counts dot entries too: the second line counts `stats/.snapshot-*`
+   staging directories, which plain `ls` hides. A handful is normal (a
+   publish in flight, or one a killed publisher left within the last minute);
+   a count that keeps rising means no stats publish is running to reap them —
+   see Common causes. A single huge file is a rotation problem
    ([session-monitoring-failure.md](session-monitoring-failure.md)); many
    stale files — session logs or per-session stats snapshots — is this
    runbook.
@@ -96,6 +101,7 @@ is a rising `logRotationFailures` (see
 | New session logging breaks; `logRotationFailures` rises | Run dir filesystem full (tmpfs default) | Free space with `pluk clean`, then see [session-monitoring-failure.md](session-monitoring-failure.md) |
 | `stats/` per-session files (`watch-<session>.json`, `subscribe-<session>.json`) rise, never fall | Ended sessions' snapshots are never removed otherwise | Schedule `pluk clean` with `--older-than` or `PLUK_LOG_RETENTION_DAYS`, exactly as for logs |
 | `pluk clean` exits 1 naming `logs/` or `stats/` itself | The directory cannot be listed (wrong user, permissions, or not a directory) | Run `pluk clean` as the user that owns the run dir |
+| `stats/.snapshot-*` directories (visible only with `ls -A`) | A publisher killed mid-write (SIGKILL, OOM killer, power loss) skipped its own cleanup | Nothing to schedule: the next stats publish in the run dir (any `pluk watch`, `subscribe`, `send` or classify pipe) removes every staging directory older than a minute (#872). With no publisher running, `rm -rf "<run-dir>/stats/.snapshot-"*` is safe |
 | Shared `stats/<command>.json` files | Not this runbook | Bounded by design: one snapshot file per command, atomically replaced |
 | `pluk clean` exits 1 with `tmux list-sessions timed out`, nothing removed | tmux server wedged (accepts the socket, never answers) | Time `tmux list-sessions` and restart the tmux server, see [session-monitoring-failure.md](session-monitoring-failure.md); then re-run `pluk clean` |
 
@@ -115,6 +121,10 @@ is a rising `logRotationFailures` (see
   subscriber) are swept under the same two guards as the logs; the shared
   `stats/<command>.json` snapshots are atomically replaced in place and are
   never removed.
+- `pluk clean` does not select `stats/.snapshot-*` staging directories; they
+  belong to no session. Each stats publish reaps the ones older than
+  `STATS_STAGING_STALE_MS` (60 s) before staging its own, so a killed
+  publisher's leftover lasts only until the next publish in that run dir.
 - `PLUK_LOG_RETENTION_DAYS` is read by `pluk clean` in the shell that runs it;
   `pluk attach` does not forward it to the pipe-pane watcher.
 - `pluk clean` with no age available (`--older-than` absent and

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ensurePrivateDirectory, ensurePrivateLogFile, resolveRunDir, validateSessionName } from './run-dir.js';
 
@@ -65,6 +65,53 @@ export function parseStatsSnapshotName(stem: string): StatsSnapshotName | null {
   return null;
 }
 
+/** Prefix of the private staging directory each publish creates inside `stats/`. */
+export const STATS_STAGING_PREFIX = '.snapshot-';
+
+/**
+ * Age past which a `stats/.snapshot-*` staging directory is garbage from a
+ * killed publisher (#872). A publish holds its staging directory for
+ * milliseconds and removes it in a `finally`; only an uncatchable death
+ * (SIGKILL, the OOM killer, power loss on a persistent run dir) mid-publish
+ * leaves one behind. The bound is generous so a live publisher that is merely
+ * slow is never reaped; one that is reaped anyway just fails that write, which
+ * `writeLocalStats` already reports as `false` without breaking the stream.
+ */
+export const STATS_STAGING_STALE_MS = 60_000;
+
+/**
+ * Remove `stats/.snapshot-*` staging directories older than `staleMs` — the
+ * same lazy steal-and-remove recovery `acquireStatsLock` gives a dead
+ * holder's lock directory, so a killed publisher's leftover is reclaimed by
+ * the next publish instead of accumulating for the life of the run dir (#872).
+ * Entries are `lstat`ed, never followed: only a real directory carrying the
+ * staging prefix is removed. Best effort: every failure is ignored, because an
+ * unsafe or unwritable run dir must never break the event stream. Returns the
+ * names removed.
+ */
+export function reapStaleStatsStaging(statsDir: string, staleMs = STATS_STAGING_STALE_MS, now = Date.now()): string[] {
+  const reaped: string[] = [];
+  let entries: string[];
+  try {
+    entries = readdirSync(statsDir);
+  } catch {
+    return reaped;
+  }
+  for (const name of entries) {
+    if (!name.startsWith(STATS_STAGING_PREFIX)) continue;
+    const path = join(statsDir, name);
+    try {
+      const info = lstatSync(path);
+      if (!info.isDirectory() || now - info.mtimeMs <= staleMs) continue;
+      rmSync(path, { recursive: true, force: true });
+      reaped.push(name);
+    } catch {
+      // Vanished (a racing reaper or its own publisher) or unremovable: skip.
+    }
+  }
+  return reaped;
+}
+
 /**
  * Publish the latest process snapshot, never a cross-process aggregate.
  * Fixed filenames and counter keys keep the local scrape surface bounded.
@@ -87,6 +134,9 @@ export function parseStatsSnapshotName(stem: string): StatsSnapshotName | null {
  * `stats/classify.json`. It must never publish `stats/watch.json`: that file
  * is the freshness fallback for session'd watchers, and a session-less writer
  * would keep it fresh while a real watcher is dead (#643).
+ *
+ * Before staging, stale staging directories a killed publisher left behind
+ * are reaped ({@link reapStaleStatsStaging}, #872).
  */
 export function writeLocalStats(
   command: LocalStatsCommand,
@@ -103,7 +153,8 @@ export function writeLocalStats(
     ensurePrivateDirectory(root);
     const dir = join(root, 'stats');
     ensurePrivateDirectory(dir);
-    const stage = mkdtempSync(join(dir, '.snapshot-'));
+    reapStaleStatsStaging(dir);
+    const stage = mkdtempSync(join(dir, STATS_STAGING_PREFIX));
     staging = stage;
     const publish = (name: string, attribution: object): void => {
       const file = join(stage, 'snapshot.json');

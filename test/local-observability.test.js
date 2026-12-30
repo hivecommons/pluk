@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { PassThrough } from 'node:stream';
-import { mkdtempSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Classifier } from '../dist/classifier.js';
 import { parsePatternsContent, PATTERN_KEYS } from '../dist/patterns.js';
 import { log } from '../dist/diagnostics.js';
 import { watch } from '../dist/watch.js';
-import { readLocalStatsUpdatedAt, writeLocalStats } from '../dist/local-stats.js';
+import { readLocalStatsUpdatedAt, reapStaleStatsStaging, STATS_STAGING_STALE_MS, writeLocalStats } from '../dist/local-stats.js';
 import { buildPipePaneCommand } from '../dist/attach.js';
 import { tmuxRunInherited, tmuxSendKeys } from '../dist/tmux.js';
 import { runWithSendStats } from '../dist/send.js';
@@ -576,4 +576,61 @@ test('pluk send still succeeds and warns on stderr when the snapshot cannot be w
   });
   assert.equal(result.status, 0, result.stderr);
   assert.ok(parseLines(result.stderr).some(line => line.level === 'warn' && line.message.includes('stats/send.json')));
+});
+
+// #872: a publisher killed mid-write (SIGKILL, OOM, power loss) never runs
+// writeLocalStats' finally, so its stats/.snapshot-* staging directory used
+// to stay forever. The next publish reaps any staging directory past the
+// stale bound, the way acquireStatsLock steals a dead holder's lock.
+function leaveStaging(statsDir, name, ageMs) {
+  const path = join(statsDir, name);
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, 'snapshot.json'), '{"pluk_stats":1}\n');
+  const at = (Date.now() - ageMs) / 1000;
+  utimesSync(path, at, at);
+  return path;
+}
+
+test('a publish reaps a killed publisher\'s stale staging directory and keeps a fresh one (#872)', t => {
+  const dir = scratch(t);
+  const stats = join(dir, 'stats');
+  mkdirSync(stats);
+  leaveStaging(stats, '.snapshot-killed', STATS_STAGING_STALE_MS + 60_000);
+  leaveStaging(stats, '.snapshot-inflight', 0);
+  assert.equal(writeLocalStats('watch', { linesSeen: 1 }, dir, 's'), true);
+  assert.deepEqual(readdirSync(stats).sort(), ['.snapshot-inflight', 'watch-s.json', 'watch.json']);
+});
+
+test('reapStaleStatsStaging removes only stale real staging directories, never files, symlinks or foreign names (#872)', t => {
+  const dir = scratch(t);
+  const stats = join(dir, 'stats');
+  mkdirSync(stats);
+  const outside = leaveStaging(dir, 'outside', 120_000);
+  leaveStaging(stats, '.snapshot-old', 120_000);
+  leaveStaging(stats, '.snapshot-new', 0);
+  leaveStaging(stats, '.watch-lock', 120_000);
+  writeFileSync(join(stats, '.snapshot-file'), 'x');
+  utimesSync(join(stats, '.snapshot-file'), 0, 0);
+  symlinkSync(outside, join(stats, '.snapshot-link'));
+  assert.deepEqual(reapStaleStatsStaging(stats, 60_000), ['.snapshot-old']);
+  assert.deepEqual(readdirSync(stats).sort(), ['.snapshot-file', '.snapshot-link', '.snapshot-new', '.watch-lock']);
+  assert.ok(existsSync(join(outside, 'snapshot.json')));
+});
+
+test('reapStaleStatsStaging is best effort: an unlistable dir or unremovable entry is ignored (#872)', t => {
+  const dir = scratch(t);
+  assert.deepEqual(reapStaleStatsStaging(join(dir, 'missing')), []);
+  if (process.getuid?.() === 0) return; // root removes through any mode bits
+  const stats = join(dir, 'stats');
+  mkdirSync(stats);
+  const stale = leaveStaging(stats, '.snapshot-stuck', 120_000);
+  mkdirSync(join(stale, 'sub'));
+  writeFileSync(join(stale, 'sub', 'f'), 'x');
+  chmodSync(join(stale, 'sub'), 0o500);
+  try {
+    assert.deepEqual(reapStaleStatsStaging(stats, 60_000), []);
+    assert.equal(writeLocalStats('watch', { linesSeen: 1 }, dir), true);
+  } finally {
+    chmodSync(join(stale, 'sub'), 0o700); // let scratch cleanup remove it
+  }
 });
