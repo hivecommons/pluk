@@ -135,8 +135,18 @@ function writeSessionSnapshot(dir, session, snap) {
 async function stallError(dir, ...rest) {
   // An explicit `undefined` must reach the Subscriber, so don't use a default parameter.
   const stallAfterMs = rest.length ? rest[0] : 50;
-  // Optional explicit wait for tests that need the watchdog to observe a long window.
-  const waitMs = rest[1] ?? (stallAfterMs ?? 50) + 3 * POLL_INTERVAL_MS;
+  // Optional explicit wait for tests whose scenario needs the watchdog to
+  // observe a long window (many ticks, a late second burst).
+  // The default must outlast the slowest breach driven on it. The accumulating
+  // paths — a captureFailures run reaching CAPTURE_FAILURE_RISE_MIN, a pattern
+  // drift sustained for the window — only fire at the *third* watchdog check:
+  // the first check baselines the counters, the second and third each observe
+  // a rise. The snapshot rewrites that drive them are on their own ~200 ms
+  // timers, which can phase against the polls and push the firing check one
+  // poll later still, so the default covers that fourth check: the stall
+  // window plus five polls, the last one margin for the file I/O each cycle
+  // does on top of its 200 ms sleep.
+  const waitMs = rest[1] ?? (stallAfterMs ?? 50) + 5 * POLL_INTERVAL_MS;
   writeFileSync(join(dir, 'logs', 's.jsonl'), eventLine('idle'));
   const sub = new Subscriber({ session: 's', runDir: dir, stallAfterMs });
   const errors = [];
@@ -371,10 +381,10 @@ test('stallAfterMs stays quiet when a second brief unmatched burst follows a qui
       if (tick === 3 || tick === 10) lines += 40;
       writeSnapshot(dir, snap(lines));
     }, 100);
-    // The second burst lands at tick 10 (~1 s); the default wait (stall
-    // window + 3 polls = 800 ms) would stop before it, degrading this into
-    // the single-burst case the preceding test already covers, so wait
-    // explicitly past the second burst and its quiet tail.
+    // The second burst lands at tick 10 (~1 s) and must be followed by its
+    // quiet tail; the default wait (stall window + 5 polls = 1200 ms) would
+    // stop inside that tail, degrading this into the single-burst case the
+    // preceding test already covers, so wait explicitly past both.
     const errors = await stallError(dir, 200, 1500);
     clearInterval(bump);
     assert.equal(errors.length, 0);
