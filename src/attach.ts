@@ -176,12 +176,25 @@ export function buildCliCommand(cliCommand: string, cliArgs?: string): string {
 }
 
 /**
- * Logging preferences the pipe-pane watcher reads from its own environment. tmux
- * runs the pipe-pane command in a shell spawned by the tmux server, which
+ * Knobs the pipe-pane watcher reads from its own environment: the logging
+ * preferences, plus the two timeout bounds its capture polls honor (the tmux
+ * queries of `tmuxCapturePane` and the per-request bound of `controlCapture`).
+ * tmux runs the pipe-pane command in a shell spawned by the tmux server, which
  * does not inherit the attaching client's environment, so these must be
- * prefixed onto the command (like `PLUK_RUN_DIR`) for them to take effect.
+ * prefixed onto the command (like `PLUK_RUN_DIR`) for them to take effect —
+ * without the two timeout knobs here, an operator shortening pluk's bounded
+ * waits would shorten its own polls but leave the watcher's at the defaults.
+ * `PLUK_CONTROL_TIMEOUT_MS` (the batch helper `watch` never spawns) and
+ * `PLUK_STATE_FLUSH_MS` (a test knob that can drop a deferred verdict) stay
+ * unforwarded.
  */
-const FORWARDED_WATCH_ENV = ['PLUK_LOG_MAX_BYTES', 'PLUK_LOG_KEEP_LINES', 'PLUK_LOG_FORMAT'] as const;
+const FORWARDED_WATCH_ENV = [
+  'PLUK_LOG_MAX_BYTES',
+  'PLUK_LOG_KEEP_LINES',
+  'PLUK_LOG_FORMAT',
+  'PLUK_CONTROL_CALL_TIMEOUT_MS',
+  'PLUK_TMUX_QUERY_TIMEOUT_MS',
+] as const;
 
 export function buildPipePaneCommand(opts: {
   runDir: string;

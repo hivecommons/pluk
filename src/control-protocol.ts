@@ -27,15 +27,22 @@ export interface ControlReply {
 }
 
 /**
- * Same wedged-host bound as callSocket, but for the attach handshake only: a
- * host that accepts the socket and never answers the `{op: 'attach'}` request
- * must fail `pluk open` within seconds, exactly like every other control-socket
- * request. It is cleared once the reply header arrives, so the interactive
- * session that follows stays unbounded by design.
+ * How long one control-socket request may go unanswered before pluk reads the
+ * host as wedged: every `callSocket` request, and — as the same wedged-host
+ * bound — the `pluk open` attach handshake, where a host that accepts the
+ * socket and never answers the `{op: 'attach'}` request must fail within
+ * seconds, exactly like every other request. The handshake bound is cleared
+ * once the reply header arrives, so the interactive session that follows
+ * stays unbounded by design.
  *
- * Shorter than control.ts's bound on the child process, so one wedged host
- * cannot fail a whole batch. `PLUK_CONTROL_CALL_TIMEOUT_MS` (positive integer
- * milliseconds) overrides the 4 s default; read per call, not once at start-up.
+ * Kept at or below control.ts's `controlTimeoutMs()` bound on the batch
+ * helper, so one wedged host fails its own request without outliving the
+ * helper that asks several hosts at once; raising this above that bound
+ * silently inverts that per-request-vs-batch ordering. Both are read per
+ * call, not once at start-up.
+ *
+ * `PLUK_CONTROL_CALL_TIMEOUT_MS` (positive integer milliseconds) overrides
+ * the 4 s default.
  */
 export function controlCallTimeoutMs(): number {
   return envPositiveInt('PLUK_CONTROL_CALL_TIMEOUT_MS', 4000);

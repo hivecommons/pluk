@@ -151,7 +151,7 @@ default); without it, watch `bytesBehindTail` in the snapshot or
    stderr stream can be aligned with the incident timeline.
    | Counter | Meaning if high |
    | --- | --- |
-   | `captureFailures` rising with `framesPolled` (watch `--capture`) | Pane gone, wrong `--pane`, tmux unreachable, or tmux server wedged (accepts the socket but `capture-pane` exceeds the 5 s query timeout, surfacing as `ETIMEDOUT`); time `tmux list-sessions` and restart the tmux server if it takes more than a few seconds |
+   | `captureFailures` rising with `framesPolled` (watch `--capture`) | Pane gone, wrong `--pane`, tmux unreachable, or tmux server wedged (accepts the socket but `capture-pane` exceeds the 5 s query timeout — the `PLUK_TMUX_QUERY_TIMEOUT_MS` default — surfacing as `ETIMEDOUT`); time `tmux list-sessions` and restart the tmux server if it takes more than a few seconds |
    | `framesPolled` = 0 (watch `--capture`) | Watcher not polling; check the `--capture` interval and restart |
    | `eventsEmitted` = 0 while `linesSeen` / `framesPolled` rises | Input arrives but nothing classifies, or all events are filtered; if `eventsFiltered` also rises, review `--filter`, else no pattern matches this CLI (`pluk patterns --cli=<cli>`) — a flat `patternMatches` total while input advances is the classification coverage objective (see Objectives) |
    | `classifyErrors`, `inputErrors` (watch) | Malformed input or a broken input stream |

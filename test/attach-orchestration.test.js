@@ -271,6 +271,50 @@ test('attach forwards PLUK_LOG_MAX_BYTES/PLUK_LOG_KEEP_LINES to the pipe-pane wa
   assert.doesNotMatch(bareCall, /PLUK_LOG_/);
 });
 
+test('attach forwards the watcher-relevant timeout knobs to the pipe-pane watcher only when set', () => {
+  // The watcher's capture polls read PLUK_CONTROL_CALL_TIMEOUT_MS (per
+  // control request) and PLUK_TMUX_QUERY_TIMEOUT_MS (tmux queries) in its
+  // own process, so an operator shortening the bounds in the attaching
+  // shell only reaches the watcher through the command line. PLUK_CONTROL_
+  // TIMEOUT_MS (batch helper the watcher never spawns) and PLUK_VERIFY_
+  // TIMEOUT_MS (read by attach itself) must stay unforwarded.
+  const set = makeStubs({ which: ['tmux', 'pluk'] });
+  const withBounds = runAttach(
+    ['agent-t', '--cli=claude', `--run-dir=${makeRunDir()}`, '--no-open'],
+    set,
+    {
+      PLUK_LOG_MAX_BYTES: undefined,
+      PLUK_LOG_KEEP_LINES: undefined,
+      PLUK_LOG_FORMAT: undefined,
+      PLUK_CONTROL_CALL_TIMEOUT_MS: '250',
+      PLUK_TMUX_QUERY_TIMEOUT_MS: '300',
+      PLUK_CONTROL_TIMEOUT_MS: '400',
+      PLUK_VERIFY_TIMEOUT_MS: '500',
+    },
+  );
+  assert.equal(withBounds.code, 0, withBounds.stderr);
+  const pipeCall = set.log('tmux').split('\n').find(l => l.startsWith('pipe-pane'));
+  assert.ok(pipeCall, 'pipe-pane should run');
+  assert.match(pipeCall, /^pipe-pane -t =agent-t: PLUK_RUN_DIR='[^']*' PLUK_CONTROL_CALL_TIMEOUT_MS='250' PLUK_TMUX_QUERY_TIMEOUT_MS='300' '[^']*pluk' watch /);
+  assert.doesNotMatch(pipeCall, /PLUK_CONTROL_TIMEOUT_MS|PLUK_VERIFY_TIMEOUT_MS|PLUK_LOG_/);
+
+  const unset = makeStubs({ which: ['tmux', 'pluk'] });
+  const withoutBounds = runAttach(
+    ['agent-v', '--cli=claude', `--run-dir=${makeRunDir()}`, '--no-open'],
+    unset,
+    {
+      PLUK_LOG_MAX_BYTES: undefined,
+      PLUK_LOG_KEEP_LINES: undefined,
+      PLUK_CONTROL_CALL_TIMEOUT_MS: undefined,
+      PLUK_TMUX_QUERY_TIMEOUT_MS: undefined,
+    },
+  );
+  assert.equal(withoutBounds.code, 0, withoutBounds.stderr);
+  const bareCall = unset.log('tmux').split('\n').find(l => l.startsWith('pipe-pane'));
+  assert.ok(bareCall, 'pipe-pane should run');
+  assert.doesNotMatch(bareCall, /PLUK_(LOG_|CONTROL_|TMUX_QUERY_|VERIFY_)/);
+});
+
 test('attach --dangerous with a CLI that has no auto-flag warns without --verbose and sends the bare command', () => {
   const stubs = makeStubs({ which: ['tmux', 'pluk'] });
   const { code, stderr } = runAttach(

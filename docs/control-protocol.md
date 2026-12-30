@@ -111,7 +111,10 @@ A host that answers too slowly is treated as not answering.
 
 The 4 s and 5 s bounds are the defaults: `PLUK_CONTROL_CALL_TIMEOUT_MS` and
 `PLUK_CONTROL_TIMEOUT_MS` (positive integer milliseconds) override them, and
-an unset or invalid value keeps the default.
+an unset or invalid value keeps the default. Keep the per-request bound at or
+below the total one: a single request allowed to outlive the helper that asks
+several hosts at once would let one wedged host fail that helper's every
+request, inverting the per-request-vs-batch split the two bounds exist to make.
 
 What an unanswered request does:
 
