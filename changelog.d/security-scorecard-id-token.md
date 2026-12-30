@@ -1,1 +1,0 @@
-- The OpenSSF Scorecard workflow no longer grants `id-token: write` (#848). Nothing in the run requests an OIDC token (`publish_results: false`), so the grant only gave a compromised action pin the ability to mint tokens asserting this repository's identity.

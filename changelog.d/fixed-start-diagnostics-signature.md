@@ -1,1 +1,0 @@
-- The README's programmatic API reference now documents the current `startDiagnostics` signature: `command` accepts `'classify'` and `snapshot` returns `Record<string, unknown>`.

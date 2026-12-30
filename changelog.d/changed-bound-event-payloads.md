@@ -1,1 +1,0 @@
-- `error.message`, `rate_limit.message`, `login_required.prompt`, `trust_dialog.prompt`, `bypass_permissions.prompt` and `model_changed.to` are now truncated to 1000 graphemes, so one oversized output line can no longer keep the event log above `PLUK_LOG_MAX_BYTES`.

@@ -1,1 +1,0 @@
-- `pluk --help` and the README now show that the `pluk watch` session argument is optional, with examples of running it (or `pluk-classify`) without a session.

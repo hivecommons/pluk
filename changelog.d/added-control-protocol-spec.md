@@ -1,1 +1,0 @@
-- `docs/control-protocol.md` specifies pluk's side of the control-socket protocol: framing, each operation's request and reply fields, the `attach` sub-protocol, and the time bounds a session host must meet.
