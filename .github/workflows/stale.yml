@@ -10,21 +10,46 @@ permissions:
 
 jobs:
   stale:
-    # No `secrets:` — the pinned reusable declares no named secret and sweeps
-    # issues with the automatically generated GITHUB_TOKEN, which reaches a
-    # called workflow without any secrets passing (#814, #847).
-    uses: hivecommons/infra/.github/workflows/reusable-stale.yml@1416d68a1fd5bd475b96c8ddfcffc8539bfa6b08 # main@2026-09-24
+    runs-on: ubuntu-latest
+    # Inlined from hivecommons/infra's reusable-stale.yml (pin 1416d68a,
+    # main@2026-09-24) instead of called: that reusable wraps its only step
+    # in continue-on-error, so a failed sweep still reported job success and
+    # the notify/close-alert pair below never saw it (#874) — a caller
+    # cannot see or override step outcomes inside a called workflow. Inline,
+    # a failed actions/stale fails the job, notify opens the tracker, and
+    # close-alert only closes it on a genuinely green run. No `secrets:` —
+    # the sweep uses the automatically generated GITHUB_TOKEN the job
+    # already holds (#814, #847).
+    steps:
+      - uses: actions/stale@28ca1036281a5e5922ead5184a1bbf96e5fc984e
+        with:
+          days-before-issue-stale: 90
+          days-before-issue-close: 90
+          stale-issue-label: lifecycle/stale
+          stale-pr-label: lifecycle/stale
+          stale-issue-message: >-
+            This issue has been automatically marked as stale because it has not had recent activity.
+            It will be closed in 90 days if no further activity occurs. If this is still relevant,
+            please add a comment to keep it open.
+          close-issue-message: >-
+            Closing this issue due to prolonged inactivity after being marked as stale. If this remains
+            an active concern, feel free to reopen or create a new issue with updated details.
+          close-issue-label: lifecycle/auto-closed
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          exempt-issue-labels: security,bug,enhancement,good first issue,help wanted,hacktober-fest,lifecycle/frozen,stale-exempt
+          exempt-pr-labels: security,lifecycle/frozen
+          exempt-all-assignees: true
 
   # The scheduled run is triggered by the Actions bot, so GitHub's own failure
   # emails have no recipient — the same rationale scorecard.yml's notify job
-  # records. The job above only delegates to the pinned reusable workflow, so
-  # what breaks is usually outside this file — the pin itself, the reusable
-  # workflow in hivecommons/infra, or the issues: write permission — and the
-  # daily run goes red with no durable signal (#809). A dead stale bot is also
-  # a silent alert-hygiene change (#688, #789): the failure alerts open with
-  # lifecycle/frozen assuming a running sweeper, and inactive issues simply
-  # stop being marked and closed. Scope to the schedule: a manual dispatch has
-  # a human behind it.
+  # records. The sweep runs inline above, so what breaks is inside this file
+  # or the issues: write permission — a revoked permission 403s the
+  # actions/stale step, which now fails the run instead of being swallowed
+  # (#809, #874). A dead stale bot is also a silent alert-hygiene change
+  # (#688, #789): the failure alerts open with lifecycle/frozen assuming a
+  # running sweeper, and inactive issues simply stop being marked and closed.
+  # Scope to the schedule: a manual dispatch has a human behind it.
   notify:
     name: Alert maintainers on failure
     runs-on: ubuntu-latest
