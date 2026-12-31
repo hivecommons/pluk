@@ -1,11 +1,11 @@
 // Guards the failure-alert issues against the stale bot (#688). stale.yml
-// calls the infra reusable stale workflow, which marks an inactive issue
-// stale after 90 days and closes it 90 days later unless it carries an
-// exempt label. An alert issue tracks a failure that may still be live with
-// no further activity (a failed publish whose tag already exists is never
-// touched again), so every alert must open with lifecycle/frozen: a label
-// that exists in the repo and is in the reusable workflow's default
-// exempt_labels. If the label cannot be applied, the alert must still open.
+// sweeps with an inline actions/stale step (#874), which marks an inactive
+// issue stale after 90 days and closes it 90 days later unless it carries
+// an exempt label. An alert issue tracks a failure that may still be live
+// with no further activity (a failed publish whose tag already exists is
+// never touched again), so every alert must open with lifecycle/frozen: a
+// label that exists in the repo and is in the sweep's exempt-issue-labels
+// list. If the label cannot be applied, the alert must still open.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -68,9 +68,11 @@ test('every gh issue create in the workflows is a stale-exempt alert step', () =
 
 test('stale.yml keeps lifecycle/frozen exempt', () => {
   const stale = read('stale.yml');
-  const exempt = stale.match(/exempt_labels:\s*['"]?([^'"\n]+)/);
-  // No input means the reusable workflow's default list, which includes it.
-  if (exempt) assert.ok(exempt[1].split(',').map((l) => l.trim()).includes('lifecycle/frozen'), exempt[1]);
+  // The sweep runs inline (#874), so the exemption list lives in the
+  // exempt-issue-labels input rather than the reusable workflow's default.
+  const exempt = stale.match(/exempt-issue-labels:\s*(.+)$/m);
+  assert.ok(exempt, 'stale.yml must pin its exempt-issue-labels list inline');
+  assert.ok(exempt[1].split(',').map((l) => l.trim()).includes('lifecycle/frozen'), exempt[1]);
 });
 
 for (const [file, name] of ALERTS) {
