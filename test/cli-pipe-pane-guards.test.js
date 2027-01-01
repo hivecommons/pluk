@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { PATTERN_KEYS } from '../dist/patterns.js';
 
 const CLI = join(process.cwd(), 'dist', 'cli.js');
+const INJECT_FAULT = join(process.cwd(), 'test', 'fixtures', 'inject-fault.mjs');
 
 // No watcher spawned below asserts the deferred idle verdict the EOF flush
 // window exists to deliver, so shrink it from the 3 s default so children
@@ -151,6 +152,36 @@ test('subscribe exits 0 without a stack trace when its stdout reader goes away',
   assert.equal(code, 0, `expected clean exit, stderr: ${stderr}`);
   assert.ok(!/Unhandled 'error' event/.test(stderr), `no unhandled error, got: ${stderr}`);
   assert.ok(!/EPIPE/.test(stderr), `EPIPE must not surface, got: ${stderr}`);
+});
+
+test('subscribe logs stdout error and exits 1 on non-EPIPE stdout failure', async () => {
+  const dir = makeRunDir();
+  const log = join(dir, 'logs', 'eio-sub.jsonl');
+  writeFileSync(log, eventLine({ ts: '2026-01-01T00:00:00.000Z', type: 'state_change', data: { to: 'idle' } }) + '\n');
+  const child = spawn(
+    process.execPath,
+    ['--import', INJECT_FAULT, CLI, 'subscribe', 'eio-sub', `--run-dir=${dir}`, '--from-beginning'],
+    {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        PATH: `${stubBin}:${process.env.PATH}`,
+        PLUK_TEST_FAULT: 'stdout-eio',
+        PLUK_TEST_FAULT_ON_SIGNAL: 'SIGUSR2',
+      },
+    },
+  );
+  let stderr = '';
+  child.stderr.on('data', d => { stderr += d; });
+
+  await waitFor(child.stdout, out => out.includes('"type":'), 'first event');
+  child.kill('SIGUSR2');
+
+  const { code, signal } = await onExit(child);
+  assert.equal(signal, null, `must not die from a signal, stderr: ${stderr}`);
+  assert.equal(code, 1, `expected exit code 1 on non-EPIPE stdout error, stderr: ${stderr}`);
+  assert.match(stderr, /stdout: synthetic EIO on stdout/, `expected stdout diagnostic on stderr, got: ${stderr}`);
+  assert.ok(!/Unhandled 'error' event/.test(stderr), `no unhandled error, got: ${stderr}`);
 });
 
 // --- 2. --diagnostics wiring: watch -------------------------------------------------
