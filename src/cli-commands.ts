@@ -295,7 +295,7 @@ export function cmdClean(args: string[]): void {
     const verb = result.dryRun ? 'would prune' : 'pruned';
     console.log(
       `${paintStdout(ANSI_BOLD, 'pluk clean:')} ${verb} ${result.pruned.length}, kept ${result.kept}, failed ${result.failures.length}` +
-        ` (ended sessions, logs and per-session stats snapshots at least ${result.olderThanDays}d old; run dir ${result.runDir})`,
+        ` (ended sessions' logs and per-session stats snapshots, and dead control sockets, at least ${result.olderThanDays}d old; run dir ${result.runDir})`,
     );
     for (const failure of result.failures) {
       log('warn', `could not remove or list ${failure.file} (see --json for the errno code)`);

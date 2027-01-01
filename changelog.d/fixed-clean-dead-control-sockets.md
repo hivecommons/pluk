@@ -1,0 +1,1 @@
+- `pluk clean` now also removes the control sockets (`<run-dir>/sessions/<session>.sock`) that uncleanly killed hosts leave behind: a socket you own, past the retention age, that refuses connections. A socket that answers or times out is kept. The run-dir growth runbook now counts `sessions/` in its objective, triage and common causes (#883).

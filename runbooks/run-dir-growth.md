@@ -2,7 +2,8 @@
 
 Use this when the run directory keeps accumulating session logs (`logs/*.jsonl`
 count only rises) or per-session stats snapshots (`stats/watch-<session>.json`,
-`stats/subscribe-<session>.json` count only rises), `pluk sessions` lists
+`stats/subscribe-<session>.json` count only rises) or control sockets
+(`sessions/<session>.sock` count only rises), `pluk sessions` lists
 long-dead sessions or takes visibly longer on every run, or the filesystem
 holding the run dir (tmpfs by default: `$XDG_RUNTIME_DIR/pluk`) fills up.
 `PLUK_LOG_MAX_BYTES` bounds the size of one session's log; nothing else bounds
@@ -23,7 +24,7 @@ is a rising `logRotationFailures` (see
 
 | Objective | Signal | Target |
 | --- | --- | --- |
-| Bounded run dir | File count and bytes under `<run-dir>/logs/` and `<run-dir>/stats/` | Flat once `pluk clean` runs on a retention age |
+| Bounded run dir | File count and bytes under `<run-dir>/logs/` and `<run-dir>/stats/`, and file count under `<run-dir>/sessions/` | Flat once `pluk clean` runs on a retention age |
 | Cheap session listing | `pluk sessions --active` runtime | Does not read ended sessions' logs, so it stays fast however many stale logs remain |
 | No live-session loss | Logs of sessions alive in tmux or behind a control socket | Never pruned, whatever their age |
 
@@ -35,6 +36,7 @@ is a rising `logRotationFailures` (see
    du -sh "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/logs"
    ls -A "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/stats" | wc -l
    ls -A "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/stats" | grep -c '^\.snapshot-'
+   ls "${PLUK_RUN_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pluk}}/sessions" | grep -c '\.sock$'
    ```
    `ls -A` counts dot entries too: the second line counts `stats/.snapshot-*`
    staging directories, which plain `ls` hides. A handful is normal (a
@@ -43,7 +45,10 @@ is a rising `logRotationFailures` (see
    see Common causes. A single huge file is a rotation problem
    ([session-monitoring-failure.md](session-monitoring-failure.md)); many
    stale files — session logs or per-session stats snapshots — is this
-   runbook.
+   runbook. The last line counts control sockets: one per live control-socket
+   host, plus one per host killed uncleanly (SIGKILL, the OOM killer, power
+   loss, a killed container) that never unlinked its socket. A count well
+   above the number of live hosts is that leak — see Common causes.
 2. Check which sessions are still alive before pruning anything:
    ```sh
    pluk sessions --active
@@ -58,7 +63,11 @@ is a rising `logRotationFailures` (see
    the file's mtime is at least `<days>` days old. In `stats/` only the
    per-session snapshots (`watch-<session>.json`, `subscribe-<session>.json`)
    are candidates; the shared per-command snapshots are replaced in place and
-   never removed. With tmux itself down every session counts as ended; the
+   never removed. In `sessions/` a control socket is selected on its own
+   evidence: it is a socket you own, its mtime is at least `<days>` days
+   old, **and** it refuses connections — nothing listens on it any more. A
+   socket that answers, or times out (a wedged host may still be running),
+   is kept. With tmux itself down every session counts as ended; the
    mtime guard is what keeps such a run from touching anything recent. A
    wedged tmux server — running but not answering — is not that case:
    `pluk clean` cannot tell which sessions are alive, so it removes nothing
@@ -71,8 +80,8 @@ is a rising `logRotationFailures` (see
    pluk clean --older-than=7            # or --older-than=<days> --json from a scheduler
    ```
    Exit 0 means every selected file was removed. Exit 1 means one of two
-   things. Either some files could not be removed, or `logs/` or `stats/`
-   could not be listed (typically the scheduler runs as a different user from
+   things. Either some files could not be removed, or `logs/`, `stats/` or
+   `sessions/` could not be listed (typically the scheduler runs as a different user from
    the sessions); each path is named on stderr and `--json` reports its errno
    code; inspect those paths, then re-run. Or
    `tmux list-sessions` timed out, so which sessions are still alive is
@@ -100,7 +109,8 @@ is a rising `logRotationFailures` (see
 | `pluk sessions` slow, buries live sessions | Every invocation reads every stale log in full | Use `pluk sessions --active`; prune with `pluk clean` |
 | New session logging breaks; `logRotationFailures` rises | Run dir filesystem full (tmpfs default) | Free space with `pluk clean`, then see [session-monitoring-failure.md](session-monitoring-failure.md) |
 | `stats/` per-session files (`watch-<session>.json`, `subscribe-<session>.json`) rise, never fall | Ended sessions' snapshots are never removed otherwise | Schedule `pluk clean` with `--older-than` or `PLUK_LOG_RETENTION_DAYS`, exactly as for logs |
-| `pluk clean` exits 1 naming `logs/` or `stats/` itself | The directory cannot be listed (wrong user, permissions, or not a directory) | Run `pluk clean` as the user that owns the run dir |
+| `sessions/*.sock` count rises, never falls, well above the number of live hosts | Control-socket hosts killed uncleanly (SIGKILL, OOM killer, power loss, killed container) leave their socket behind; only `pluk attach` re-creating the same name removed it before (#883) | Schedule `pluk clean` with `--older-than` or `PLUK_LOG_RETENTION_DAYS`: it removes a socket past the age that refuses connections, and keeps any that answers or times out |
+| `pluk clean` exits 1 naming `logs/`, `stats/` or `sessions/` itself | The directory cannot be listed (wrong user, permissions, or not a directory) | Run `pluk clean` as the user that owns the run dir |
 | `stats/.snapshot-*` directories (visible only with `ls -A`) | A publisher killed mid-write (SIGKILL, OOM killer, power loss) skipped its own cleanup | Nothing to schedule: the next stats publish in the run dir (any `pluk watch`, `subscribe`, `send` or classify pipe) removes every staging directory older than a minute (#872). With no publisher running, `rm -rf "<run-dir>/stats/.snapshot-"*` is safe |
 | Shared `stats/<command>.json` files | Not this runbook | Bounded by design: one snapshot file per command, atomically replaced |
 | `pluk clean` exits 1 with `tmux list-sessions timed out`, nothing removed | tmux server wedged (accepts the socket, never answers) | Time `tmux list-sessions` and restart the tmux server, see [session-monitoring-failure.md](session-monitoring-failure.md); then re-run `pluk clean` |
@@ -121,6 +131,13 @@ is a rising `logRotationFailures` (see
   subscriber) are swept under the same two guards as the logs; the shared
   `stats/<command>.json` snapshots are atomically replaced in place and are
   never removed.
+- `pluk clean` removes a `sessions/<session>.sock` control socket only when
+  it is a real socket (`lstat`, never followed) owned by the invoking user,
+  its mtime is past the retention age, and it refuses connections. A socket
+  that answers — even to report its session exited, since its host still owns
+  the file — times out, belongs to another user or is newer is kept and
+  counted in `kept`. A tmux session of the same name does not protect a dead
+  socket: it says nothing about the socket's host.
 - `pluk clean` does not select `stats/.snapshot-*` staging directories; they
   belong to no session. Each stats publish reaps the ones older than
   `STATS_STAGING_STALE_MS` (60 s) before staging its own, so a killed
