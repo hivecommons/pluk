@@ -1,4 +1,4 @@
-import { readdirSync, lstatSync, unlinkSync } from 'node:fs';
+import { readdirSync, lstatSync, unlinkSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import { controlRefusedSockets, controlSessionsNotEnded } from './control.js';
 import { parseStatsSnapshotName } from './local-stats.js';
@@ -154,18 +154,29 @@ function socketCandidates(sessionsDir: string, failures: PruneFailure[]): PruneC
 }
 
 /**
+ * What makes a socket file the one that was probed: an inode number alone is
+ * not enough, since a filesystem may hand a freed inode straight to the next
+ * file created, so a rebind can land on the same `ino`. The timestamps of the
+ * new file differ (a fresh socket is never past the cutoff).
+ */
+function socketIdentity(info: Stats): string {
+  return `${info.dev}:${info.ino}:${info.mtimeMs}:${info.ctimeMs}`;
+}
+
+/**
  * Sweep the control sockets of killed hosts into `result` (#883). A socket is
  * removed only when it is a real socket (`lstat`, never followed), owned by
  * the invoking user, its mtime is past the cutoff, and it refuses
  * connections: nothing listens on it any more. A socket that answers, times
  * out (a wedged host may still be running), reports an exited session (its
  * host is still up and owns the file), belongs to another user or is too new
- * is kept. The inode is checked again just before the unlink, so a new host
- * that rebinds the name between the probe and the removal keeps its socket.
+ * is kept. The file's identity (inode and timestamps) and its being a socket
+ * are checked again just before the unlink, so a new host that rebinds the
+ * name between the probe and the removal keeps its socket.
  */
 function pruneDeadSockets(runDir: string, cutoff: number, opts: PruneOptions, result: PruneResult): void {
   const uid = process.getuid?.();
-  const eligible: Array<PruneCandidate & { ino: number }> = [];
+  const eligible: Array<PruneCandidate & { identity: string }> = [];
   for (const candidate of socketCandidates(join(runDir, 'sessions'), result.failures)) {
     try {
       const info = lstatSync(candidate.file);
@@ -173,7 +184,7 @@ function pruneDeadSockets(runDir: string, cutoff: number, opts: PruneOptions, re
         result.kept++;
         continue;
       }
-      eligible.push({ ...candidate, ino: info.ino });
+      eligible.push({ ...candidate, identity: socketIdentity(info) });
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
       result.failures.push({ file: candidate.file, code: (err as NodeJS.ErrnoException).code });
@@ -182,7 +193,7 @@ function pruneDeadSockets(runDir: string, cutoff: number, opts: PruneOptions, re
   if (eligible.length === 0) return;
 
   const refused = controlRefusedSockets(eligible.map(c => c.session), runDir);
-  for (const { file, session, ino } of eligible) {
+  for (const { file, session, identity } of eligible) {
     if (!refused.has(session)) {
       result.kept++;
       continue;
@@ -193,7 +204,8 @@ function pruneDeadSockets(runDir: string, cutoff: number, opts: PruneOptions, re
     }
     try {
       opts.beforeUnlink?.(file);
-      if (lstatSync(file).ino !== ino) {
+      const now = lstatSync(file);
+      if (!now.isSocket() || socketIdentity(now) !== identity) {
         // Rebound by a new host since the probe: not the dead socket any more.
         result.kept++;
         continue;
