@@ -1,8 +1,8 @@
-import { readdirSync, lstatSync, unlinkSync } from 'node:fs';
+import { readdirSync, lstatSync, unlinkSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
-import { controlSessionsNotEnded } from './control.js';
+import { controlRefusedSockets, controlSessionsNotEnded } from './control.js';
 import { parseStatsSnapshotName } from './local-stats.js';
-import { resolveRunDir } from './run-dir.js';
+import { isSafeSessionName, resolveRunDir } from './run-dir.js';
 import { tmuxListSessionNames } from './tmux.js';
 
 const MS_PER_DAY = 86_400_000;
@@ -34,7 +34,11 @@ export interface PruneOptions {
   olderThanDays: number;
   /** Report what a real run would remove, without removing anything. */
   dryRun?: boolean;
-  /** Sessions considered alive; defaults to asking tmux and the run dir's control sockets. */
+  /**
+   * Sessions considered alive; defaults to asking tmux and the run dir's
+   * control sockets. It guards logs and stats twins only: a control socket is
+   * removed on its own evidence (it refuses connections), never on this set.
+   */
   aliveSessions?: ReadonlySet<string>;
   /**
    * Test seam (mirrors `rotateLogFileIfNeeded`'s `onSnapshot`): runs
@@ -131,8 +135,93 @@ function statsCandidates(statsDir: string, failures: PruneFailure[]): PruneCandi
 }
 
 /**
+ * `sessions/<session>.sock` control sockets (#883): one candidate per socket
+ * file whose stem is a session name a host could have bound. A host killed
+ * uncleanly (SIGKILL, the OOM killer, power loss) never unlinks its socket,
+ * and the only other removal path is `pluk attach` re-creating a session of
+ * the same name, so a fleet of uniquely named sessions leaks one file per
+ * killed host without this sweep.
+ */
+function socketCandidates(sessionsDir: string, failures: PruneFailure[]): PruneCandidate[] {
+  const candidates: PruneCandidate[] = [];
+  for (const file of readdirSafe(sessionsDir, failures)) {
+    if (!file.endsWith('.sock')) continue;
+    const session = file.slice(0, -'.sock'.length);
+    if (!isSafeSessionName(session)) continue;
+    candidates.push({ file: join(sessionsDir, file), session });
+  }
+  return candidates;
+}
+
+/**
+ * What makes a socket file the one that was probed: an inode number alone is
+ * not enough, since a filesystem may hand a freed inode straight to the next
+ * file created, so a rebind can land on the same `ino`. The timestamps of the
+ * new file differ (a fresh socket is never past the cutoff).
+ */
+function socketIdentity(info: Stats): string {
+  return `${info.dev}:${info.ino}:${info.mtimeMs}:${info.ctimeMs}`;
+}
+
+/**
+ * Sweep the control sockets of killed hosts into `result` (#883). A socket is
+ * removed only when it is a real socket (`lstat`, never followed), owned by
+ * the invoking user, its mtime is past the cutoff, and it refuses
+ * connections: nothing listens on it any more. A socket that answers, times
+ * out (a wedged host may still be running), reports an exited session (its
+ * host is still up and owns the file), belongs to another user or is too new
+ * is kept. The file's identity (inode and timestamps) and its being a socket
+ * are checked again just before the unlink, so a new host that rebinds the
+ * name between the probe and the removal keeps its socket.
+ */
+function pruneDeadSockets(runDir: string, cutoff: number, opts: PruneOptions, result: PruneResult): void {
+  const uid = process.getuid?.();
+  const eligible: Array<PruneCandidate & { identity: string }> = [];
+  for (const candidate of socketCandidates(join(runDir, 'sessions'), result.failures)) {
+    try {
+      const info = lstatSync(candidate.file);
+      if (!info.isSocket() || (uid !== undefined && info.uid !== uid) || info.mtimeMs > cutoff) {
+        result.kept++;
+        continue;
+      }
+      eligible.push({ ...candidate, identity: socketIdentity(info) });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      result.failures.push({ file: candidate.file, code: (err as NodeJS.ErrnoException).code });
+    }
+  }
+  if (eligible.length === 0) return;
+
+  const refused = controlRefusedSockets(eligible.map(c => c.session), runDir);
+  for (const { file, session, identity } of eligible) {
+    if (!refused.has(session)) {
+      result.kept++;
+      continue;
+    }
+    if (result.dryRun) {
+      result.pruned.push(file);
+      continue;
+    }
+    try {
+      opts.beforeUnlink?.(file);
+      const now = lstatSync(file);
+      if (!now.isSocket() || socketIdentity(now) !== identity) {
+        // Rebound by a new host since the probe: not the dead socket any more.
+        result.kept++;
+        continue;
+      }
+      unlinkSync(file);
+      result.pruned.push(file);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      result.failures.push({ file, code: (err as NodeJS.ErrnoException).code });
+    }
+  }
+}
+
+/**
  * Prune the event logs and per-session stats snapshots of ended sessions
- * (#599, #647).
+ * (#599, #647), and the control sockets killed hosts left behind (#883).
  *
  * `PLUK_LOG_MAX_BYTES` bounds one session's log, but nothing bounds how many
  * ended sessions' logs stay in `<run-dir>/logs`, and since the per-session
@@ -155,6 +244,9 @@ function statsCandidates(statsDir: string, failures: PruneFailure[]): PruneCandi
  * propagates, the sweep removes nothing, and the caller fails loudly (#735).
  * Each entry is `lstat`ed (never followed), so a symlink
  * planted over a swept name is neither read through nor unlinked.
+ *
+ * Control sockets (`sessions/<session>.sock`) are swept last, under their
+ * own guards: see {@link pruneDeadSockets}.
  *
  * Logs that are not `*.jsonl` and stats entries that are not per-session
  * twins are ignored; a file that vanishes mid-run (another sweep racing) is
@@ -209,5 +301,6 @@ export function pruneEndedSessionLogs(opts: PruneOptions): PruneResult {
     }
   }
 
+  pruneDeadSockets(runDir, cutoff, opts, result);
   return result;
 }

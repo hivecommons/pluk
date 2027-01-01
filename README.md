@@ -242,7 +242,7 @@ The four `..._TIMEOUT_MS` variables exist so the test suite (and an operator dia
 | `pluk subscribe <session>` | Tail a pluk JSONL log (like `tail -f`) |
 | `pluk watch [session]` | Classify stdin line-by-line (`pluk classify` is an alias) |
 | `pluk send <session> --text="..." --enter` | Send text to a session |
-| `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive, in tmux or behind a control socket, is never pruned); the age defaults to `PLUK_LOG_RETENTION_DAYS` |
+| `pluk clean --older-than=<days>` | Prune the event logs and per-session stats snapshots of ended sessions older than the retention age (a session still alive, in tmux or behind a control socket, is never pruned), and the control sockets (`sessions/<session>.sock`) that killed hosts left behind; the age defaults to `PLUK_LOG_RETENTION_DAYS` |
 | `pluk patterns --cli=claude` | Show loaded patterns for a CLI |
 | `pluk version` | Print the installed version |
 | `pluk <command> --help` / `-h` | Show usage (works after any subcommand). `--help` is always a help request; `-h` is too, except inside `pluk send`, where it is message text once the session is known (after the leading session name, or anywhere on the line when `--session=` is given) |
@@ -269,7 +269,7 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | 1 | `watch --stall-after` (session-less): the classify pipe breached its own objectives for the stall window — a rising `classifyErrors`/`inputErrors`/`emitErrors`/`outputErrors`, a degraded pattern set, or a `stats/classify.json` it could not rewrite for 60 s |
 | 1 | `sessions`: the run dir's `logs/` directory exists but cannot be read (table and `--json` alike) |
 | 1 | `send`: the send failed (rejected by tmux or by the session's control socket) |
-| 1 | `clean`: at least one selected file could not be removed, or `logs/` or `stats/` could not be listed |
+| 1 | `clean`: at least one selected file could not be removed, or `logs/`, `stats/` or `sessions/` could not be listed |
 | 1 | `clean`: `tmux list-sessions` timed out, so live sessions are unknown and nothing is removed |
 | 1 | Any unexpected error caught at the top level (reported on stderr) |
 | 2 | Unknown, misspelled, or wrong-subcommand `--flag` |
@@ -315,9 +315,9 @@ The whole contract in one place, for supervisor and wrapper-script authors (also
 | `sessions`, `subscribe`, `watch`, `send`, `clean` | `--run-dir=<path>` | Run directory to use (overrides `PLUK_RUN_DIR`); `attach` and `open` accept it too |
 | `sessions` | `--json` | Print the session list as JSON instead of a table, as an object `{"sessions":[...]}` that also carries a `tmuxError` string when `tmux list-sessions` failed (tmux missing or the server down, so every tmux-hosted row reads as not tmux-alive; a session behind a live control socket keeps its own liveness, and the key is absent when no tmux read was needed or the read was healthy), so a consumer can tell "all sessions dead" from "tmux unreachable"; a `controlError` string does the same for control-socket hosts that did not answer (absent when all were reachable); exits 1 (with `{"sessions":[]}` on stdout and a stderr warning) when the run dir's `logs/` directory cannot be read |
 | `sessions` | `--active` | List only sessions that still exist, in tmux or behind a control socket; ended sessions' logs are skipped without being read, so the listing stays cheap on a run dir that has accumulated stale logs |
-| `clean` | `--older-than=<days>` | Positive integer retention age: a session's log and per-session stats snapshots (`stats/watch-<session>.json`, `stats/subscribe-<session>.json`) are pruned only when the session is neither in tmux nor behind a control socket **and** the file's mtime is at least this many days old. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
+| `clean` | `--older-than=<days>` | Positive integer retention age: a session's log and per-session stats snapshots (`stats/watch-<session>.json`, `stats/subscribe-<session>.json`) are pruned only when the session is neither in tmux nor behind a control socket **and** the file's mtime is at least this many days old. A control socket `sessions/<session>.sock` is pruned only when it is a socket owned by you, its mtime is at least this old **and** it refuses connections (its host was killed); one that answers or times out is kept. Defaults to `PLUK_LOG_RETENTION_DAYS` when that is set to a positive integer; with neither, `pluk clean` exits 2 rather than guess an age |
 | `clean` | `--dry-run` | Report which files a real run would prune, and the kept count, without deleting anything |
-| `clean` | `--json` | Print the prune result as JSON (`runDir`, `olderThanDays`, `dryRun`, `pruned` paths, `kept`, `failures`) instead of a summary line; exit 1 when any file could not be removed or `logs/` or `stats/` could not be listed |
+| `clean` | `--json` | Print the prune result as JSON (`runDir`, `olderThanDays`, `dryRun`, `pruned` paths, `kept`, `failures`) instead of a summary line; exit 1 when any file could not be removed or `logs/`, `stats/` or `sessions/` could not be listed |
 
 ### Health diagnostics (`watch`, `subscribe`)
 
@@ -728,7 +728,7 @@ Unless noted otherwise, every option object resolves the run dir the same way: a
 
 | Export | Signature | Purpose |
 |--------|-----------|---------|
-| `pruneEndedSessionLogs` | `(opts: PruneOptions) => PruneResult` | The library counterpart of `pluk clean`: removes `logs/<session>.jsonl` and the per-session `stats/watch-<session>.json` / `stats/subscribe-<session>.json` snapshots of ended sessions whose mtime is past the retention window. A live session's files are never touched, however old — liveness asks tmux and the run dir's control sockets. Throws, removing nothing, when `tmux list-sessions` times out (unless `aliveSessions` is passed). |
+| `pruneEndedSessionLogs` | `(opts: PruneOptions) => PruneResult` | The library counterpart of `pluk clean`: removes `logs/<session>.jsonl` and the per-session `stats/watch-<session>.json` / `stats/subscribe-<session>.json` snapshots of ended sessions whose mtime is past the retention window, and `sessions/<session>.sock` control sockets past that window that refuse connections (left by a killed host). A live session's files are never touched, however old — liveness asks tmux and the run dir's control sockets. Throws, removing nothing, when `tmux list-sessions` times out (unless `aliveSessions` is passed). |
 | `logRetentionDays` | `() => number \| undefined` | The `PLUK_LOG_RETENTION_DAYS` default retention age: a positive integer, or `undefined` when unset or invalid (retention off). |
 | `PruneOptions` | type | Options for `pruneEndedSessionLogs`: see the table below. |
 | `PruneResult` | type | `runDir`, `olderThanDays`, `dryRun`, `pruned: string[]` (files removed — on a dry run, the ones a real run would remove), `kept: number`, `failures: PruneFailure[]`. |

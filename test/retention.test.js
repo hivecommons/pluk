@@ -14,6 +14,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { logRetentionDays, pruneEndedSessionLogs } from '../dist/retention.js';
@@ -484,4 +485,149 @@ test('a logs or stats path that cannot be listed is a failure, not an empty swee
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// --- control sockets of killed hosts (#883) ---------------------------------------
+
+/** A run dir under /tmp: a unix socket path must stay short (104 bytes on darwin). */
+function makeSocketRunDir() {
+  const dir = mkdtempSync('/tmp/pluk-ret-sock-');
+  mkdirSync(join(dir, 'sessions'));
+  return dir;
+}
+
+function age(file, ageDays) {
+  const old = new Date(Date.now() - ageDays * DAY_MS);
+  utimesSync(file, old, old);
+}
+
+/** Bind `sessions/<name>.sock` in a child, then SIGKILL it: the file an uncleanly killed host leaves. */
+async function deadSocket(dir, name, ageDays = 0) {
+  const path = join(dir, 'sessions', `${name}.sock`);
+  const holder = spawn(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(path)}, () => console.log('up'))`]);
+  await new Promise(resolve => holder.stdout.once('data', resolve));
+  holder.kill('SIGKILL');
+  await new Promise(resolve => holder.once('exit', resolve));
+  if (ageDays > 0) age(path, ageDays);
+  return path;
+}
+
+/** A host in its own process that answers every request with `reply` (or never, when reply is null). */
+async function liveSocket(t, dir, name, reply, ageDays = 0) {
+  const path = join(dir, 'sessions', `${name}.sock`);
+  const handler = reply === null ? 's => s.on(\'error\', () => {})' : `s => s.on('error', () => {}).once('data', () => s.end(${JSON.stringify(JSON.stringify(reply) + '\n')}))`;
+  const host = spawn(process.execPath, ['-e', `require('net').createServer(${handler}).listen(${JSON.stringify(path)}, () => console.log('up'))`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => host.kill());
+  await new Promise(resolve => host.stdout.once('data', resolve));
+  if (ageDays > 0) age(path, ageDays);
+  return path;
+}
+
+test('a dead control socket past the retention age is pruned; a live one is kept', async t => {
+  const dir = makeSocketRunDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dead = await deadSocket(dir, 'killed', 10);
+  const live = await liveSocket(t, dir, 'running', { ok: true, exited: false }, 10);
+  const exited = await liveSocket(t, dir, 'exited', { ok: true, exited: true }, 10);
+  const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+  assert.deepEqual(result.pruned, [dead]);
+  assert.equal(result.kept, 2, 'a host that answers, even to say its session exited, keeps its socket');
+  assert.deepEqual(result.failures, []);
+  assert.equal(existsSync(dead), false);
+  assert.equal(existsSync(live), true);
+  assert.equal(existsSync(exited), true);
+});
+
+test('a dead control socket is pruned whatever the alive set says, and a new one is kept', async t => {
+  const dir = makeSocketRunDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const old = await deadSocket(dir, 'same-name', 10);
+  const fresh = await deadSocket(dir, 'fresh');
+  // A tmux session of the same name says nothing about the socket's host.
+  const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set(['same-name']) });
+  assert.deepEqual(result.pruned, [old]);
+  assert.equal(result.kept, 1, 'a socket newer than the retention age is kept');
+  assert.equal(existsSync(fresh), true);
+});
+
+test('a control socket whose host does not answer is kept, not guessed dead', async t => {
+  const dir = makeSocketRunDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const saved = process.env.PLUK_CONTROL_CALL_TIMEOUT_MS;
+  process.env.PLUK_CONTROL_CALL_TIMEOUT_MS = '200';
+  t.after(() => {
+    if (saved === undefined) delete process.env.PLUK_CONTROL_CALL_TIMEOUT_MS;
+    else process.env.PLUK_CONTROL_CALL_TIMEOUT_MS = saved;
+  });
+  const wedged = await liveSocket(t, dir, 'wedged', null, 10);
+  const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+  assert.deepEqual(result.pruned, []);
+  assert.equal(result.kept, 1);
+  assert.equal(existsSync(wedged), true);
+});
+
+test('non-socket and non-session entries in sessions/ are never touched', async t => {
+  const dir = makeSocketRunDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const plain = join(dir, 'sessions', 'plain.sock');
+  writeFileSync(plain, '');
+  age(plain, 10);
+  const target = await deadSocket(dir, 'target', 10);
+  const link = join(dir, 'sessions', 'link.sock');
+  symlinkSync(target, link);
+  const other = join(dir, 'sessions', 'notes.txt');
+  writeFileSync(other, '');
+  const unsafe = join(dir, 'sessions', '.sock');
+  writeFileSync(unsafe, '');
+  const result = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set(), dryRun: true });
+  assert.deepEqual(result.pruned, [target], 'dry run reports the dead socket only');
+  assert.equal(result.kept, 2, 'a regular file and a symlink over a socket name are kept');
+  for (const file of [plain, target, link, other, unsafe]) assert.equal(existsSync(file), true);
+});
+
+test('a socket rebound by a new host between the probe and the unlink is kept', async t => {
+  const dir = makeSocketRunDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = await deadSocket(dir, 'rebound', 10);
+  const result = pruneEndedSessionLogs({
+    runDir: dir,
+    olderThanDays: 7,
+    aliveSessions: new Set(),
+    // A new host unlinks the stale file and binds its own: a new inode.
+    beforeUnlink: file => {
+      rmSync(file, { force: true });
+      writeFileSync(file, '');
+    },
+  });
+  assert.deepEqual(result.pruned, []);
+  assert.equal(result.kept, 1);
+  assert.equal(existsSync(path), true);
+});
+
+test('a dead socket that vanishes or cannot be removed is not a crash', async t => {
+  const dir = makeSocketRunDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await deadSocket(dir, 'raced', 10);
+  const raced = pruneEndedSessionLogs({
+    runDir: dir, olderThanDays: 7, aliveSessions: new Set(), beforeUnlink: file => rmSync(file, { force: true }),
+  });
+  assert.deepEqual([raced.pruned, raced.kept, raced.failures], [[], 0, []]);
+
+  const stuck = await deadSocket(dir, 'stuck', 10);
+  const sessions = join(dir, 'sessions');
+  const failed = pruneEndedSessionLogs({
+    runDir: dir,
+    olderThanDays: 7,
+    aliveSessions: new Set(),
+    // The directory itself is replaced by a file: the re-check fails ENOTDIR.
+    beforeUnlink: () => {
+      rmSync(sessions, { recursive: true, force: true });
+      writeFileSync(sessions, '');
+    },
+  });
+  assert.deepEqual(failed.pruned, []);
+  assert.deepEqual(failed.failures, [{ file: stuck, code: 'ENOTDIR' }]);
+  // And a sessions path that cannot be listed is a failure too.
+  const unlisted = pruneEndedSessionLogs({ runDir: dir, olderThanDays: 7, aliveSessions: new Set() });
+  assert.deepEqual(unlisted.failures, [{ file: sessions, code: 'ENOTDIR' }]);
 });

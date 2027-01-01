@@ -180,6 +180,20 @@ export function controlAttach(session: string, runDir?: string): void {
 }
 
 /**
+ * The named sessions whose control socket is ours and refuses connections:
+ * the file a host killed uncleanly leaves behind. A socket that answers,
+ * times out or reports an exit is not in the set, since its host may still be
+ * running, and when the probe itself fails nothing is reported refused.
+ */
+export function controlRefusedSockets(names: string[], runDir?: string): Set<string> {
+  try {
+    return new Set([...controlInfo(names, runDir)].filter(([, reply]) => !reply.ok && reply.code === 'ECONNREFUSED').map(([name]) => name));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
  * Removes a control socket left by a host that was killed uncleanly, so a new
  * host of the same name can bind it. Only a socket that is ours and refuses
  * connections is removed; one that answers, times out or reports an exit is
