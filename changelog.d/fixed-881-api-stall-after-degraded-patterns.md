@@ -1,0 +1,1 @@
+- README API reference: the `SubscriberOptions.stallAfterMs` row now lists the degraded-pattern-set breach (`detectorsDisabled` above 0, or a `patternsSource` fallback while `patternsRequested` says a `--patterns-dir` was passed) added in #871, matching the `pluk subscribe --stall-after` row.
