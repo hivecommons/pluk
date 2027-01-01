@@ -13,7 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClassifyStallMonitor, CLASSIFY_STATS_STALE_MS, CLASSIFY_STALL_POLL_MS } from '../dist/classify-stall.js';
@@ -218,26 +218,43 @@ test('a session-less classify pipe exits 1 when its input errors rise under --st
 // The control: the same pipe, the same window, no fault — a quiet classify
 // pipe is its steady state and must keep running (exit 0 only when the test
 // ends it), proving the monitor alarms on degradation, not on silence.
-test('a healthy session-less classify pipe keeps running under --stall-after', async t => {
+test('a healthy session-less classify pipe keeps running under --stall-after', { timeout: 10_000 }, async t => {
   const dir = scratch(t);
+  const traceFile = join(dir, 'timer-trace.log');
+  writeFileSync(traceFile, '');
   const child = spawn(
     process.execPath,
     ['--import', FAST_TIMERS, CLI, 'watch', '--cli=claude', '--stall-after=3', `--run-dir=${dir}`],
     {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, PLUK_TEST_TIMER_CLAMP_MS: '20' },
+      env: {
+        ...process.env,
+        PLUK_TEST_TIMER_CLAMP_MS: '20',
+        PLUK_TEST_TIMER_TRACE: traceFile,
+      },
     },
   );
   t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
   let stderr = '';
   child.stderr.on('data', data => { stderr += data; });
   child.stdin.write('Error: still classifying\n');
-  // Many stall windows elapse under the compressed clock.
-  await new Promise(resolve => setTimeout(resolve, 400));
-  assert.equal(child.exitCode, null, `the healthy pipe exited early: ${stderr}`);
-  const exit = new Promise(resolve => child.on('exit', code => resolve(code)));
-  child.kill('SIGINT');
-  assert.equal(await exit, 0);
+  // Wait for the first observation and at least one full stall window.
+  // A fixed delay can expire before a loaded runner has even started the CLI.
+  const deadline = Date.now() + 8000;
+  let stallPolls = 0;
+  while (stallPolls < 5) {
+    assert.equal(child.exitCode, null, `the healthy pipe exited early: ${stderr}`);
+    assert.equal(child.signalCode, null, 'the healthy pipe was killed early');
+    assert.ok(Date.now() < deadline, `the stall monitor did not poll five times: ${stderr}`);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const trace = readFileSync(traceFile, 'utf8');
+    stallPolls = trace.split('\n').filter(line => line === String(CLASSIFY_STALL_POLL_MS)).length;
+  }
+  const exit = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
+  assert.ok(child.kill('SIGINT'), `could not stop the healthy pipe: ${stderr}`);
+  const { code, signal } = await exit;
+  assert.equal(signal, null, `the healthy pipe was killed by ${signal}: ${stderr}`);
+  assert.equal(code, 0, stderr);
   const snapshot = JSON.parse(readFileSync(join(dir, 'stats', 'classify.json'), 'utf8'));
   assert.equal(snapshot.linesSeen, 1);
   assert.equal(snapshot.inputErrors, 0);
