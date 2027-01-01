@@ -13,6 +13,8 @@
 //   stdin-error  — an 'error' event on process.stdin (EIO when the pane dies)
 //   stdout-error — an 'error' event on process.stdout (EPIPE when the pipe's
 //                  reader goes away, surfacing asynchronously)
+//   stdout-eio   — an 'error' event on process.stdout with code 'EIO' (a
+//                  non-EPIPE output failure such as a dead tty/ssh session)
 //   stdout-throw — console.log throws synchronously on its next call (a
 //                  closed/exhausted stdout surfacing inside onEvent)
 //
@@ -43,6 +45,9 @@ function fire() {
       break;
     case 'stdout-error':
       process.stdout.emit('error', new Error('synthetic EPIPE on stdout'));
+      break;
+    case 'stdout-eio':
+      process.stdout.emit('error', Object.assign(new Error('synthetic EIO on stdout'), { code: 'EIO' }));
       break;
     case 'stdout-throw': {
       // One-shot: the next console.log throws, then the original is restored
