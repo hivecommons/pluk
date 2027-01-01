@@ -451,3 +451,24 @@ test('the attach-failure runbook has a cause row for the bounded window-opener s
   const source = readFileSync(join(ROOT, 'src', 'attach.ts'), 'utf8');
   assert.ok(source.includes('const WINDOW_OPEN_TIMEOUT_MS = 60_000;'), 'src/attach.ts no longer bounds the window opener at 60 s');
 });
+
+// #887: the attach-failure runbook's exit-code summary must agree with the
+// README exit-codes table and --require-capture contract: exit 0 does not
+// guarantee capture was confirmed or even wired.
+test('the attach-failure runbook exit-code summary aligns with the README contract', () => {
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+  const exitSection = readme.slice(readme.indexOf('### Exit codes'), readme.indexOf('### Attach Flags'));
+  assert.ok(exitSection.includes('| 0 |'), 'README exit-codes table is missing exit 0');
+  assert.ok(exitSection.includes('`attach` without `--rationguard`'), 'README exit 0 row no longer covers attach');
+  const requireCaptureRow = readme.split('\n').find((line) => line.includes('| `--require-capture` |'));
+  assert.ok(requireCaptureRow, 'README Attach Flags table is missing --require-capture');
+  assert.ok(requireCaptureRow.includes('Exit 1 when capture is not confirmed'), 'README --require-capture row changed unexpectedly');
+  assert.ok(requireCaptureRow.includes('instead of warning and exiting 0'), 'README --require-capture row no longer states exit 0 fallback');
+
+  const doc = read('attach-failure.md');
+  const summary = doc.slice(doc.indexOf('Exit codes'), doc.indexOf('## Who is affected'));
+  assert.ok(summary.includes('../README.md#exit-codes'), 'attach-failure.md exit-code summary must link to ../README.md#exit-codes');
+  assert.ok(!/0`\s+means attach wired the session and confirmed capture/i.test(summary), 'attach-failure.md must not claim exit 0 means capture was confirmed');
+  assert.ok(/not\*\* by itself mean capture was confirmed or\s+even wired/i.test(summary), 'attach-failure.md must state exit 0 does not mean capture was confirmed or wired');
+  assert.ok(summary.includes('Without `--require-capture` that unmonitored\noutcome keeps exit 0'), 'attach-failure.md must state unmonitored outcome keeps exit 0 without --require-capture');
+});

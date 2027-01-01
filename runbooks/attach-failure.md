@@ -4,13 +4,18 @@ Use this when `pluk attach` exits non-zero, or exits cleanly but the session is
 not being captured, for example no events appear in the log, or the rationguard
 watcher is missing or has exited.
 
-Exit codes: `0` means attach wired the session and confirmed capture; `1` means
-either a hard failure (bad session name, missing binary, wedged tmux server) or
-— only when the caller passed `--require-capture` — a session that is running
-but unmonitored (capture not confirmed, or no pluk binary so the pipe-pane was
-never wired). Without `--require-capture` that unmonitored outcome keeps exit 0
-and a stderr warning, so a scripted caller (a supervisor or agent that checks
-exit statuses) should pass `--require-capture` to detect it.
+Exit codes (see the [README exit-codes table](../README.md#exit-codes) for the
+full contract): `0` means `attach` completed (without `--rationguard`, once the
+session is created and the CLI is started; with `--rationguard`, when the
+watcher exits `0`) — it does **not** by itself mean capture was confirmed or
+even wired; `1` means either a hard failure (bad session name, missing
+rationguard binary, wedged tmux server) or — only when the caller passed
+`--require-capture` — a session that is running but unmonitored (capture not
+confirmed, or no pluk binary so the pipe-pane was never wired); `2` means an
+unknown flag or invalid flag value. Without `--require-capture` that unmonitored
+outcome keeps exit 0 and a stderr warning, so a scripted caller (a supervisor
+or agent that checks exit statuses) should pass `--require-capture` to detect
+it.
 
 ## Who is affected
 
