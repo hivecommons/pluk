@@ -1,0 +1,1 @@
+- Fixed `runbooks/attach-failure.md`'s opening exit-code summary so it no longer claims exit `0` guarantees confirmed or wired capture, linking to `README.md#exit-codes` and adding a regression check in `test/runbooks.test.js` (#887).
