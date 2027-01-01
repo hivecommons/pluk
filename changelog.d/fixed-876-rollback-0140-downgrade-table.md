@@ -1,0 +1,1 @@
+- Extended `runbooks/release-rollback.md` with downgrade-compatibility rows for `0.15.0` flags (`pluk subscribe --exit-on-lag` and session-less `pluk watch --stall-after` / `pluk-classify --stall-after`) when rolling back to `0.14.0`, and added a rollback-table check to the `CONTRIBUTING.md` release roll checklist (#876).

@@ -96,6 +96,16 @@ spending time on the rest of this section.
    downgrading (`pluk open <session> [--run-dir=<path>]`, stop the agent and
    `exit` its shell) and re-attach it on tmux.
 
+   **If the last good version is `0.14.0` or earlier, find the scripts,
+   supervisor units and cron jobs that use what `0.15.0` added.** `0.14.0`
+   rejects these instead of ignoring them, so each caller starts failing at
+   the downgrade:
+
+   | Caller uses | On `0.14.0` | Change to |
+   | --- | --- | --- |
+   | `pluk subscribe --exit-on-lag=<bytes>` | Exits 2 at start, so a supervisor restarts it forever and no events are delivered | Drop the flag and watch `bytesBehindTail` in `--diagnostics` or `stats/subscribe-<session>.json` (falling back to `stats/subscribe.json`) by hand |
+   | `pluk watch --stall-after=<secs>` (session-less classify pipe) or `pluk-classify --stall-after=<secs>` | Exits 2 at start (`0.14.0` has `--stall-after` only on `subscribe`), so a supervisor restarts it forever | Drop the flag and watch `stats/classify.json` (`updated_at` freshness, `detectorsDisabled`, `patternsSource`, and the error counters) by hand |
+
    **If the last good version is `0.13.0` or earlier, also find the scripts,
    supervisor units and cron jobs that use what `0.14.0` added.** `0.13.0`
    rejects these instead of ignoring them, so each caller starts failing at

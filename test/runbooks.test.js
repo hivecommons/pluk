@@ -387,6 +387,21 @@ test('the release-rollback runbook lists what 0.13.0 rejects before the downgrad
   assert.ok(/drop the flag/i.test(tmuxRow), 'the tmux row does not say to drop the flag');
 });
 
+// pluk 0.14.0 exits 2 on CLI flags added in 0.15.0, so a supervisor written
+// for 0.15.0 enters a restart loop at the downgrade.
+test('the release-rollback runbook lists what 0.14.0 rejects before the downgrade', () => {
+  const doc = read('release-rollback.md');
+  const contain = doc.slice(doc.indexOf('## Contain'), doc.indexOf('npm install -g @hivecommons/pluk@<last-good-version>'));
+  const rows = contain.split('\n').filter((line) => line.trim().startsWith('| `pluk '));
+  const lagRow = rows.find((row) => row.includes('`pluk subscribe --exit-on-lag'));
+  assert.ok(lagRow, 'no rollback row for pluk subscribe --exit-on-lag');
+  assert.ok(lagRow.includes('`bytesBehindTail`'), 'the --exit-on-lag row does not name bytesBehindTail');
+  const stallRow = rows.find((row) => row.includes('`pluk watch --stall-after'));
+  assert.ok(stallRow, 'no rollback row for pluk watch --stall-after');
+  assert.ok(stallRow.includes('`pluk-classify --stall-after'), 'the watch --stall-after row does not cover pluk-classify --stall-after');
+  assert.ok(stallRow.includes('`stats/classify.json`'), 'the watch --stall-after row does not name stats/classify.json');
+});
+
 // Operators search the runbook for the warning they saw, so its rows must
 // follow the strings src/attach.ts prints. Skipped under Stryker, whose
 // instrumented copy of attach.ts no longer holds those literals (#425).
