@@ -9,12 +9,13 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  lutimesSync,
   rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { logRetentionDays, pruneEndedSessionLogs } from '../dist/retention.js';
@@ -159,7 +160,9 @@ test('a symlink or directory over a log name is kept, never followed or unlinked
     const link = join(dir, 'logs', 'link.jsonl');
     symlinkSync(target, link);
     // Age the link itself (utimesSync would follow it) so only the isFile guard keeps it.
-    assert.equal(spawnSync('touch', ['-h', '-d', '100 days ago', link]).status, 0);
+    // lutimesSync timestamps the link without dereferencing it, unlike `touch -h -d`
+    // which only understands GNU relative dates and exits 1 under BSD touch on macOS.
+    lutimesSync(link, old, old);
     const asDir = join(dir, 'logs', 'dir.jsonl');
     mkdirSync(asDir);
     utimesSync(asDir, old, old);
@@ -437,7 +440,9 @@ test('a symlink or directory over a twin name is kept, never followed or unlinke
     mkdirSync(join(dir, 'stats'), { recursive: true });
     symlinkSync(target, link);
     // Age the link itself (utimesSync would follow it) so only the isFile guard keeps it.
-    assert.equal(spawnSync('touch', ['-h', '-d', '100 days ago', link]).status, 0);
+    // lutimesSync timestamps the link without dereferencing it, unlike `touch -h -d`
+    // which only understands GNU relative dates and exits 1 under BSD touch on macOS.
+    lutimesSync(link, old, old);
     const asDir = join(dir, 'stats', 'subscribe-dir.json');
     mkdirSync(asDir);
     utimesSync(asDir, old, old);
