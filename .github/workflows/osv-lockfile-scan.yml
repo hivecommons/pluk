@@ -1,0 +1,28 @@
+name: OSV lockfile scan
+
+# Scans this repository's package-lock.json against the OSV database and
+# fails the job on a known-vulnerable dependency: weekly, and on every
+# pull request that changes a lockfile. Reusable gate from hivecommons/hive
+# (hivecommons/hive#29540), pinned by commit SHA; verdicts, waivers
+# (osv-scanner.toml) and the exit-code table are documented in that
+# repository's src/docs/osv-lockfile-scan-gate.md. Non-required job.
+on:
+  schedule:
+    - cron: '23 4 * * 1' # weekly, on the default branch
+  pull_request:
+    paths:
+      - '**/package-lock.json'
+      - '**/go.sum'
+      - '**/yarn.lock'
+      - '**/pnpm-lock.yaml'
+      - '**/Cargo.lock'
+      - '**/poetry.lock'
+      - '**/Gemfile.lock'
+      - '**/requirements*.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  osv-lockfile-scan:
+    uses: hivecommons/hive/.github/workflows/osv-lockfile-scan.yml@18d3231fde40776283585d9ed66784d453e70467 # v6
