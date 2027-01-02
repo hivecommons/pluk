@@ -42,6 +42,13 @@ connections reads as an ended session; before starting a new host of that name,
   connection**. pluk parses everything it received once the connection closes,
   so a second line, or a connection left open, makes the call fail.
 - A connection closed without a parseable reply fails the call.
+- A reply pluk reads on one connection may not exceed 4 MiB, and the `attach`
+  reply header may not exceed it before its newline: past the bound pluk drops
+  the connection and fails the call with `ECONTROLTOOBIG`, because the idle
+  timeout cannot stop a host that keeps streaming. The bound is the default of
+  the `PLUK_CONTROL_MAX_REPLY_BYTES` environment setting (see the environment
+  table in the README); honest replies are screen-sized `capture` results, far
+  below it.
 - Crux's host reads request lines of at most 8 MiB. pluk does not split or
   check longer ones, so a host should accept at least that much.
 

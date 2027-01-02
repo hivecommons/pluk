@@ -184,6 +184,49 @@ test('one-shot calls fail on silence and on a missing reply', async t => {
   await assert.rejects(callSocket(closing.path, { op: 'info' }), /without a reply/);
 });
 
+// A host that keeps streaming never trips the idle timeout, so the byte bound
+// is what stops it (#894). PLUK_CONTROL_MAX_REPLY_BYTES shrinks the cap instead
+// of pushing the 4 MiB production default through the socket; that default is
+// pinned by test/timeout-env-overrides.test.js.
+test('one-shot calls fail when a reply grows past the byte bound, and a reply under it still parses', async t => {
+  const streaming = await host(t, (_, socket) => socket.write('x'.repeat(4096)));
+  const honest = await host(t, (_, socket) => socket.end(`{"ok":true,"text":"${'x'.repeat(1000)}"}\n`));
+  const saved = process.env.PLUK_CONTROL_MAX_REPLY_BYTES;
+  process.env.PLUK_CONTROL_MAX_REPLY_BYTES = '2048';
+  try {
+    await assert.rejects(callSocket(streaming.path, { op: 'info' }), err => {
+      assert.match(err.message, /session control reply exceeded 2048 bytes/);
+      assert.equal(err.code, 'ECONTROLTOOBIG');
+      return true;
+    });
+    // The bound is a cap, not a buffer size: a reply that fits still resolves.
+    assert.equal((await callSocket(honest.path, { op: 'capture' })).text.length, 1000);
+  } finally {
+    if (saved === undefined) delete process.env.PLUK_CONTROL_MAX_REPLY_BYTES;
+    else process.env.PLUK_CONTROL_MAX_REPLY_BYTES = saved;
+  }
+});
+
+// The handshake header grows only until its newline; a host that never sends
+// one would grow it without bound under the idle timeout (#894).
+test('attach fails when the reply header grows past the byte bound', async t => {
+  const streaming = await host(t, (_, socket) => socket.write('x'.repeat(4096)));
+  const tty = new Terminal();
+  const saved = process.env.PLUK_CONTROL_MAX_REPLY_BYTES;
+  process.env.PLUK_CONTROL_MAX_REPLY_BYTES = '2048';
+  try {
+    await assert.rejects(attachTerminal(streaming.path, tty, tty), err => {
+      assert.match(err.message, /cannot attach: the session sent an oversized reply header/);
+      assert.equal(err.code, 'ECONTROLTOOBIG');
+      return true;
+    });
+  } finally {
+    if (saved === undefined) delete process.env.PLUK_CONTROL_MAX_REPLY_BYTES;
+    else process.env.PLUK_CONTROL_MAX_REPLY_BYTES = saved;
+  }
+  assert.deepEqual([tty.raw, tty.text], [[], '']);
+});
+
 test('names tmux allows but a socket cannot have are never looked up', () => {
   assert.equal(hasControlSocket('../../etc/x'), false);
   assert.equal(hasControlSocket('two words'), false);
